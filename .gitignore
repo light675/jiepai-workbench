@@ -25,3 +25,7 @@ user-data/
 !package-lock.json
 backups/
 *.zip
+*.sqlite
+*.sqlite-*
+*.sqlite.sha256
+runtime-data/

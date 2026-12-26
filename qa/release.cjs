@@ -1,0 +1,34 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const root=path.resolve(__dirname,'..');
+const manifest=['LICENSE','README.md','docs/运行与恢复.md','docs/开发记录.md','docs/overview.png','docs/tree.png','Start-Jiepai-Edge.ps1','package.json','package-lock.json','edge-server.cjs','ai-service.cjs',
+  ...['index.html','app.js','data.js','dates.js','planner.js','planner.css','roles.css','roles.js','style.css','tree.css','tree.js',
+    'project-access.js','agent-client.js'].map(f=>'dist/'+f),
+  ...['runtime.cjs','contracts.cts','database.cjs','maintenance.cjs','bindings.cjs','migrations/001-runtime.sql'].map(f=>'agent/'+f)];
+function verify(){
+  for (const dir of ['dist','agent']) {
+    const all=fs.readdirSync(path.join(root,dir),{recursive:true,withFileTypes:true});
+    for (const entry of all){
+      if(entry.isDirectory())continue;
+      assert.ok(entry.isFile());
+      const file=path.relative(root,path.join(entry.parentPath,entry.name)).replaceAll('\\','/');
+      assert.ok(manifest.includes(file),'缺少发布清单项 '+file);
+    }
+  }
+  const html=fs.readFileSync(path.join(root,'dist/index.html'),'utf8');
+  for (const asset of manifest.filter(f=>f.startsWith('dist/') && !f.endsWith('.html'))) {
+    assert.ok(html.includes('"'+path.basename(asset)+'"'),'首页未引用 '+asset);
+  }
+  const files=manifest.map(name=>{
+    const filename=path.join(root,name);
+    assert.ok(fs.lstatSync(filename).isFile(),name);
+    return {name,sha256:crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex')};
+  });
+  assert.equal(new Set(manifest).size,manifest.length);
+  return files;
+}
+if(require.main===module)console.log(JSON.stringify(verify(),null,2));
+module.exports={manifest,verify};

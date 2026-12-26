@@ -201,8 +201,10 @@ let protectedExample = false;
 let damagedOriginal = null;
 function loadWorkspace() {
   try {
-    const saved = storedValue = localStorage.getItem(STORAGE_KEY);
-    return saved===null ? demoWorkspace() : validateWorkspace(JSON.parse(saved));
+    const data = ProjectAccess.read();
+    storedValue = data.raw;
+    if (data.invalid) throw Error('工作区格式异常');
+    return data.workspace ?? demoWorkspace();
   } catch {
     protectedExample = true;
     damagedOriginal = storedValue;
@@ -255,46 +257,55 @@ function toast(message,undo) {
   }
   schedule();
 }
-function save(next, restore = false) {
+function save(next, restore = false, expected = storedValue) {
   try {
     if (storageWarning && !restore) {
       toast('本地数据读取异常，已阻止覆盖。请在数据管理中恢复备份。');
       return false;
     }
-    if (storedValue !== localStorage.getItem(STORAGE_KEY)) {
-      toast('数据已在其他窗口改动，请刷新后重试。');
-      return false;
-    }
-    const valid = validateWorkspace(next);
-    const serialized = JSON.stringify(valid);
-    localStorage.setItem(STORAGE_KEY, serialized);
-    storedValue = serialized;
-    state = valid;
+    const updated = ProjectAccess.commit(next,expected,{restore});
+    storedValue = updated.raw;
+    state = updated.workspace;
     storageWarning = '';
     protectedExample = false;
     damagedOriginal = null;
     if ($('#toast button')) dismissToast();
     $('#save-status').textContent = '已保存到本机';
     return true;
-  } catch {
-    toast('浏览器无法写入本地存储，本次修改未保存。');
+  } catch (error) {
+    toast(error.code==='STALE_WORKSPACE'?error.message:'浏览器无法写入本地存储，本次修改未保存。');
+    return false;
+  }
+}
+// Coordinate every writer when the service or a past binding is present, including tabs on the disabled UI.
+// Preserve immediate saves in a personal-only profile. Agent application uses save() inside the same lock.
+async function persist(next,restore=false) {
+  const original=state, expected=storedValue;
+  try {
+    if (!ProjectAccess.needsLock()) return save(next,restore,expected);
+    return await ProjectAccess.exclusive(()=>{
+      if (state!==original) { toast('工作区已更新，请核对后重试。'); return false; }
+      return ProjectAccess.guarded(next,expected,()=>save(next,restore,expected),{recover:restore && !!storageWarning});
+    },false);
+  } catch (error) {
+    toast(error.code==='STALE_WORKSPACE'?error.message:'当前无法协调标签页写入，操作未保存。请关闭冲突页面后重试。');
     return false;
   }
 }
 function changeProject(transform) {
   const next = structuredClone(state);
   transform(next.projects.find(p => p.id === next.selected));
-  return save(next);
+  return persist(next);
 }
 // Only a single direct edit is reversible. Never replay a stale workspace snapshot.
-function quickEdit(kind,id,patch,message) {
+async function quickEdit(kind,id,patch,message) {
   const original = currentProject()[kind].find(item=>item.id===id);
   if (!original) return false;
-  if (!changeProject(project=>Object.assign(project[kind].find(item=>item.id===id),patch))) return false;
+  if (!await changeProject(project=>Object.assign(project[kind].find(item=>item.id===id),patch))) return false;
   const revision = state;
-  toast(message,()=>{
+  toast(message,async ()=>{
     if (state!==revision) return toast('项目已更新，无法撤销之前的操作。');
-    const restored = changeProject(project=>{
+    const restored = await changeProject(project=>{
       const item = project[kind].find(item=>item.id===id);
       for (const key of Object.keys(patch)) {
         if (Object.hasOwn(original,key)) item[key] = original[key];
@@ -338,14 +349,14 @@ function completionControl(kind, item, compact = false) {
     kind + '" data-id="' + esc(item.id) + '" aria-label="' + label + ' · ' + esc(item.title) + '" title="' + label +
     '"' + (completed ? ' checked' : '') + '>' + (compact ? '' : '<span>' + RECORD_STATUS[item.status][0] + '</span>') + '</label>';
 }
-function setCompletion(kind, id, completed) {
+async function setCompletion(kind, id, completed) {
   if (!Object.hasOwn(KINDS, kind)) return;
   const record = currentProject()[kind].find(item => item.id === id);
   if (!record) return;
   const status = completed ? 'done' : 'todo';
   const patch = {status};
   if (kind==='tasks') patch.completedOn = completed ? record.completedOn || today() : '';
-  quickEdit(kind,id,patch,recordNumber(kind,record)+' 已标记为'+RECORD_STATUS[status][0]);
+  await quickEdit(kind,id,patch,recordNumber(kind,record)+' 已标记为'+RECORD_STATUS[status][0]);
   redrawRecords();
 }
 function button(label, action, symbol = '', style = '', attrs = '') {
@@ -1299,13 +1310,13 @@ function showProgress(id) {
     '<div class="field full"><h3>进度记录</h3>' + progressHistory(task) + '</div>';
   modal('记进度',formBody('progress-form',fields,cancelButton() + submitButton('保存并加 1 点'),'data-id="' + esc(id) + '"'));
 }
-function submitProgress(form) {
+async function submitProgress(form) {
   const {id} = form.dataset;
   const task = currentProject().tasks.find(item => item.id === id);
   if (!task) return formError(form,'找不到此任务，请重新打开。');
   const note = new FormData(form).get('note').trim();
   if (!note) return formError(form,'请填写本次完成了什么。');
-  if (!changeProject(project => {
+  if (!await changeProject(project => {
     project.tasks.find(item => item.id === id).progressLog.push({note, recordedAt: new Date().toISOString()});
   })) return formError(form,'保存失败。请检查浏览器存储空间后重试。');
   const scroll = $('.gantt-scroll');
@@ -1355,7 +1366,7 @@ function showRecord(kind, id, preset = {}) {
   modal(title, formBody('record-form',fields,deleteButton + cancelButton() + submitButton('保存' + config.single),
     'data-kind="' + kind + '" data-id="' + esc(item.id) + '"'));
 }
-function submitRecord(form) {
+async function submitRecord(form) {
   const {kind, id} = form.dataset;
   const project = currentProject();
   const previous = project[kind].find(record => record.id === id);
@@ -1385,7 +1396,7 @@ function submitRecord(form) {
     if (hasCycle(project.tasks,item.id,item.dependency,'dependency')) return formError(form,'所选前置任务会形成循环依赖。');
     item.completedOn = item.status === 'done' ? previous?.completedOn || today() : '';
   }
-  if (!changeProject(p => {
+  if (!await changeProject(p => {
     if (previous) p[kind] = p[kind].map(record => record.id === item.id ? item : record);
     else p[kind].push(item);
     if (kind !== 'tasks') return;
@@ -1417,8 +1428,8 @@ function confirmDelete(title, message, action, attrs) {
   modal(title, '<div class="dialog-body"><p>' + esc(message) + '</p></div><div class="dialog-actions">' +
     button('确认删除',action,'','danger',attrs) + cancelButton() + '</div>');
 }
-function deleteRecord(kind,id) {
-  if (!changeProject(p => {
+async function deleteRecord(kind,id) {
+  if (!await changeProject(p => {
     p[kind] = p[kind].filter(item => item.id !== id);
     if (kind === 'tasks') {
       p.tasks.forEach(t => {
@@ -1501,7 +1512,7 @@ function showProjectForm(edit) {
     button('AI 建项目','planner','ai','ghost push-left','data-mode="project"');
   modal(edit ? '编辑项目' : '新建项目',formBody('project-form',fields,remove + cancelButton() + submitButton(edit ? '保存项目' : '创建项目'),'data-edit="' + edit + '"'));
 }
-function submitProject(form) {
+async function submitProject(form) {
   const data = new FormData(form);
   const name = data.get('name').trim();
   const description = data.get('description').trim();
@@ -1520,7 +1531,7 @@ function submitProject(form) {
     next.projects.push(project);
     next.selected = project.id;
   }
-  if (!save(next)) return formError(form,'保存失败。请检查浏览器存储空间后重试。');
+  if (!await persist(next)) return formError(form,'保存失败。请检查浏览器存储空间后重试。');
   dialog.close();
   if (edit) render();
   else {
@@ -1637,10 +1648,10 @@ function refreshSearch(query) {
   };
   selectHit(0,true);
 }
-function selectProject(id) {
+async function selectProject(id) {
   if (id===state.selected) return true;
   if (!state.projects.some(p=>p.id===id)) return false;
-  if (save({...state,selected:id})) return true;
+  if (await persist({...state,selected:id})) return true;
   const error = $('#search-error');
   if (error) {
     error.hidden = false;
@@ -1667,6 +1678,19 @@ function showSettings() {
     '<section><h3>从 JSON 恢复</h3><p>先预览备份内容，再选择' + (storageWarning ? '' : '取回单个项目或') +
     '替换整个工作区。文件只在本机读取。</p><div class="data-buttons">' + button('导入备份','import','upload') +
     '<span role="status" class="backup-loading" hidden>正在读取…</span></div></section></div>');
+  const home=dialog.querySelector('.backup-home'), expected=storedValue;
+  if (!storageWarning && expected && ProjectAccess.needsLock()) {
+    Promise.resolve().then(()=>ProjectAccess.exclusive(()=>ProjectAccess.checkRevision(expected))).catch(()=>{
+      if (!home.isConnected || expected!==storedValue) return;
+      home.insertAdjacentHTML('beforeend','<section class="recovery-notice"><h3>本机修订待核对</h3>'+
+        '<p>请关闭其他编辑窗口、刷新页面并先导出备份。核实当前内容无误后，可重新登记修订。现有 Agent 绑定将失效，个人项目保持原样。</p>'+
+        button('已核对当前内容，重新登记','reconcile-revision')+'</section>');
+      home.querySelector('[data-action=reconcile-revision]').onclick=async()=>{
+        try {await ProjectAccess.reconcile(expected);dialog.close();toast('已重新登记，后续委派请重新确认绑定。');}
+        catch {toast('暂时无法核对，请保留备份并刷新后重试。');}
+      };
+    });
+  }
 }
 function downloadLocalFile(text, filename, type) {
   const blob = new Blob([text],{type});
@@ -1682,7 +1706,7 @@ function exportWorkspace(currentOnly=false) {
   const project = currentProject();
   const snapshot = currentOnly ? {version:state.version,role:project.role,selected:project.id,projects:[project]} : state;
   const prefix = currentOnly ? '节拍单项目-' : '节拍项目备份-';
-  downloadLocalFile(JSON.stringify(snapshot,null,2),prefix+today()+'.json','application/json');
+  downloadLocalFile(ProjectAccess.exportJSON(snapshot),prefix+today()+'.json','application/json');
 }
 function reviewBackup(backup, filename, version) {
   const options = backup.projects.map((p,index)=>option(p.id,(index+1)+' · '+p.name,backup.selected)).join('');
@@ -1706,10 +1730,10 @@ function reviewBackup(backup, filename, version) {
     $('#backup-preview').textContent = ROLES[p.role].name+' · '+backupCounts([p]);
   };
   pick.onchange();
-  const commit = asCopy=>{
+  const commit = async asCopy=>{
     if (!pick.isConnected || !dialog.open || (asCopy && storageWarning)) return;
     const next = asCopy ? appendProjectCopy(state,chosen()) : backup;
-    if (!save(next,!asCopy)) return formError($('.backup-review'),$('#toast').textContent);
+    if (!await persist(next,!asCopy)) return formError($('.backup-review'),$('#toast').textContent);
     dialog.close();
     calendarOffset = ganttOffset = 0;
     route('overview');
@@ -1845,9 +1869,9 @@ const actions = {
   'role-section': ({index}) => openRoleSection(Number(index)),
   'trend-day': ({day}) => showTrendDay(day),
   'day-task': ({day}) => showRecord('tasks','',{start:day<today()?day:today(),due:day}),
-  'use-template': () => {
+  'use-template': async () => {
     if (currentProject().tasks.length) return;
-    if (changeProject(applyTemplate)) { render(); toast('已添加模板任务'); }
+    if (await changeProject(applyTemplate)) { render(); toast('已添加模板任务'); }
   },
   planner: ({mode,id}) => showPlanner(mode,id),
   'edit-record': ({kind,id}) => showRecord(kind,id),
@@ -1861,10 +1885,10 @@ const actions = {
     showRecord('tasks','',preset);
   },
   close: () => dialog.close(),
-  record: ({kind,id,project}) => {
+  record: async ({kind,id,project}) => {
     if (project && project!==state.selected) {
       if (!state.projects.find(p=>p.id===project)?.[kind].some(item=>item.id===id)) return;
-      if (!selectProject(project)) return;
+      if (!await selectProject(project)) return;
       calendarOffset = ganttOffset = 0;
       route(kind);
     }
@@ -1877,16 +1901,16 @@ const actions = {
   projects: showProjects,
   'edit-project': () => showProjectForm(true),
   'new-project': () => showProjectForm(false),
-  'switch-project': ({id}) => {
-    if (!selectProject(id)) return;
+  'switch-project': async ({id}) => {
+    if (!await selectProject(id)) return;
     dialog.close();
     calendarOffset = ganttOffset = 0;
     route('overview');
   },
   'delete-project': () => confirmDelete('删除项目','将删除「' + currentProject().name + '」和该项目的所有记录。','confirm-project',''),
-  'confirm-project': () => {
+  'confirm-project': async () => {
     const projects = state.projects.filter(p => p.id !== state.selected);
-    if (!projects.length || !save({...state,projects,selected:projects[0].id})) return;
+    if (!projects.length || !await persist({...state,projects,selected:projects[0].id})) return;
     dialog.close();
     ganttOffset = 0;
     route('overview');
@@ -2119,7 +2143,7 @@ window.addEventListener('pointermove',event => {
   drag.tip.style.left = Math.max(10,Math.min(event.clientX-drag.width/2,innerWidth-drag.width-10)) + 'px';
   drag.tip.style.top = Math.max(8,event.clientY-drag.height-22) + 'px';
 });
-function finishDrag(event) {
+async function finishDrag(event) {
   if (!drag || drag.id !== event.pointerId) return;
   const {bar,delta,moved,cancelled,task} = drag;
   cancelDrag();
@@ -2131,7 +2155,7 @@ function finishDrag(event) {
   if (event.type==='pointercancel' || cancelled || !delta || !bar.isConnected) return;
   const patch = shiftedDates(task,delta);
   if (!patch) return toast('日期超出范围，已保留原排期。');
-  if (quickEdit('tasks',task.id,patch,recordNumber('tasks',task)+' 已'+(delta>0?'推迟 ':'提前 ')+Math.abs(delta)+' 天')) redrawRecords();
+  if (await quickEdit('tasks',task.id,patch,recordNumber('tasks',task)+' 已'+(delta>0?'推迟 ':'提前 ')+Math.abs(delta)+' 天')) redrawRecords();
 }
 window.addEventListener('pointerup',finishDrag);
 window.addEventListener('pointercancel',finishDrag);

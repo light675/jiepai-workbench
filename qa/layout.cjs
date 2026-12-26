@@ -1,5 +1,6 @@
 // node layout.cjs [dev-folder] [comma-separated widths]
 // Loads the local code under a disposable origin. Synthetic data lives in RAM only.
+require('./isolated.cjs');
 const path = require('node:path');
 const {chromium} = require('playwright-core');
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));

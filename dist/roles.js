@@ -30,12 +30,13 @@ function showRoles() {
   modal('切换职业界面','<div class="dialog-body"><p>每个项目单独记住选择。切换后，原有任务和专属字段都会保留。</p><div class="project-list">' + rows + agent + '</div></div>');
 }
 function agentView() {
+  if (typeof AgentClient!=='undefined' && AgentClient.enabled) return AgentClient.landing();
   return pageHeader(VIEWS.agent[0], '', '') +
     '<section class="agent-placeholder" aria-labelledby="agent-status">' + icon('agent') +
     '<h2 id="agent-status">功能规划中</h2>' +
     button('返回项目概览','goto','left','','data-view="overview"') + '</section>';
 }
-function chooseRole(role) {
+async function chooseRole(role) {
   // This entry is a view only. Leave the project's role and saved fields untouched.
   if (role === 'agent') {
     dialog.close();
@@ -43,7 +44,7 @@ function chooseRole(role) {
     return;
   }
   if (!Object.hasOwn(ROLES,role)) return;
-  if (!changeProject(p => { p.role = role; })) return;
+  if (!await changeProject(p => { p.role = role; })) return;
   dialog.close();
   filters = {};
   if (view === 'role' || view === 'overview') render();
@@ -274,11 +275,11 @@ function refreshCad() {
   $('#cad-results').innerHTML = cadTable(rows);
 }
 
-function changeCadReview(select) {
+async function changeCadReview(select) {
   const task = currentProject().tasks.find(t => t.id === select.dataset.id);
   if (!task) return;
   const stage = select.value;
-  if (!quickEdit('tasks',task.id,{review:stage},'出图环节已更新为' + (stage || '待指定'))) {
+  if (!await quickEdit('tasks',task.id,{review:stage},'出图环节已更新为' + (stage || '待指定'))) {
     select.value = cadText(task.review);
     return;
   }

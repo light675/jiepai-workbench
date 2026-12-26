@@ -1,4 +1,5 @@
 'use strict';
+require('./isolated.cjs');
 const {chromium}=require('playwright-core');
 const assert=require('node:assert/strict');
 const path=require('node:path');
