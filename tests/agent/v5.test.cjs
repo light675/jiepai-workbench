@@ -9,6 +9,15 @@ const {openDatabase,migrations,verifyBackup}=require('../../agent/database.cjs')
 const {configFixture}=require('../../qa/real-lab.cjs');
 const {leaseMs}=require('../../agent/queue.cjs');
 const minutes={consensus:'复用编号',differences:'重试次数',decision:'重复上传必须幂等',responsible:'gamma',deadline:'周五验收',newTitle:'验证断线续传'};
+test('V5-02 · 模型进程退出不表示证据可用，区分文件名、无效引文和拿新文冒充原文',()=>{
+  const {collect}=require('../../agent/workbox.cjs');
+  const snapshot={files:[{name:'client.cjs',text:'const x=1;'}]};
+  const before={summary:'修改返回值',file:'client.cjs',evidence:'x=1;',edits:[{before:'x=1;',after:'x=2;',file:'client.cjs'}]};
+  for(const [patch,code] of [[{file:'server.cjs'},'PROOF_FILE'],[{evidence:'x'},'PROOF_LENGTH'],
+    [{evidence:'x=2;'},'PROOF_AFTER'],[{evidence:'line 1: x=1;'},'PROOF_QUOTE']]){
+    assert.throws(()=>collect(null,snapshot,{...before,...patch},['client.cjs']),e=>e.status===422&&e.code===code);
+  }
+});
 test('V5-01 · 双端并行，驳回或仅有验收决定时集成不得提前启动，重派并回写后才放行',async t=>{
   const a=await build(t);await a.sync();
   await a.order('b',{paths:['client']});await a.order('srv',{paths:['server']});await a.order('join');

@@ -110,8 +110,14 @@ function collect(box,snapshot,output,allowed){
   object(output,['summary','file','evidence','edits']);
   safeText(string(output.summary,3500));safeText(string(output.evidence,600));
   const proof=snapshot.files.find(x=>x.name===output.file);
-  if(!proof||!proof.text.includes(output.evidence)||output.evidence.trim().length<3)
-    reject(422,'PROOF','缺少可在目标文件中定位的原始证据。');
+  if(!proof)reject(422,'PROOF_FILE','证据中的相对文件名不在本次读取清单。未应用修改。');
+  if(output.evidence.trim().length<3)reject(422,'PROOF_LENGTH','证据引文不足三个字符。未应用修改。');
+  if(!proof.text.includes(output.evidence)){
+    const amended=Array.isArray(output.edits)&&output.edits.some(x=>typeof x?.after==='string'&&x.after.length>=3&&
+      (output.evidence.includes(x.after)||x.after.includes(output.evidence)));
+    reject(422,amended?'PROOF_AFTER':'PROOF_QUOTE',amended?'引文使用了修改后的内容，请引用原文件。未应用修改。':
+      '引文无法在原文件中逐字定位，请检查空白、换行或额外说明。未应用修改。');
+  }
   const names=snapshot.files.map(f=>f.name);
   unchanged(box.work,names,snapshot.digest);
   ensure(Array.isArray(output.edits)&&output.edits.length<=12,'输出必须含有明确的修改列表。');
