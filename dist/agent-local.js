@@ -85,6 +85,7 @@ const AgentLocal=(()=>{
           line('项目',m.project.name)+line('成员',roster.find(r=>r.id===p.member)?.name||'未知')+
           line('程序',p.channel+' '+c.version)+line('指定模型',p.model)+line('调用范围',terms[p.terms]+' · '+p.nodeName)+
           line('输入内容',p.inputBytes+' 字节，'+p.files.length+' 个文件')+line('允许改动',p.write.join('、')||'无')+
+          AgentHandover.manifest(p.memory)+
           line('时限',Math.round(p.timeoutMs/1000)+' 秒，授权至 '+when(v.expiresAt))+'</div>'+
           '<details class="ag-evidence" open><summary>展开核对实际输入 · 包括文件正文与任务上下文</summary><pre>'+esc(v.input)+'</pre></details>'+
           '<details class="ag-evidence"><summary>文件版本与输入摘要</summary><pre>'+esc(JSON.stringify({files:p.files,input:p.inputDigest},null,2))+'</pre></details>'+

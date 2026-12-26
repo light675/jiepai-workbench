@@ -62,6 +62,7 @@ function dispatch(req,{previous=null}={}) {
     }
     const snap=checkEligibility(db,actor,b,revision,{order:req.order});
     checkAvailable(db,b,snap);
+    require('./context.cjs').bind(req,b,snap,{member,executor,files:[],simulated:true});
     const now=Date.now(),id=randomUUID();
     db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`)

@@ -176,6 +176,7 @@ function guard(db,actor,b,{order='',current='',preview=false}={}){
 function capture(db,id,context,extra={}){
   const input=stable({...context,...extra});
   db.prepare('INSERT INTO run_contexts VALUES(?,?,?,?,?,?)').run(id,context.key,context.version,input,hash(input),Date.now());
+  require('./context.cjs').record(db,id,context.memory);
 }
 function applied(db,row,undone){
   const key=scope(row,scopeOf(row)),g=graph(db,key);

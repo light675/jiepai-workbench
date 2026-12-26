@@ -239,6 +239,7 @@ const AgentViews=(()=>{
       (r.previousId?' · '+act('run','上次运行','left','ag-quiet',idAttr(r.previousId)):'')+'</div>'+
       (controls.length?'<div class="ag-actions">'+controls.join('')+'</div>':'')+
       (r.recheck?'<p class="ag-warning">'+esc(r.recheck)+'</p>':'')+
+      (r.dispatchContext?.memory?AgentHandover.manifest(r.dispatchContext.memory,true):'')+
       (r.dispatchContext?'<details class="ag-evidence"><summary>前置产物、计划与指令</summary><pre>'+esc(JSON.stringify(r.dispatchContext,null,2))+'</pre></details>':'')+
       (r.local?AgentLocal.details(r):'')+
       '<details class="ag-evidence"><summary>委派目标与快照</summary><p>'+esc(r.input.goal)+'</p>'+

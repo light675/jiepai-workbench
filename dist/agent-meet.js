@@ -74,6 +74,7 @@ const AgentMeet=(()=>{
       toolbar.push(btn('finish','结束讨论','','ag-primary'));
     }
     if(r.state==='minutes')toolbar.push(btn('summarize','填写纪要','','ag-primary'));
+    if(r.state==='approved'&&r.summary)toolbar.push(btn('toDoc','整理为规范草案'));
     if(r.state==='decision')toolbar.push(btn('reopen','退回复核'),btn('decision','提交裁决','','ag-primary'));
     if(allowed&&m.health?.configured.real)toolbar.push(btn('model','安排模型发言'));
     if(!closed.includes(r.state))toolbar.push(btn('end','终止会议','','ag-danger'));
@@ -96,7 +97,7 @@ const AgentMeet=(()=>{
         text('text','内容','',true,4000):'')+
       (r.summary?raw('纪要原文与全部异议',r.summary):''),
       {back:()=>route('meetings'),convene:()=>change('convene'),lock:()=>change('lock'),next:()=>change('next'),finish:()=>change('minutes'),
-        summarize:()=>route('minutes',r.id),decision:()=>route('decision',r.id),
+        summarize:()=>route('minutes',r.id),decision:()=>route('decision',r.id),toDoc:()=>route('minutesDoc',r.id),
         reopen:()=>{const text=prompt('需要复核哪些事项？');if(text)return change('reopen',{text});},
         end:()=>{const text=prompt('填写终止原因。未获批准的结论不会生效。');if(text)return change('terminate',{text});},
         model:()=>AgentDiscussion.ask(c,{meeting:r}),

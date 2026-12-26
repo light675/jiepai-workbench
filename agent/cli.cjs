@@ -67,6 +67,7 @@ function prompt(input,snapshot,write){
   const task={goal:input.goal,acceptance:input.acceptance,context:input.context,files:snapshot.files.map(f=>({name:f.name,text:f.text}))};
   if(input.cooperation){
     const {prerequisites,rules,notices}=input.cooperation;
+    if(input.cooperation.memory)task.reference=input.cooperation.memory.material;
     if(prerequisites.length||rules.length||notices?.length)task.approvedPlan={prerequisites,rules,notices};
   }
   const only=snapshot.files.length===1?snapshot.files[0].name:null;

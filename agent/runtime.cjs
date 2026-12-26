@@ -48,11 +48,15 @@ async function json(req) {
 }
 function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase,manualClock=false,driver}={}) {
   const flags=policy(env), nonce=randomBytes(32).toString('hex');
-  let store,errorCode,timer,local,calls,stream;
-  function advance(now) {
+  let store,errorCode,timer,local,calls,stream,lastCheckpoint=0;
+  function advance(now=Date.now()) {
     if(!store)return;
     tick(store,flags,now);
     require('./queue.cjs').pulse({store,local,calls,flags},now);
+    if(now-lastCheckpoint>=30000){
+      require('./checkpoints.cjs').periodic(store,now);
+      lastCheckpoint=now;
+    }
   }
   function start(){
     if(!flags.enabled || store)return;

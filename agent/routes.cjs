@@ -7,6 +7,7 @@ const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  if(/^\/(?:knowledge|context|handover)(?:\/|$)/.test(path))return require('./knowledge.cjs').knowledge(req,path);
   if(/^\/(?:messages|topics|orders|queue|meetings|seats|attachments|bulletins|directives|calls|stream-ticket|controls\/(?:project|all))(?:\/|$)/.test(path))
     return require('./cooperation.cjs').cooperate(req,path);
   require('./actors.cjs').owner(actor);

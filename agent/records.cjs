@@ -62,6 +62,7 @@ function event(db,id,type,data={},at=Date.now()) {
   const result=db.prepare('INSERT INTO events(id,run_id,type,data,at) VALUES(?,?,?,?,?)').run(eventId,id,type,JSON.stringify(data),at);
   const b=db.prepare('SELECT b.* FROM bindings b JOIN runs r ON r.binding_id=b.id WHERE r.id=?').get(id);
   require('./stream.cjs').push(db,scope(b,scopeOf(b)),'run',id,{eventId,type},at);
+  require('./checkpoints.cjs').event(db,id,type,at);
   return result.lastInsertRowid;
 }
 function events(req) {

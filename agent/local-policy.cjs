@@ -159,6 +159,8 @@ function setup(store,flags,policyFile,driver){
        write.some(x=>!chosen.includes(x)||!cfg.write.includes(x))||new Set(write).size!==write.length||
        (resource.mode==='patch')!==!!write.length)reject(403,'FILE_DENIED','文件选择须在授权清单内，写入范围必须包含在所选输入中。');
     const snapshot=files.inspect(cfg.root,chosen);
+    const memory=require('./context.cjs').bind(req,b,snap,{member:m.id,executor:resource.channel,node:node.id,model:resource.model,
+      files:chosen,simulated:driver.fixture});
     const input=prompt({...JSON.parse(snap.input),cooperation:snap.cooperation},snapshot,write);
     const size=Buffer.byteLength(input);
     if(size>rights.limits.tokens)reject(409,'INPUT_BUDGET','输入超过预算预检上限，请减少上下文或提高成员的 Token 预算。');
@@ -166,7 +168,8 @@ function setup(store,flags,policyFile,driver){
     const plan={resource:resource.id,channel:resource.channel,model:resource.model,member:m.id,modelId:model.id,node:node.id,
       nodeName:node.name,mode:resource.mode,terms:resource.terms,checkId:check.id,teamRevision:body.teamRevision,
       label:cfg.label,quota:limits.quota,parallel:limits.parallel,timeoutMs:Math.min(resource.timeoutSec*1000,rights.limits.minutes*60000),
-      inputDigest:hash(input),inputBytes:size,files:snapshot.manifest,write,target:snapshot.digest,install:check.install};
+      inputDigest:hash(input),inputBytes:size,inputLimit:rights.limits.tokens,memory:require('./context.cjs').report(memory),
+      files:snapshot.manifest,write,target:snapshot.digest,install:check.install};
     const proof=hash(stable([key,snap.id,snap.digest,plan,g.id]));
     if(enqueue){
       ensure(body.confirmed===true,'需要明确确认本次调用范围。');
