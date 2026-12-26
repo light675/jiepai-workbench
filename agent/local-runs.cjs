@@ -29,6 +29,15 @@ function createLocal({store,flags,policyFile,driver=cli()}){
     const {plan,model,node}=job;
     const concurrent=db.prepare(`SELECT e.plan FROM local_executions e JOIN runs r ON e.run_id=r.id
       WHERE r.status IN `+liveStatus).all().map(r=>JSON.parse(r.plan));
+    const calls=db.prepare("SELECT scope,provenance FROM conversation_calls WHERE state IN ('running','stopping','interrupted')").all();
+    const sameTeam=calls.filter(c=>c.scope===job.key).map(row=>JSON.parse(row.provenance));
+    if(job.team){
+      const use=db.prepare(`SELECT a.member FROM team_assignments a JOIN runs r ON r.id=a.run_id
+        WHERE a.scope=? AND r.status IN `+liveStatus).all(job.key).concat(sameTeam);
+      if(use.length>=job.team.config.parallel||use.filter(i=>i.member===plan.member).length>=job.m.parallel)
+        reject(409,'CAPACITY','成员或团队正在处理其他工作。');
+    }
+    concurrent.push(...calls.map(row=>JSON.parse(row.provenance)));
     if(concurrent.filter(r=>r.quota===plan.quota&&r.model===plan.model).length>=model.parallel||
        concurrent.filter(r=>r.node===plan.node).length>=node.parallel)
       reject(409,'CAPACITY','资源账号或节点已达到并发上限。');
@@ -36,7 +45,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
   function dispatch(req){
     const {body,actor}=req,requestId=uuid(body.requestId);
     const requestHash=hash(stable(body));
-    const result=store.write(()=>{
+    const result=(req.onCommit?fn=>fn():store.write)(()=>{
       const prior=db.prepare('SELECT request_hash,id FROM runs WHERE owner=? AND request_id=?').get(actor.owner,requestId);
       if(prior){
         if(prior.request_hash!==requestHash)reject(409,'REQUEST_REUSED','请求号正在对应另一项操作。');
@@ -44,6 +53,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       }
       const job=policy.validatePlan(req,true);
       const {b,key,snap,plan,g,check}=job;
+      require('./queue.cjs').conflictCheck(db,key,plan.write,req.order);
       const previous=body.previousId?run(db,actor,body.previousId):null;
       if(previous){
         ensure(previous.binding_id===b.id&&previous.snapshot_id===snap.id&&previous.plan,'重试需要同一任务的同一版本。');
@@ -56,15 +66,17 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`).run(id,b.id,snap.id,previous?.id||null,actor.owner,requestId,requestHash,mode,plan.channel,now);
       reserve(db,key,plan.member,id);
+      require('./dependencies.cjs').capture(db,id,snap.cooperation,{order:req.order||null,baseline:plan.target,
+        write:plan.write,model:plan.model,stopAfterMs:plan.timeoutMs,simulation:driver.fixture});
       db.prepare('INSERT INTO local_executions(run_id,grant_id,target_digest,plan,program_version,fixture) VALUES(?,?,?,?,?,?)')
         .run(id,g.id,plan.target,stable(plan),check.version,Number(driver.fixture));
       event(db,id,'queued',{executor:plan.channel,member:plan.member,model:plan.model,version:check.version,baseline:plan.target,fixture:driver.fixture});
       return {response:record(run(db,actor,id)),job:{...job,id,actor,signal:new AbortController()}};
     });
-    if(result.job){
+    if(result.job)(req.onCommit||((fn)=>fn()))(()=>{
       jobs.set(result.job.id,result.job);
       setImmediate(()=>execute(result.job).catch(()=>emergency(result.job)));
-    }
+    });
     return result.response;
   }
   function emergency(job){
@@ -85,7 +97,8 @@ function createLocal({store,flags,policyFile,driver=cli()}){
     cancelled(job);
     policy.recheck(job);
     if(controlMode(db,job.key)==='stopped')throw Object.assign(Error('stopped'),{reason:'CANCELLED'});
-    if(run(db,job.actor,job.id).retired_at!==null)reject(409,'RETIRED','已停止旧工作区的运行。');
+    const row=run(db,job.actor,job.id);
+    if(row.retired_at!==null||row.stale_reason)reject(409,'RETIRED','已停止旧工作区或过期的运行。');
   }
   function finalize(job,exit,error,box,diff){
     const {id,plan,snap,check}=job;
@@ -131,8 +144,10 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       if(controlMode(db,job.key)==='paused'){
         job.paused=true;return;
       }
+      require('./dependencies.cjs').guard(db,job.actor,job.b,{current:id});
       job.paused=false;
-      const snapshot=files.unchanged(job.cfg.root,job.cfg.files,plan.target);
+      const names=plan.files.map(f=>f.name);
+      const snapshot=files.unchanged(job.cfg.root,names,plan.target);
       box=files.makeCopy(store.folder,id,snapshot);
       store.write(()=>{
         event(db,id,'file-baseline',{digest:plan.target,note:'已核对 '+snapshot.files.length+' 个文件，隔离副本已建立。'});
@@ -155,9 +170,9 @@ function createLocal({store,flags,policyFile,driver=cli()}){
           exit.observedModel=null;
           reject(409,'MODEL_CHANGED','实际返回的模型与获准模型不一致。');
         }
-        files.unchanged(job.cfg.root,job.cfg.files,plan.target);
+        files.unchanged(job.cfg.root,names,plan.target);
         diff=driver.collect(box,snapshot,exit.output,plan.write);
-        files.unchanged(job.cfg.root,job.cfg.files,plan.target);
+        files.unchanged(job.cfg.root,names,plan.target);
       }
     }catch(e){error=e;}
     finally{
@@ -211,6 +226,6 @@ function createLocal({store,flags,policyFile,driver=cli()}){
     }
     reject(404,'NOT_FOUND','未找到对应的本机操作。');
   }
-  return {dispatch,recover,command,route,control,close,enabled:()=>!!(flags.real&&policyFile)};
+  return {dispatch,recover,command,route,control,close,policy,driver,admission,isLive:id=>jobs.has(id),enabled:()=>!!(flags.real&&policyFile)};
 }
 module.exports={createLocal};

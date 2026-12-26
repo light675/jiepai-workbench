@@ -21,19 +21,21 @@ function transition(db,row,to,reason,at=Date.now()){
     .run(to,reason,end,to,at,row.id);
   event(db,row.id,to,{from:row.status,reason,simulated:true},at);
 }
-function checkEligibility(db,actor,row,revision) {
+function checkEligibility(db,actor,row,revision,options={}) {
   checkControl(db,actor,row);
   if (row.retired_at!==null)reject(409,'RETIRED','当前绑定已失效，请重新确认。');
   const snap=compare(db,row.binding_id||row.id,revision);
   const reasons=blocks(JSON.parse(snap.input).context);
   if(reasons.length)reject(409,'BLOCKED',reasons.join('。'),{reasons});
+  snap.cooperation=require('./dependencies.cjs').guard(db,actor,row,{...options,current:row.binding_id?row.id:''});
   return snap;
 }
 function checkAvailable(db,b,snap){
   const current=db.prepare('SELECT id FROM runs WHERE binding_id=? AND status IN '+liveStatus).get(b.id);
   if(current) reject(409,'BUSY','任务已有活动运行。',{runId:current.id});
   const pending=db.prepare(`SELECT r.id FROM runs r JOIN reviews v ON v.run_id=r.id LEFT JOIN applications p ON p.review_id=v.id
-    WHERE r.binding_id=? AND r.snapshot_id=? AND (v.decision='pending' OR p.status IN ('pending','failed')) LIMIT 1`).get(b.id,snap.id);
+    WHERE r.binding_id=? AND r.snapshot_id=? AND (v.decision='pending' OR p.status IN ('pending','failed'))
+    AND NOT EXISTS (SELECT 1 FROM stale_runs st WHERE st.run_id=r.id) LIMIT 1`).get(b.id,snap.id);
   if(pending)reject(409,'PENDING_REVIEW','此版本还有待验收或待写回结果。',{runId:pending.id});
 }
 function dispatch(req,{previous=null}={}) {
@@ -58,13 +60,14 @@ function dispatch(req,{previous=null}={}) {
       if (db.prepare('SELECT id FROM runs WHERE previous_id=?').get(previous.id))
         reject(409,'ALREADY_RETRIED','已有后续重试，请查看最新运行。');
     }
-    const snap=checkEligibility(db,actor,b,revision);
+    const snap=checkEligibility(db,actor,b,revision,{order:req.order});
     checkAvailable(db,b,snap);
     const now=Date.now(),id=randomUUID();
     db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`)
       .run(id,b.id,snap.id,previous?.id||null,actor.owner,requestId,digest,mode,executor,now);
     reserve(db,scope(actor,scopeOf(b)),member,id);
+    require('./dependencies.cjs').capture(db,id,snap.cooperation,{order:req.order||null,simulation:true});
     const duration=scenario==='delay'?30000:1600;
     db.prepare('INSERT INTO simulation(run_id,scenario,member,remaining_ms,due_at) VALUES(?,?,?,?,?)').run(id,scenario,member,duration,now+180);
     event(db,id,'queued',{simulated:true,scenario,member,revision,previous:previous?.id||null},now);
@@ -119,6 +122,7 @@ function control(req) {
       event(db,row.id,'project-control',{before,mode},now);
       if(mode==='stopped' && row.executor==='mock') {simulation.cancel(db,row,'项目紧急停止',now);stopped++;}
     }
+    require('./stream.cjs').push(db,key,'control',mode);
     return {mode,stopped,pending:mode==='stopped'?items.length-stopped:0};
   });
 }
@@ -171,6 +175,8 @@ function tick(store,flags,now=Date.now()) {
       if(row.retired_at!==null){simulation.cancel(db,row,'原工作区已更换',now);continue;}
       if(row.status==='queued'){
         if(mode!=='open')continue;
+        try{require('./dependencies.cjs').guard(db,row,row,{current:row.id});}
+        catch(err){if(!err.expose)throw err;simulation.cancel(db,row,err.message,now);continue;}
         simulation.start(db,row,now);
       }else simulation.observe(db,row,now);
     }

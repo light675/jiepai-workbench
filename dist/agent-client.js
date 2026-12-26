@@ -2,13 +2,14 @@
 const AgentClient = (() => {
   const nonce=document.querySelector('meta[name="jiepai-runtime"]')?.content || '';
   const enabled=location.protocol==='http:' && location.hostname==='127.0.0.1' && /^[\da-f]{64}$/.test(nonce);
-  async function request(path,body,{signal}={}) {
+  async function request(path,body,{signal,seat}={}) {
     if(!enabled || !/^\/[a-zA-Z0-9_/-]+(?:\?[a-zA-Z0-9_&=%.*+-]*)?$/.test(path) || path.startsWith('//')) throw Error('Agent 运行服务未开启。');
     const headers={'X-Jiepai-Client':nonce};
     if(path!=='/health'){
       const source=ProjectAccess.identity();
       if(!source) throw Error('请先确认当前项目的绑定。');
-      headers['X-Jiepai-Owner']=source.owner;
+      if(seat)headers['X-Jiepai-Seat']=seat;
+      else headers['X-Jiepai-Owner']=source.owner;
     }
     if(body!==undefined) headers['Content-Type']='application/json';
     let response;

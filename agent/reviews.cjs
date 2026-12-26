@@ -7,6 +7,7 @@ const {hash}=require('./database.cjs');
 const path=require('node:path');
 const {unchanged}=require('./workbox.cjs');
 function valid(row,db,actor,store){
+  if(row.stale_reason)reject(409,'RECHECK_REQUIRED',row.stale_reason);
   binding(db,actor,row.binding_id);
   compare(db,row.binding_id,row.revision);
   if(row.status!=='succeeded'||!row.artifact||hash(row.artifact)!==row.artifact_digest)
@@ -79,6 +80,7 @@ function application(req,applyId,op) {
       const note=status==='applied' && body.undone===true?'已登记进度，完成状态已被用户撤销':'';
       db.prepare("UPDATE applications SET status=?,reason=?,settled_note=?,ack_at=?,attempted_at=CASE WHEN ?='failed' THEN NULL ELSE attempted_at END WHERE id=?")
         .run(status,reason,note,now,status,applyId);
+      if(status==='applied')require('./dependencies.cjs').applied(db,row,body.undone);
       event(db,row.id,'application',{applyId,status,reason,note},now);
     }
     return record(run(db,actor,row.id));

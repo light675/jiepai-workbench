@@ -26,7 +26,9 @@ const AgentWorkflow=(()=>{
   }
   const diff=(a,b)=>access.diff(a,b).map(key=>changedNames[key]||key);
   async function freezeInput(preview,options) {
-    if(preview.blocks.length)throw Error(preview.blocks.join('。'));
+    const waiting=options.awaitPrerequisite===true&&preview.context.predecessor?.status==='todo'&&
+      preview.context.task.status==='todo'&&!preview.context.children.length;
+    if(preview.blocks.length&&!waiting)throw Error(preview.blocks.join('。'));
     const {projectId,taskId,context}=preview;
     const {goal,acceptance}=options;
     const source=await access.exclusive(async()=>{
@@ -41,7 +43,7 @@ const AgentWorkflow=(()=>{
       return id;
     });
     const b=await api('/bindings',{...scope(projectId,source),source:source.source,taskId,context,goal,acceptance,confirmed:true});
-    if(b.blocks.length)throw Error(b.blocks.join('。'));
+    if(b.blocks.length&&!waiting)throw Error(b.blocks.join('。'));
     if(state.selected!==projectId || access.identity()?.generation!==source.generation ||
        localStorage.getItem(STORAGE_KEY)!==storedValue || diff(context,access.context(state,projectId,taskId)).length)
       throw Error('派发前内容已变化，请重新预览。');

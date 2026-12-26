@@ -2,11 +2,17 @@
 const {reject}=require('./contracts.cts');
 const {bind}=require('./bindings.cjs');
 const {dispatch,command,control}=require('./simulation.cjs');
-const {record,run,events,list,messages,scope}=require('./records.cjs');
+const {record,run,events,list,scope}=require('./records.cjs');
 const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  if(/^\/(?:messages|topics|orders|queue|meetings|seats|attachments|bulletins|directives|calls|stream-ticket|controls\/(?:project|all))(?:\/|$)/.test(path))
+    return require('./cooperation.cjs').cooperate(req,path);
+  require('./actors.cjs').owner(actor);
+  if(path==='/execution/revoke'&&method==='POST'){
+    const result=req.local.route(req,path);req.calls.stopChannel(scope(actor,req.body));return result;
+  }
   if(path==='/execution'||path.startsWith('/execution/'))return req.local.route(req,path);
   const teams=path.match(/^\/teams(?:\/(roster|export|preview|import|probe))?$/);
   if(teams&&(!teams[1]||method==='GET'&&['roster','export'].includes(teams[1])||method==='POST'&&['preview','import','probe'].includes(teams[1])))
@@ -14,7 +20,6 @@ function route(req) {
   if(method==='GET'){
     if(path==='/events')return events(req);
     if(path==='/runs')return list(req);
-    if(path==='/messages')return messages(req);
     const id=path.match(/^\/runs\/([a-f0-9-]+)$/);
     if(id)return record(run(store.db,actor,id[1]));
   } else if(method==='POST') {
@@ -23,9 +28,9 @@ function route(req) {
     if(path==='/controls'){
       const result=control(req);
       req.local.control(scope(actor,req.body),result.mode);
+      if(result.mode==='stopped')req.calls.stopChannel(scope(actor,req.body));
       return result;
     }
-    if(path==='/messages')return messages(req);
     const runRoute=path.match(/^\/runs\/([a-f0-9-]+)\/(actions|reviews)$/);
     if(runRoute){
       if(runRoute[2]==='reviews')return review(req,runRoute[1]);

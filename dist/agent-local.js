@@ -44,6 +44,7 @@ const AgentLocal=(()=>{
       acceptance:before?.acceptance.map(x=>x.check).join('\n')||m.previewDrafts['task:'+id]?.acceptance||'核对「'+task.context.task.title+'」的交付结果'};
     let data=await api('/execution'+query),resourceId=data.resources?.find(x=>x.channel===previous?.executor)?.id||data.resources?.[0]?.id;
     let chosen=previous?.member||'',frozen,requestId,revoking=false;
+    let chosenFiles=previous?.local?.plan?.files.map(f=>f.name),chosenWrite=previous?.local?.plan?.write;
     const current=()=>data.resources?.find(x=>x.id===resourceId);
     const label=x=>x.channel+' · '+x.model+' · '+modes[x.mode];
     const status=x=>x?.stage==='tested'?'已实测':x?.stage==='fixture'?'仅进程替身':x?.stage==='failed'?'不可用 · '+x.reason:
@@ -89,6 +90,9 @@ const AgentLocal=(()=>{
           '<details class="ag-evidence"><summary>文件版本与输入摘要</summary><pre>'+esc(JSON.stringify({files:p.files,input:p.inputDigest},null,2))+'</pre></details>'+
           '<p class="ag-warning">'+(p.terms==='local'?'内容将提交给本机模型服务。':'内容会离开本机，提交给指定的模型服务。')+
           '不允许模型调用工具。本机只在独立副本中应用获准差异，不会合并或发布。</p>'+
+          (previous?'':'<label>执行方式<select name="queueMode"><option value="">立即执行</option>'+
+            '<option value="assign">按指定成员排队</option><option value="smart">智能排队 · 限已核对成员</option>'+
+            '<option value="claim">由已核对成员领取</option></select></label>')+
           '<label class="ex-check"><input name="confirm" type="checkbox" required>我已核对并允许本次输入、资源与修改范围</label>'+btn('edit','返回检查');
         submit=previous?'确认新开运行':'确认本次调用';
       }else{
@@ -97,7 +101,12 @@ const AgentLocal=(()=>{
           '<label>授权模型与运行方式<select name="resource">'+data.resources.map(x=>option(x.id,label(x),resourceId)).join('')+'</select></label>'+
           '<div class="ag-facts">'+line('账号别名',a.provider+' · '+a.account)+line('来源',a.endpoint||terms[a.terms])+
           line('检查',status(c)+(c?.version?' · '+c.version:''))+
-          line('已选文件',data.files.join('、'))+line('副本写入',a.mode==='patch'?data.write.join('、'):'无')+'</div>'+
+          line('读取上限',data.files.join('、'))+line('写入上限',a.mode==='patch'?data.write.join('、'):'无')+'</div>'+
+          '<details class="ag-evidence"><summary>本次文件范围 · 可以缩小授权</summary>'+data.files.map(name=>
+            '<div class="co-file"><label class="ex-check"><input type="checkbox" name="files" value="'+esc(name)+'" '+
+            ((chosenFiles||data.files).includes(name)?'checked':'')+'>读取 '+esc(name)+'</label>'+
+            (a.mode==='patch'&&data.write.includes(name)?'<label class="ex-check"><input type="checkbox" name="write" value="'+esc(name)+'" '+
+            ((chosenWrite||data.write).includes(name)?'checked':'')+'>副本写入</label>':'')+'</div>').join('')+'</details>'+
           '<div class="ag-actions">'+btn('probe','核对程序与模型')+btn('team','团队与资源')+'</div>'+
           (candidates.length?'<label>可用成员<select name="member">'+candidates.map(y=>{
             const m=roster.find(z=>z.id===y.member);
@@ -120,6 +129,13 @@ const AgentLocal=(()=>{
       const k=e.target.name;
       if(k==='resource'){resourceId=e.target.value;render();}
       if(k==='member')chosen=e.target.value;
+      if(k==='files'||k==='write'){
+        const row=e.target.closest('.co-file');
+        if(k==='files'&&!e.target.checked&&row.querySelector('[name=write]'))row.querySelector('[name=write]').checked=false;
+        if(k==='write'&&e.target.checked)row.querySelector('[name=files]').checked=true;
+        chosenFiles=new FormData(form).getAll('files');
+        if(current()?.mode==='patch')chosenWrite=new FormData(form).getAll('write');
+      }
       if(k==='goal'||k==='acceptance'){
         values[k]=e.target.value;
         form.dataset.edited='true';
@@ -168,6 +184,10 @@ const AgentLocal=(()=>{
           now();
           if(source.generation!==scope.generation||ProjectAccess.diff(task.context,flow.preview(id).context).length)
             throw Error('个人任务已变化，请重新预览。');
+          if(form.elements.queueMode?.value){
+            await AgentQueue.localOrder(scope,frozen,requestId,form.elements.queueMode.value);
+            delete m.previewDrafts['task:'+id];dialog.close();m.notice='已提交本机派工，请到「协作 → 派工队列」核对状态。';return;
+          }
           const saved=await api('/runs',{...frozen.fields,requestId,executor:frozen.view.plan.channel,mode:'stage',
             confirmed:true,proof:frozen.view.proof,...(previous?{previousId:previous.id}:{})});
           delete m.previewDrafts['task:'+id];
@@ -177,7 +197,8 @@ const AgentLocal=(()=>{
         if(!member||!resource.check)throw Error('请先核对资源与成员授权。');
         const b=await flow.freezeInput(task,{goal:values.goal,acceptance:values.acceptance.split('\n').map(x=>x.trim()).filter(Boolean)});
         if(previous&&(previous.bindingId!==b.bindingId||previous.revision!==b.expectedRevision))throw Error('原任务已更新，请按最新修订新建委派。');
-        const fields={...b,resource:resource.id,model:member.model,member:member.member,teamRevision:data.teamRevision,checkId:resource.check.id};
+        const fields={...b,resource:resource.id,model:member.model,member:member.member,teamRevision:data.teamRevision,checkId:resource.check.id,
+          files:new FormData(form).getAll('files'),write:new FormData(form).getAll('write')};
         const view=await api('/execution/preview',fields);
         now();frozen={view,fields};requestId=crypto.randomUUID();
         render();

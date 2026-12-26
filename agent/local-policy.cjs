@@ -146,16 +146,20 @@ function setup(store,flags,policyFile,driver){
   }
   function validatePlan(req,enqueue=false){
     const {body,actor}=req;
-    const keys=['bindingId','expectedRevision','resource','member','model','teamRevision','checkId'];
+    const keys=['bindingId','expectedRevision','resource','member','model','teamRevision','checkId','files','write'];
     object(body,enqueue?[...keys,'requestId','executor','mode','proof','confirmed','previousId']:keys);
     const b=binding(db,actor,body.bindingId),key=scope(actor,scopeOf(b));
-    const snap=checkEligibility(db,actor,b,integer(body.expectedRevision,1));
+    const snap=checkEligibility(db,actor,b,integer(body.expectedRevision,1),{order:req.order,preview:!enqueue});
     checkAvailable(db,b,snap);
     const grantData=authorize(actor,key,string(body.resource,60),uuid(body.member),uuid(body.model),integer(body.teamRevision,1),uuid(body.checkId));
     const {resource,cfg,g,check,rights,model,node,m}=grantData;
-    const snapshot=files.inspect(cfg.root,cfg.files);
-    const write=resource.mode==='patch'?cfg.write:[];
-    const input=prompt(JSON.parse(snap.input),snapshot,write);
+    const chosen=body.files===undefined?cfg.files:body.files;
+    const write=body.write===undefined?(resource.mode==='patch'?cfg.write:[]):body.write;
+    if(!Array.isArray(chosen)||chosen.some(x=>!cfg.files.includes(x))||!Array.isArray(write)||
+       write.some(x=>!chosen.includes(x)||!cfg.write.includes(x))||new Set(write).size!==write.length||
+       (resource.mode==='patch')!==!!write.length)reject(403,'FILE_DENIED','文件选择须在授权清单内，写入范围必须包含在所选输入中。');
+    const snapshot=files.inspect(cfg.root,chosen);
+    const input=prompt({...JSON.parse(snap.input),cooperation:snap.cooperation},snapshot,write);
     const size=Buffer.byteLength(input);
     if(size>rights.limits.tokens)reject(409,'INPUT_BUDGET','输入超过预算预检上限，请减少上下文或提高成员的 Token 预算。');
     const limits=rights.models.find(x=>x.id===model.id);
@@ -180,7 +184,7 @@ function setup(store,flags,policyFile,driver){
     if(g.id!==job.g.id||state(db,job.key).revision!==job.plan.teamRevision)deny();
     return cfg;
   }
-  return {policy,grant,activate,describe,probe,preview,validatePlan,recordProbe,revoke,recheck,latest,
+  return {policy,grant,activate,describe,probe,preview,validatePlan,recordProbe,revoke,recheck,latest,authorize,
     close(){for(const x of probing.values())x.signal.abort();}};
 }
 module.exports={setup};

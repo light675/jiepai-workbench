@@ -26,7 +26,7 @@ const AgentTeam=(()=>{
     const roster=custom?data.members:AgentDemo.roster;
     const lead=custom?data.lead:'alpha';
     const prior=m.savedChannel||m.channel;
-    const channel=roster.some(r=>r.id===prior)||prior==='team'?prior:lead;
+    const channel=roster.some(r=>r.id===prior)||prior==='team'||m.topics?.some(t=>t.id===prior)?prior:lead;
     if(m.channel!==channel)m.messages=[];
     if(!roster.some(r=>r.id===m.member))m.member=lead;
     Object.assign(m,{roster,custom,lead,channel,teamRevision:data.revision,savedChannel:null});

@@ -155,7 +155,12 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
     ['核对范围','执行前核对实际输入和数据去向。Codex 使用已有登录。OpenCode 可指向已批准的本机模型或免费模型。'],
     ['产物','只读交付返回原文位置和结论。修改型交付仅对副本应用原文唯一的替换。采纳进度不会合并工程。'],
     ['取消与重试','点击取消后等待进程退出回执。无法自动恢复时先在节点核实，再确认中断，按新副本重新委派。']];
-  SECTION_GUIDES['agent-chat']=['会话','消息只记录在本地。模拟成员不会调用模型，发送消息不会触发委派。',
+  SECTION_GUIDES['agent-coop']=['项目协作','只管理当前项目。独立运行数据与个人项目分开保存。',
+    ['派工与依赖','先核对项目目录。附加前置须全部通过，母任务仍需在原项目手动确认。租约失联须先核对旧作业。'],
+    ['指令与通知','抄送的有效要求会让旧结果待复核。只有指定的接收人能读取本会话附件。'],
+    ['专题会','独立首轮锁定后再讨论，保留异议。总设计师的授权席位负责最后裁决。用户可随时终止。'],
+    ['控制与席位','凭单限项目、成员、团队修订与有效期。请勿把凭单粘贴进聊天。命令行任务中途停止后只能新开运行。']];
+  SECTION_GUIDES['agent-chat']=['会话','按次确认后才调用指定模型。发送消息不会触发委派。图片只供会话查看。',
     ['传递指令','如内容影响计划，请勾选抄送选项。Ctrl + Enter 发送。'],['引用任务','选中任务后，该任务随消息一起记录。']];
   SECTION_GUIDES['agent-team']=['团队与资源','使用模板会重新分配成员身份。如需保留私聊和任务归属，直接编辑原成员。',
     ['成员','总设计师只有一位。先把常驻成员设为接管候选并保存，再从这位成员的资料里确认接管。临时成员释放前先处理运行和待验收任务。'],
@@ -299,6 +304,8 @@ function save(next, restore = false, expected = storedValue) {
     damagedOriginal = null;
     if ($('#toast button')) dismissToast();
     $('#save-status').textContent = '已保存到本机';
+    if(!restore&&typeof AgentQueue!=='undefined'&&AgentClient.enabled)
+      queueMicrotask(()=>AgentQueue.saved().catch(()=>{}));
     return true;
   } catch (error) {
     toast(error.code==='STALE_WORKSPACE'?error.message:'浏览器无法写入本地存储，本次修改未保存。');

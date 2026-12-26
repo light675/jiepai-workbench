@@ -6,6 +6,7 @@ const {route}=require('./routes.cjs');
 const {tick,recover}=require('./simulation.cjs');
 const {createLocal}=require('./local-runs.cjs');
 const messages={
+  DEPENDENCY_MISSING:'本机协作服务缺少运行依赖，请在程序副本中按文档安装依赖后重启。个人模式仍可使用。',
   NO_SQLITE:'当前 Node.js 缺少 SQLite 支持。请使用已验证的 Node.js 24 并重新启动。',
   INVALID_DIR:'请指定独立的本机数据目录，不能放在程序目录、共享目录或链接内。',
   NEWER_SCHEMA:'运行库来自更新版本，请切回匹配的程序或从备份恢复到新目录。',
@@ -47,9 +48,11 @@ async function json(req) {
 }
 function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase,manualClock=false,driver}={}) {
   const flags=policy(env), nonce=randomBytes(32).toString('hex');
-  let store,errorCode,timer,local;
+  let store,errorCode,timer,local,calls,stream;
   function advance(now) {
-    if(store)tick(store,flags,now);
+    if(!store)return;
+    tick(store,flags,now);
+    require('./queue.cjs').pulse({store,local,calls,flags},now);
   }
   function start(){
     if(!flags.enabled || store)return;
@@ -58,14 +61,17 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       recover(store);
       local=createLocal({store,flags,policyFile:env.JIEPAI_EXEC_CONFIG,driver});
       local.recover();
-      if(flags.simulate && !manualClock)timer=setInterval(()=>{
+      calls=require('./discussion-calls.cjs').createCalls(store,local);
+      calls.recover();
+      stream=require('./stream.cjs').createStream(store);
+      if(!manualClock)timer=setInterval(()=>{
         try {advance();}
         catch {errorCode='OPEN_FAILED';close();}
       },180).unref();
       errorCode=null;
     } catch(err) {
       close();
-      errorCode=Object.hasOwn(messages,err.runtimeCode)?err.runtimeCode:'OPEN_FAILED';
+      errorCode=Object.hasOwn(messages,err.runtimeCode)?err.runtimeCode:err.code==='MODULE_NOT_FOUND'?'DEPENDENCY_MISSING':'OPEN_FAILED';
     }
   }
   function health(){
@@ -84,19 +90,21 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       authorize(req,origin);
       if (req.method==='GET' && req.url==='/api/agent/health') return respond(res,200,health());
       if(!store) reject(503,errorCode,messages[errorCode]);
-      const key=req.headers['x-jiepai-owner'];
-      if (!key || !/^[a-f0-9-]{36}$/.test(key)) reject(401,'IDENTITY','请先确认本地工作区身份。');
-      const actor={owner:hash(key),source:origin};
+      const key=req.headers['x-jiepai-owner'],seat=req.headers['x-jiepai-seat'];
+      if (!seat&&(!key || !/^[a-f0-9-]{36}$/.test(key))) reject(401,'IDENTITY','请先确认本地工作区身份。');
       const body=req.method==='POST'?await json(req):{};
-      const result=await route({store,flags,actor,body,local,method:req.method,url:new URL(req.url,origin)});
+      const actor=seat?require('./actors.cjs').principal(store.db,origin,seat):{owner:hash(key),source:origin};
+      const result=await route({store,flags,actor,body,local,calls,stream,method:req.method,url:new URL(req.url,origin)});
       respond(res,200,result);
     } catch(error) {
       if (error.expose) return respond(res,error.status,{error:error.code,message:error.message,details:error.details});
       respond(res,500,{error:'INTERNAL',message:'操作未完成。请检查本机服务并核对运行状态。'});
     }
   }
-  const close=()=>{ clearInterval(timer);local?.close();local=null;store?.close(); store=null; };
-  return {flags,start,health,authorize,handle,close,advance,html:body=>flags.enabled
+  function disconnect(){stream?.close();stream=null;}
+  function upgrade(req,socket,head){if(!stream)socket.destroy();else stream.upgrade(req,socket,head);}
+  const close=()=>{ clearInterval(timer);disconnect();calls?.close();calls=null;local?.close();local=null;store?.close(); store=null; };
+  return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))
     :body};
 }

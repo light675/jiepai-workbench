@@ -9,8 +9,8 @@ const port = Number(process.env.JIEPAI_PORT || 17641);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('JIEPAI_PORT 端口无效');
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
-  ...['style', 'tree', 'roles', 'planner','agent'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
-  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-local','agent-space',
+  ...['style', 'tree', 'roles', 'planner','collaboration','agent'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
+  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-local','agent-stream','agent-queue','agent-discussion','agent-meet','agent-collab','agent-space',
     'tree','roles','dates','app','planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
 ]);
 
@@ -61,6 +61,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.on('listening',runtime.start);
+server.on('upgrade',runtime.upgrade);
+const close=server.close.bind(server);
+server.close=function(callback){runtime.disconnect();return close(callback);};
 server.on('close',runtime.close);
 server.runtime=runtime;
 return server;

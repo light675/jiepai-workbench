@@ -11,7 +11,7 @@ const AgentSpace=(()=>{
   function remember(m=current){
     if(!m)return;
     const {layout,channel,drafts,selected,phase,runId,member,notes,impact,previewDrafts,localMessages}=m;
-    store(m.key,{layout,channel,drafts,selected,phase,runId,member,notes,impact,previewDrafts,localMessages,
+    store(m.key,{layout,channel,drafts,selected,phase,runId,member,notes,impact,previewDrafts,localMessages,linked:m.linked,retry:m.retry,
       panel:m.forcePanel||m.panel!=='list'?m.panel:'list'});
     store('jiepai-agent-sample',m.sample);
   }
@@ -21,7 +21,7 @@ const AgentSpace=(()=>{
     store(returnKey,{...prior,filters:Object.fromEntries(Object.entries(filters).filter(([,v])=>typeof v!=='object'))});
   }
   function detach(){
-    clearTimeout(timer);remember();current=null;
+    clearTimeout(timer);current?.stream?.stop();remember();current=null;
     document.body.classList.remove('agent-open');
   }
   function enter(taskId){
@@ -57,7 +57,7 @@ const AgentSpace=(()=>{
       member:saved.member||'alpha',people:window.innerWidth>=1060,forcePanel:panel==='detail'||panel==='member',
       busy:false,issue:'',health:null,records:[],active:[],events:[],control:'open',detail:null,panel,messages:[],
       drafts:saved.drafts||{},notes:saved.notes||{},previewDrafts:saved.previewDrafts||{},localMessages:saved.localMessages||[],
-      impact:!!saved.impact,historyLimit:30,eventLimit:30,serial:0,composition:false};
+      topics:[],linked:saved.linked||{},retry:saved.retry||{},impact:!!saved.impact,historyLimit:30,eventLimit:30,serial:0,composition:false};
   }
   function model(m){
     m.project=m.sample?AgentDemo.project:currentProject();
@@ -124,8 +124,20 @@ const AgentSpace=(()=>{
       const key=storageKey(false);
       if(m.key!==key) m.key=key;
       const query=new URLSearchParams(scope);
-      const team=await api('/teams/roster?'+query);
+      AgentStream.follow(m,items=>{
+        if(m!==current)return;
+        if(items.length&&dialog.open&&dialog.querySelector('#ag-coop')){
+          const button=dialog.querySelector('#ag-coop [data-co="reload"]');
+          if(button){button.dataset.changed='true';button.textContent='有更新 · 刷新';}
+        }
+        if(m.loading||m.busy){m.rerun=true;return;}
+        pull(m);
+      });
+      const [team,topics,orders]=await Promise.all([api('/teams/roster?'+query),api('/topics?'+query),api('/orders?'+query)]);
       if(!valid())return;
+      m.topics=topics.items;m.cooperation=orders;
+      if(orders.orders.some(o=>o.state==='waiting'&&o.reason.includes('前置快照')))
+        AgentQueue.refreshPrerequisites(scope,orders,m.project).catch(()=>{});
       AgentTeam.apply(m,team);
       const channel=m.channel;
       const [list,messages]=await Promise.all([
@@ -162,6 +174,7 @@ const AgentSpace=(()=>{
       m.loading=false;
       if(valid())paint(m);
       schedule(m);
+      if(m.rerun&&current===m&&!m.busy){m.rerun=false;clearTimeout(timer);timer=setTimeout(()=>pull(m),120);}
     }
   }
   function resetDetail(m,id,runId=''){
@@ -172,6 +185,7 @@ const AgentSpace=(()=>{
   }
   function start(sample){
     clearTimeout(timer);
+    current?.stream?.stop();
     const m=current=make(sample);
     m.toBottom=true;
     if(pendingTask){
@@ -302,7 +316,7 @@ const AgentSpace=(()=>{
     else {
       const target=await flow.ensure(m.project.id);
       m.scope=target;
-      await api('/messages',{...target,...payload});
+      return AgentDiscussion.send(m,payload);
     }
     if(m.drafts[channel]?.trim()===text)delete m.drafts[channel];
     m.impact=false;m.toBottom=true;
@@ -341,6 +355,21 @@ const AgentSpace=(()=>{
       case 'team':
         if(!m.sample)return perform(m,()=>AgentTeam.open(m,id,work=>perform(m,work)));
         return;
+      case 'coop':case 'ask':case 'attachment':
+        if(m.sample)return;
+        return perform(m,()=>AgentCollab.open(m,action==='coop'?id:action,action==='coop'?'':id,
+          {valid:()=>current===m&&view==='agent',paint:()=>paint(m,true),go:(a,k)=>handle(m,a,k),perform:fn=>perform(m,fn)}));
+      case 'quote':
+        if(m.sample)return;
+        m.linked[m.channel]={...m.linked[m.channel],ref:id};paint(m,true);
+        document.querySelector('#ag-compose textarea')?.focus();return;
+      case 'clear-links':delete m.linked[m.channel];return paint(m,true);
+      case 'resend':return perform(m,()=>AgentDiscussion.send(m,{channel:m.channel},true));
+      case 'draft-msg':{
+        const x=m.messages.find(i=>i.id===id);
+        if(x&&!m.sample)showRecord('tasks',null,{title:x.text.split('\n')[0].slice(0,120),description:x.text+'\n来自会话 '+id});
+        return;
+      }
       case 'local':case 'local-retry':
         if(!m.sample)return perform(m,()=>AgentLocal.open(m,id,action==='local-retry'?detailRow(m):null,
           {perform:work=>perform(m,work),select:r=>selectRun(m,r),team:()=>handle(m,'team'),shell:formShell}));

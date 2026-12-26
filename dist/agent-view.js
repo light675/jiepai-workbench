@@ -16,6 +16,9 @@ const AgentViews=(()=>{
   const assigned=(m,id)=>m.project.tasks.filter(t=>m.latest.get(t.id)?.member===id);
   const isLive=r=>['running','queued','paused','stopping','pausing','interrupted'].includes(r?.status);
   function label(m,t,r=m.latest.get(t.id)){
+    if(r?.recheck)return ['待复核','alert','blocked'];
+    const order=m.cooperation?.orders.find(o=>o.taskId===t.id&&!o.runId&&AgentQueue.active(o));
+    if(order)return [AgentQueue.label[order.state]||'排队','clock',order.held||order.state==='waiting'?'blocked':'idle'];
     if(r?.application?.status==='conflict')return ['回写冲突','alert','blocked'];
     if(r?.application?.status==='failed')return ['写入失败','alert','blocked'];
     if(r?.application?.status==='pending')return [r.application.attemptedAt?'待核对回执':'待写回','clock','review'];
@@ -33,6 +36,10 @@ const AgentViews=(()=>{
   const tag=(m,t,r)=>status(label(m,t,r));
   function blocker(m,t){
     const prev=m.tasks.get(t.dependency);
+    const order=m.cooperation?.orders.find(o=>o.taskId===t.id&&!o.runId&&AgentQueue.active(o));
+    if(order)return order.reason;
+    const pending=m.cooperation?.graph.tasks.find(o=>o.id===t.id)?.extra.filter(id=>m.tasks.get(id)?.status!=='done');
+    if(pending?.length)return '等待附加前置 · '+pending.map(id=>m.tasks.get(id)?.title||'已移除').join('、');
     if(m.sample && t.id==='offline')return '等待「修复断线重连」和「研究分片过期策略」';
     if(prev && prev.status!=='done')return '等待「'+prev.title+'」确认完成';
     if(m.parents.has(t.id))return '母任务由你确认，请选择末级任务委派。';
@@ -66,7 +73,7 @@ const AgentViews=(()=>{
   function progress(m){
     const stats=progressTotals(leafTasks(m.project));
     const scoped=[...m.latest.values()].filter(r=>m.tasks.has(r.taskId) && (!m.phase || m.tasks.get(r.taskId).phase===m.phase));
-    const accepted=scoped.filter(r=>r.decision==='accepted').length;
+    const accepted=scoped.filter(r=>r.decision==='accepted'&&!r.recheck).length;
     return '<div class="ag-metrics">'+[['项目完成',stats.done,stats.total],['Agent 验收',accepted,scoped.length]].map(([text,num,den])=>
       '<div class="ag-metric"><div class="ag-line"><span>'+text+'</span><strong>'+(den?num+' / '+den:'暂无委派')+'</strong></div>'+
       '<progress value="'+num+'" max="'+(den||1)+'" aria-label="'+text+'"></progress></div>').join('')+'</div>';
@@ -82,7 +89,7 @@ const AgentViews=(()=>{
           (list.length?'<span class="ag-count" title="活动任务">'+list.length+'</span>':'')+'</button>';
       }).join('')+
       '<div class="ag-kicker">群聊</div>'+act('talk','项目讨论组','chat','ag-group',idAttr('team')+' aria-pressed="'+(m.channel==='team')+'"')+
-      '<div class="ag-kicker">专题会</div><p class="ag-muted">暂无专题会</p></div>'+
+      (m.sample?'<div class="ag-kicker">专题会</div><p class="ag-muted">暂无专题会</p>':AgentCollab.decorate(m))+'</div>'+
       '<div class="ag-rail-foot"><small>'+esc(busyCount?busyCount+' 位成员有活动任务':'暂无活动任务')+'</small></div></aside>';
   }
   function feed(m){
@@ -93,7 +100,7 @@ const AgentViews=(()=>{
     }
     for(const x of m.messages){
       const from=member(m,x.channel);
-      messages.push({who:'user',when:time(x.at),text:x.text,taskId:x.taskId,key:x.id,
+      messages.push({who:x.speaker||'user',raw:x,when:time(x.at),text:x.text,taskId:x.taskId,key:x.id,
         flag:x.impact?(m.channel===m.lead && x.channel!==m.lead?'同步自 '+(from?.name||'项目讨论组'):'影响计划 · 总设计师可见'):'已记录'});
     }
     if(!m.sample && m.channel!=='team'){
@@ -109,15 +116,16 @@ const AgentViews=(()=>{
       const who=member(m,m.channel);
       const lead=m.channel===m.lead;
       return '<div class="ag-welcome"><div class="ag-welcome-mark">'+(who?avatar(who):icon('chat'))+'</div>'+
-        '<h3>'+esc(lead?'本阶段要交付什么？':who?who.name+' · '+who.role:'项目讨论组')+'</h3>'+
+        '<h3>'+esc(lead?'本阶段要交付什么？':who?who.name+' · '+who.role:AgentDiscussion.label(m,m.channel))+'</h3>'+
         '<p>'+esc(who?.description||'记录团队范围内的讨论。')+'。在下方添加说明，或选择一项任务查看委派预览。</p>'+
-        '<p class="ag-muted">'+(m.sample?'隔离样例只回放预设事件。':m.health?.configured?.real?'要调用模型，请从任务详情进入本机 CLI。':'当前为模拟模式，')+'消息只在本机记录，不会调用模型。</p></div>';
+        '<p class="ag-muted">'+(m.sample?'隔离样例只回放预设事件。':m.health?.configured?.real?'发送后可以指定模型回答，需另行核对输入。':'消息只在本机记录，不会调用模型。')+'</p></div>';
     }
     return messages.map(x=>{
       const author=member(m,x.who);
       const task=m.tasks.get(x.taskId);
       return '<article class="ag-post">'+avatar(author)+'<div><div class="ag-sender"><strong>'+esc(author?.name||'我')+'</strong>'+
         '<small>'+esc(x.activity?'运行记录':author?.role||x.flag)+'</small><time>'+esc(x.when)+'</time></div><p>'+esc(x.text)+'</p>'+
+        AgentDiscussion.message(m,x.raw)+(x.activity?act('run','查看原始记录','clock','ag-quiet',idAttr(x.key)):'')+
         (task?taskButton(m,task):'')+'</div></article>';
     }).join('');
   }
@@ -126,17 +134,18 @@ const AgentViews=(()=>{
     const draft=m.drafts[m.channel]||'';
     const t=m.tasks.get(m.selected);
     return '<div class="ag-chat"><header class="ag-line ag-subhead"><div>'+mini('members','切换成员','menu')+
-      '<strong>'+esc(r?.name||'项目讨论组')+'</strong><span class="ag-muted">'+esc(r?.role||'项目内会话')+'</span>'+
+      '<strong>'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'</strong><span class="ag-muted">'+esc(r?.role||'项目内会话')+'</span>'+
       helpButton('agent-chat','会话')+'</div>'+mini('tasks','阶段与任务','list')+'</header>'+
       '<section class="ag-log ag-scroll" aria-label="会话内容">'+feed(m)+'</section>'+
       '<div class="ag-compose-wrap">'+(t?'<div class="ag-context">'+icon('tasks')+
         '<button data-ag="task" '+idAttr(t.id)+'>'+esc(recordNumber('tasks',t)+' · '+t.title)+'</button>'+tag(m,t)+
         mini('unpin','取消引用','close')+'</div>':'')+
-      '<form class="ag-compose" id="ag-compose"><textarea name="text" maxlength="4000" aria-label="消息内容" rows="2" placeholder="补充要求或记录问题，Ctrl + Enter 发送">'+esc(draft)+'</textarea>'+
+      '<form class="ag-compose" id="ag-compose">'+AgentDiscussion.extras(m)+'<textarea name="text" maxlength="4000" aria-label="消息内容" rows="2" placeholder="补充要求或记录问题，Ctrl + Enter 发送">'+esc(draft)+'</textarea>'+
       '<div class="ag-line"><label><input name="impact" type="checkbox" '+(m.impact?'checked':'')+'> 影响计划，抄送总设计师</label>'+
         '<div>'+(!m.sample && t && t.status==='todo' && !isLive(m.latest.get(t.id))?act('preview','委派预览','agent','ag-quiet',idAttr(t.id)):'')+
         '<button type="submit" class="ag-btn ag-primary" '+(!draft.trim()?'disabled':'')+'>记入会话'+icon('send')+'</button></div></div></form>'+
-      '<small class="ag-footnote">'+(m.sample?'仅限样例会话，退出样例不影响项目。':'本机会话 · 发消息不会自动派工或改变计划。')+'</small></div></div>';
+      '<small class="ag-footnote">'+(m.sample?'仅限样例会话，退出样例不影响项目。':
+        '<span data-connection="'+(m.live?'live':'poll')+'">'+(m.live?'实时连接':m.scope?'定期刷新':'本机会话')+'</span> · 发送不会自动调用模型。')+'</small></div></div>';
   }
   function phasePick(m){
     const phases=[...new Set(m.project.tasks.map(t=>t.phase).filter(Boolean))];
@@ -224,11 +233,13 @@ const AgentViews=(()=>{
     const retry=['failed','cancelled'].includes(r.status)||['rejected','needs_recheck'].includes(r.decision);
     if(retry&&!r.retired)controls.push(r.local?act('local-retry','核对并新开运行','swap','',idAttr(r.taskId)):act('retry','重试 / 改派','swap'));
     const changes=AgentWorkflow.changes(r);
-    const canDecide=r.decision==='pending';
-    const waiting=a && ['pending','failed'].includes(a.status);
+    const canDecide=r.decision==='pending'&&!r.recheck;
+    const waiting=a && ['pending','failed'].includes(a.status)&&!r.recheck;
     return '<div class="ag-note">'+(r.simulated?'模拟运行 · ':'')+esc(r.id.slice(0,8))+' · 修订 '+r.revision+' · '+esc(({success:'正常完成',failure:'执行失败',delay:'延迟 30 秒',expired:'产物过期'})[r.scenario]||r.executor)+
       (r.previousId?' · '+act('run','上次运行','left','ag-quiet',idAttr(r.previousId)):'')+'</div>'+
       (controls.length?'<div class="ag-actions">'+controls.join('')+'</div>':'')+
+      (r.recheck?'<p class="ag-warning">'+esc(r.recheck)+'</p>':'')+
+      (r.dispatchContext?'<details class="ag-evidence"><summary>前置产物、计划与指令</summary><pre>'+esc(JSON.stringify(r.dispatchContext,null,2))+'</pre></details>':'')+
       (r.local?AgentLocal.details(r):'')+
       '<details class="ag-evidence"><summary>委派目标与快照</summary><p>'+esc(r.input.goal)+'</p>'+
       '<ol>'+r.input.acceptance.map(check=>'<li>'+esc(check.check)+'</li>').join('')+'</ol>'+
@@ -292,7 +303,8 @@ const AgentViews=(()=>{
       '<div class="ag-ribbon"><div>'+act('back','返回项目','left','ag-quiet')+
         '<span class="ag-separator"></span><span class="ag-stage" title="'+esc(m.phase||'全部阶段')+'">'+esc(m.phase||'全部阶段')+'</span>'+
         '<small>阶段模式 · 手动</small></div><div>'+
-        (!m.sample?act('team','团队与资源','agent','ag-quiet','title="团队与资源" aria-label="团队与资源"')+
+        (!m.sample?act('coop','协作','layers','ag-quiet','data-id="queue" title="派工、会话与专题会" aria-label="协作"')+
+          act('team','团队与资源','agent','ag-quiet','title="团队与资源" aria-label="团队与资源"')+
           act('sample','ZTransfer 样例','book','ag-quiet')+act('history','运行记录','clock','ag-quiet','title="运行记录" aria-label="运行记录"'):
           '<small>独立样例 · 不写入个人数据</small>'+act('reset-replay','重置样例','swap','ag-quiet'))+
         (m.layout!=='chat'||!hasSide?mini('tasks','阶段与任务','list'):'')+'</div></div>'+
