@@ -3,7 +3,7 @@ const AgentClient = (() => {
   const nonce=document.querySelector('meta[name="jiepai-runtime"]')?.content || '';
   const enabled=location.protocol==='http:' && location.hostname==='127.0.0.1' && /^[\da-f]{64}$/.test(nonce);
   async function request(path,body,{signal}={}) {
-    if(!enabled || !/^\/[a-zA-Z0-9_/?&=%.-]+$/.test(path) || path.includes('..')) throw Error('Agent 运行服务未开启。');
+    if(!enabled || !/^\/[a-zA-Z0-9_/-]+(?:\?[a-zA-Z0-9_&=%.*+-]*)?$/.test(path) || path.startsWith('//')) throw Error('Agent 运行服务未开启。');
     const headers={'X-Jiepai-Client':nonce};
     if(path!=='/health'){
       const source=ProjectAccess.identity();

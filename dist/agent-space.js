@@ -53,6 +53,7 @@ const AgentSpace=(()=>{
     const latest=new Map(sample?AgentDemo.demoRuns.map(r=>[r.taskId,r]):[]);
     const panel=['list','member','history','closed','detail'].includes(saved.panel)?saved.panel:layout==='chat'?'list':'closed';
     return {key,scope,sample,project,roster,layout,channel,phase,selected,latest,notice,runId:saved.runId||'',
+      lead:'alpha',custom:false,savedChannel:sample?null:saved.channel,
       member:saved.member||'alpha',people:window.innerWidth>=1060,forcePanel:panel==='detail'||panel==='member',
       busy:false,issue:'',health:null,records:[],active:[],events:[],control:'open',detail:null,panel,messages:[],
       drafts:saved.drafts||{},notes:saved.notes||{},previewDrafts:saved.previewDrafts||{},localMessages:saved.localMessages||[],
@@ -123,6 +124,9 @@ const AgentSpace=(()=>{
       const key=storageKey(false);
       if(m.key!==key) m.key=key;
       const query=new URLSearchParams(scope);
+      const team=await api('/teams/roster?'+query);
+      if(!valid())return;
+      AgentTeam.apply(m,team);
       const channel=m.channel;
       const [list,messages]=await Promise.all([
         api('/runs?'+query+'&limit='+m.historyLimit),
@@ -216,7 +220,8 @@ const AgentSpace=(()=>{
   function showPreview(m,id){
     if(m.sample)throw Error('样例只可回放，不能进行真实派发。');
     const p=flow.preview(id),task=p.context.task;
-    const defaults={goal:task.description||task.title,acceptance:'核对「'+task.title+'」的交付结果',scenario:'success',member:'gamma'};
+    const defaults={goal:task.description||task.title,acceptance:'核对「'+task.title+'」的交付结果',scenario:'success',
+      member:m.custom?m.roster.find(k=>k.kind==='engineer')?.id||m.lead:'gamma'};
     const draft=m.previewDrafts['task:'+id]||defaults;
     const reasons=p.blocks.slice();
     if(!storedValue)reasons.push('未保存的示例无法派发，请先点击工作空间顶部「保存当前示例」。');
@@ -330,7 +335,11 @@ const AgentSpace=(()=>{
         if(id!=='chat' && m.panel==='list')m.panel='closed';
         if(id==='chat' && m.panel==='closed'){m.panel='list';m.forcePanel=false;}
         break;
+      case 'team':
+        if(!m.sample)return perform(m,()=>AgentTeam.open(m,id,work=>perform(m,work)));
+        return;
       case 'talk':
+        m.savedChannel=null;
         m.channel=id;m.layout='chat';m.people=window.innerWidth>=1060;m.toBottom=true;
         m.messages=[];m.serial++;
         if(m.panel==='member'||m.panel==='closed')m.panel=m.selected?'detail':'list';
@@ -414,6 +423,7 @@ const AgentSpace=(()=>{
     try {handle(current,el.dataset.ag,el.dataset.id);}
     catch(err){showError(current,err);}
   });
+  AgentTeam.drag(()=>current,perform);
   document.addEventListener('input',e=>{
     const m=current;
     if(!m||!e.target.closest('#ag-root'))return;

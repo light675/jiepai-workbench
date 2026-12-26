@@ -2,10 +2,14 @@
 const {reject}=require('./contracts.cts');
 const {bind}=require('./bindings.cjs');
 const {dispatch,command,control}=require('./simulation.cjs');
-const {record,run,events,list,messages}=require('./records.cjs');
+const {record,run,events,list,messages,scope}=require('./records.cjs');
+const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  const teams=path.match(/^\/teams(?:\/(roster|export|preview|import|probe))?$/);
+  if(teams&&(!teams[1]||method==='GET'&&['roster','export'].includes(teams[1])||method==='POST'&&['preview','import','probe'].includes(teams[1])))
+    return teamRoute(req,scope(actor,method==='GET'?Object.fromEntries(url.searchParams):req.body),teams[1]);
   if(method==='GET'){
     if(path==='/events')return events(req);
     if(path==='/runs')return list(req);

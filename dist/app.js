@@ -153,6 +153,11 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
     ['停止与回写','暂停派发会保留运行中的任务。紧急停止会取消本项目的模拟运行。验收时可只添加进度，或添加进度并完成个人任务。']];
   SECTION_GUIDES['agent-chat']=['会话','消息只记录在本地。模拟成员不会调用模型，发送消息不会触发委派。',
     ['传递指令','如内容影响计划，请勾选抄送选项。Ctrl + Enter 发送。'],['引用任务','选中任务后，该任务随消息一起记录。']];
+  SECTION_GUIDES['agent-team']=['团队与资源','使用模板会重新分配成员身份。如需保留私聊和任务归属，直接编辑原成员。',
+    ['成员','总设计师只有一位。先把常驻成员设为接管候选并保存，再从这位成员的资料里确认接管。临时成员释放前先处理运行和待验收任务。'],
+    ['资源','填写账号别名，设置节点与模型，再在成员里授权。相同账号始终用同一个别名。不要在任何输入框里填密码或密钥。'],
+    ['权限','预览查看成员和各节点的共同权限。模拟检查不会连接外部服务，也不能证明模型真实可用。'],
+    ['模板与版本','导出只保留职责、组织结构和预算等通用设置。停用不会删除版本。还原会将所选版本作为新版本启用。']];
   SECTION_GUIDES.roles=SECTION_GUIDES.roles.map(v=>Array.isArray(v)&&v[0]==='Agent 视图'?['Agent 视图','进入独立工作空间并保留职业。']:v);
 }
 function helpButton(topic, label) {
@@ -179,6 +184,7 @@ function editorGuide(title) {
   if (title.endsWith(' · 交付明细')) return 'progress';
   if (title==='定位任务' || title==='待排期任务') return 'gantt';
   const form = dialog.querySelector('form');
+  if(form?.id==='ag-team')return 'agent-team';
   if(form?.classList.contains('ag-form'))return 'agent';
   if (form?.id === 'record-form') return form.dataset.kind === 'tasks' ? 'taskEdit' : form.dataset.kind;
   const forms = {'planner-form':'planner','planner-preview':'planner','planner-config-form':'api','project-form':'projects','progress-form':'notes'};
@@ -1099,6 +1105,7 @@ function hasEdits() {
   if (!dialog.open) return false;
   const editor = dialog.querySelector('form');
   if (!editor) return false;
+  if (editor.dataset.edited==='true') return true;
   if (editor.id==='planner-preview') return true;
   if (editor.id==='planner-form') return editor.hasAttribute('data-draft') || !!editor.elements.goal.value.trim();
   return baselines.has(editor) && baselines.get(editor)!==editorValues(editor);

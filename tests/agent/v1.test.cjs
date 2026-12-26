@@ -12,6 +12,18 @@ const {policy}=require('../../agent/runtime.cjs');
 const code=expected=>e=>e.runtimeCode===expected || e.code===expected;
 const actor={owner:hash(randomUUID()),source:'http://127.0.0.1:1'};
 
+test('V1-02 · 子进程实际关闭 Node SQLite 后，服务报告降级且保留个人入口',t=>{
+  const dir=tmp(t);
+  const code=`const {createRuntime}=require('./agent/runtime.cjs');
+    const service=createRuntime({dir:process.argv[1],env:{JIEPAI_AGENT:'1',JIEPAI_SIMULATE:'1'}});
+    service.start();console.log(JSON.stringify(service.health()));service.close();`;
+  const result=spawnSync(process.execPath,['--no-experimental-sqlite','-e',code,dir],{cwd:path.join(__dirname,'../..'),windowsHide:true,encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  const status=JSON.parse(result.stdout);
+  assert.equal(status.ready,false);assert.equal(status.code,'NO_SQLITE');
+  assert.ok(!fs.existsSync(path.join(dir,'runtime.sqlite')));
+});
+
 test('V1-03 · 定位使用真实项目和任务 ID，快照深冻结，母任务和直接前置不投影',()=>{
   const w=sample(), p=w.projects[0];
   const sibling=structuredClone(p); sibling.id='p2';sibling.tasks[3].title='同号异项目';

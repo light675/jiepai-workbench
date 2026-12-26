@@ -61,7 +61,8 @@ async function start(options={},port=0) {
       headers:{origin,connection:'close','content-type':'application/json','x-jiepai-client':nonce,'x-jiepai-owner':owner,...headers},
       body:JSON.stringify(body),...extra});
     const result=await response.json();
-    assert.equal(response.status,expected,route+' '+JSON.stringify(result).slice(0,300));
+    const allowed=Array.isArray(expected)?expected:[expected];
+    assert.ok(allowed.includes(response.status),route+' HTTP '+response.status+', expected '+allowed.join('/')+' '+JSON.stringify(result).slice(0,300));
     return result;
   }
   async function stop(){

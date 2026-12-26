@@ -3,7 +3,8 @@ const {randomUUID}=require('node:crypto');
 const {hash}=require('./database.cjs');
 const {reject,ensure,object,choice,integer,uuid}=require('./contracts.cts');
 const {binding,compare}=require('./bindings.cjs');
-const {record,run,scope,scopeOf,active,names,event,controlMode,fixedMembers,joined}=require('./records.cjs');
+const {record,run,scope,scopeOf,active,names,event,controlMode,joined}=require('./records.cjs');
+const {reserve}=require('./teams.cjs');
 const {stable,blocks}=require('../dist/project-access.js');
 const scenarios=['success','failure','delay','expired'];
 const liveStatus="('queued','running','pausing','paused','stopping','interrupted')";
@@ -34,7 +35,7 @@ function dispatch(req,{previous=null}={}) {
   object(body,['requestId','bindingId','expectedRevision','executor','mode','scenario','member']);
   const requestId=uuid(body.requestId),revision=integer(body.expectedRevision,1);
   const executor=choice(body.executor,['mock']), mode=choice(body.mode,['stage','project']);
-  const member=choice(body.member,fixedMembers),scenario=choice(body.scenario,scenarios);
+  const member=body.member,scenario=choice(body.scenario,scenarios);
   const digest=hash(stable({body,previous:previous?.id||null}));
   return store.write(()=>{
     const prior=db.prepare('SELECT id,request_hash FROM runs WHERE owner=? AND request_id=?').get(actor.owner,requestId);
@@ -60,6 +61,7 @@ function dispatch(req,{previous=null}={}) {
     db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`)
       .run(id,b.id,snap.id,previous?.id||null,actor.owner,requestId,digest,mode,executor,now);
+    reserve(db,scope(actor,scopeOf(b)),member,id);
     const duration=scenario==='delay'?30000:1600;
     db.prepare('INSERT INTO simulation(run_id,scenario,member,remaining_ms,due_at) VALUES(?,?,?,?,?)').run(id,scenario,member,duration,now+180);
     event(db,id,'queued',{simulated:true,scenario,member,revision,previous:previous?.id||null},now);

@@ -6,9 +6,9 @@ const crypto=require('node:crypto');
 const root=path.resolve(__dirname,'..');
 const manifest=['LICENSE','README.md','docs/运行与恢复.md','docs/开发记录.md','docs/overview.png','docs/tree.png','Start-Jiepai-Edge.ps1','package.json','package-lock.json','edge-server.cjs','ai-service.cjs',
   ...['index.html','app.js','data.js','dates.js','planner.js','planner.css','roles.css','roles.js','style.css','tree.css','tree.js',
-    'project-access.js','agent-client.js','agent-workflow.js','agent-demo.js','agent-view.js','agent-space.js','agent.css'].map(f=>'dist/'+f),
+    'project-access.js','agent-client.js','agent-workflow.js','agent-demo.js','agent-roster.js','agent-view.js','agent-team.js','agent-space.js','agent.css'].map(f=>'dist/'+f),
   ...['runtime.cjs','contracts.cts','database.cjs','maintenance.cjs','bindings.cjs','migrations/001-runtime.sql','migrations/002-simulation.sql',
-    'routes.cjs','simulation.cjs','records.cjs','reviews.cjs'].map(f=>'agent/'+f)];
+    'migrations/003-teams.sql','teams.cjs','resource-policy.cjs','routes.cjs','simulation.cjs','records.cjs','reviews.cjs'].map(f=>'agent/'+f)];
 function verify(){
   for (const dir of ['dist','agent']) {
     const all=fs.readdirSync(path.join(root,dir),{recursive:true,withFileTypes:true});

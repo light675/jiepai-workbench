@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {hash}=require('./database.cjs');
 const {reject,uuid,string,integer,ensure,object,choice,noCredentials}=require('./contracts.cts');
 const {stable}=require('../dist/project-access.js');
-const fixedMembers=['alpha','beta','gamma','delta','sigma','echo','nova'];
+const {roster,fixedMembers}=require('./teams.cjs');
 const active=['queued','running','pausing','paused','stopping','interrupted'];
 const names=['instance','generation','projectId'];
 function scope(actor,fields) {
@@ -90,7 +90,8 @@ function messages(req) {
   const {actor,body,url,method,store}=req,db=store.db;
   const target=method==='POST'?body:Object.fromEntries(url.searchParams);
   const key=scope(actor,target);
-  const channel=choice(target.channel,[...fixedMembers,'team']);
+  const {ids,lead}=roster(db,key);
+  const channel=choice(target.channel,[...ids,'team']);
   if(method==='POST'){
     object(body,[...names,'channel','text','taskId','impact','id']);
     const id=uuid(body.id),text=string(body.text,4000).trim(),taskId=string(body.taskId,240,true);
@@ -110,8 +111,8 @@ function messages(req) {
   }
   const {after,limit}=page(url.searchParams);
   const rows=db.prepare(`SELECT seq,id,channel,speaker,body AS text,task_id AS taskId,impact,created_at AS at
-    FROM messages WHERE scope=? AND (channel=? OR (?='alpha' AND impact=1)) AND seq>? ORDER BY seq LIMIT ?`)
-    .all(key,channel,channel,after,limit+1);
+    FROM messages WHERE scope=? AND (channel=? OR (?=1 AND impact=1)) AND seq>? ORDER BY seq LIMIT ?`)
+    .all(key,channel,Number(channel===lead),after,limit+1);
   return {items:rows.slice(0,limit),after:rows.slice(0,limit).at(-1)?.seq??after,more:rows.length>limit};
 }
 module.exports={record,run,scope,scopeOf,page,active,names,event,events,list,controlMode,messages,fixedMembers,joined};
