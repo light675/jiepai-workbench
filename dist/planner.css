@@ -1,0 +1,62 @@
+.planner-config, .planner-note, .planner-status, .planner-target, .planner-row, .planner-dates, .planner-children, #planner-form .date-fields {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+#dialog:has(#planner-preview), #dialog:has(#planner-form) {
+  width: min(620px, calc(100vw - 24px));
+}
+#dialog :is(#planner-preview, #planner-form, #planner-config-form) :is(.field, .form-grid) {
+  min-width: 0;
+}
+.planner-note, .planner-status, .planner-target, .planner-config summary, .planner-children summary {
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.planner-note { color: var(--muted); }
+.planner-status { color: var(--accent); }
+.planner-config, .planner-row { padding-top: 12px; border-top: 1px solid var(--line); }
+.planner-config summary, .planner-children summary { cursor: pointer; color: var(--text); font-weight: 600; }
+.planner-config > .form-grid, .planner-children > .form-grid, .planner-children > .field { margin-top: 10px; }
+.planner-config [data-plan="forget"], #planner-config-form [data-plan="forget"] { justify-self: start; padding-inline: 0; }
+.planner-row, .planner-dates { margin: 0; padding: 0; border: 0; }
+.planner-editor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 10px;
+  padding: 14px 0 8px;
+}
+.planner-row {
+  position: relative;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.planner-task > summary { padding-right: 60px; cursor: pointer; overflow-wrap: anywhere; font-size: 13px; }
+.planner-task > summary small { display: block; font-size: 12px; margin: 4px 0 0 16px; color: var(--muted); }
+.planner-review {
+  grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;
+  padding:6px 8px 6px 12px;border-radius:6px;background:var(--inset);font-size:13px;
+}
+.planner-review strong {font-weight:600}
+.planner-review [data-plan=inspect] {color:var(--amber);min-height:30px;font-weight:600}
+.planner-review [data-plan=inspect]:hover {text-decoration:underline}
+.planner-review [data-plan=toggle] {margin-left:auto;font-size:12px}
+.planner-warning {display:block;font-size:12px;margin:4px 0 0 16px;color:var(--amber);line-height:1.6}
+.planner-task {scroll-margin-block:126px 74px}
+@media (min-width:501px) and (min-height:550px) {
+  #dialog:not(:has(.sync-warning)) .planner-review {position:sticky;top:60px;z-index:1}
+}
+.planner-row > .button { position: absolute; top: 10px; right: 0; min-height: 28px; }
+.planner-children textarea { min-height: 60px; }
+.planner-row .date-fields { min-width: 0; grid-column: 1/-1; }
+#planner-preview .dialog-actions [data-plan="back"] { margin-right: auto; }
+#planner-form [data-plan="resume"] { margin-right: auto; }
+#planner-form .dialog-actions [hidden] { display: none; }
+#planner-preview :is(input, textarea), #planner-form :is(input, textarea) { scroll-margin-block: 74px; }
+#planner-preview .planner-row :is(input,textarea,select) { scroll-margin-block: 126px 86px; }
+#planner-preview .form-error, #planner-form .form-error { scroll-margin-block: 84px; }
+@media (max-width: 460px) {
+  .planner-editor, #planner-form .form-grid, #planner-config-form .form-grid { grid-template-columns: minmax(0,1fr); }
+  #planner-preview .dialog-actions { gap: 4px; }
+  #planner-preview .dialog-actions .button { padding-inline: 6px; }
+}

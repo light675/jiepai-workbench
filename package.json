@@ -1,0 +1,21 @@
+{
+  "name": "jiepai-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "description": "本地运行的个人项目工作台，支持进度树、时间图、职业视图和可选的 AI 规划。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/light675/jiepai-workbench.git"
+  },
+  "scripts": {
+    "start": "node edge-server.cjs",
+    "test": "node --test --test-concurrency=4 tests/*.cjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

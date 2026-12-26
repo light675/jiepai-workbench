@@ -1,0 +1,27 @@
+# Dependencies, local configuration and editor state
+node_modules/
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Logs, test runs and browser data
+*.log
+*.tmp
+*.bak
+test-results/
+playwright-report/
+coverage/
+user-data/
+
+# Workspace exports and backups
+*.json
+!package.json
+!package-lock.json
+backups/
+*.zip

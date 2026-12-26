@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087963">
+  <meta name="description" content="节拍项目工作台，本地管理项目、排期与进度。">
+  <title>节拍 · 项目工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23087963'/%3E%3Cpath d='M8 16v7m8-15v16m8-14v8' stroke='white' fill='none' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <script src="data.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="roles.css">
+  <link rel="stylesheet" href="tree.css">
+  <link rel="stylesheet" href="planner.css">
+  <script defer src="dates.js"></script>
+  <script defer src="roles.js"></script>
+  <script defer src="tree.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="planner.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="侧栏">
+      <div class="sidebar-head">
+        <a class="brand" href="#overview" aria-label="节拍项目工作台"><span class="brand-mark" data-icon="pulse"></span><strong>节拍</strong><span class="brand-caption">项目工作台</span></a>
+        <button class="icon-button menu-dismiss" type="button" data-action="close-menu" aria-label="关闭侧栏"><span data-icon="close"></span></button>
+      </div>
+      <div id="role-control"></div>
+      <nav id="navigation" aria-label="项目视图"></nav>
+      <div class="nav-label"><button data-action="projects">我的项目</button><button data-action="new-project" title="新建项目" aria-label="新建项目"><span data-icon="plus"></span></button></div>
+      <div id="project-control"></div>
+      <div class="sidebar-footer">
+        <button class="nav-link" data-action="appearance"><span data-icon="palette"></span>外观设置<span class="accent-sample" aria-hidden="true"></span></button>
+        <button class="nav-link" data-action="planner" data-mode="settings"><span data-icon="sliders"></span>AI 接口设置</button>
+        <button class="nav-link" data-action="settings"><span data-icon="database"></span>数据管理</button>
+        <div class="local-state"><span data-icon="check"></span><span id="save-status">本地工作区</span></div>
+      </div>
+    </aside>
+    <button class="nav-overlay" data-action="menu" aria-label="关闭导航" tabindex="-1" hidden></button>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <button class="icon-button menu-toggle" data-action="menu" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false"><span data-icon="menu"></span></button>
+          <button class="breadcrumb-root" data-action="projects"><span data-icon="folder"></span><span id="current-name"></span></button>
+          <span class="breadcrumb-divider">/</span><strong id="breadcrumb"></strong>
+        </div>
+        <div class="top-actions">
+          <button class="search-trigger" data-action="search" aria-label="搜索项目内容"><span data-icon="search"></span><span>搜索</span><kbd>Ctrl K</kbd></button>
+          <button class="icon-button" data-action="toggle-theme" aria-label="切换夜间模式"><span data-icon="moon"></span></button>
+          <button id="alerts-trigger" class="icon-button alerts-trigger" data-action="alerts" aria-label="风险提醒"><span data-icon="bell"></span><i hidden></i></button>
+        </div>
+      </header>
+      <main id="content" tabindex="-1"></main>
+    </div>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <dialog id="discard-edits" aria-labelledby="discard-title" aria-describedby="discard-message">
+    <div class="dialog-body">
+      <h2 id="discard-title">放弃未保存的修改？</h2>
+      <p id="discard-message">放弃后，本次填写的内容将丢失。</p>
+    </div>
+    <div class="dialog-actions">
+      <button class="button danger" type="button" data-discard>放弃修改</button>
+      <button class="button primary" type="button" data-keep-editing autofocus>继续编辑</button>
+    </div>
+  </dialog>
+  <dialog id="section-help" aria-labelledby="help-title" aria-describedby="help-intro">
+    <header>
+      <span data-icon="info"></span><h2 id="help-title"></h2>
+      <button type="button" class="icon-button" data-help-close aria-label="关闭说明" autofocus><span data-icon="close"></span></button>
+    </header>
+    <p id="help-intro"></p>
+    <dl id="help-steps"></dl>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <input id="import-file" type="file" accept=".json,application/json" hidden>
+</body>
+</html>

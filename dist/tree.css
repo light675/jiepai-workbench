@@ -1,0 +1,260 @@
+.jt-board {
+  --jt-wire: color-mix(in srgb, var(--muted) 68%, var(--line));
+  --jt-edge: color-mix(in srgb, var(--muted) 16%, var(--line));
+  --jt-action-edge: color-mix(in srgb, var(--accent) 55%, var(--line));
+  container: jt / inline-size;
+  color: var(--text);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.jt-tools, .jt-help, .jt-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.jt-tools, .jt-help { color: var(--muted); font-size: 12px; padding: 12px 16px; }
+.jt-summary b { color: var(--text); font-weight: 600; }
+.jt-summary { margin-right: auto; }
+.jt-next, .jt-controls button, .jt-controls select {
+  min-height: 32px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+.jt-next:enabled { color: var(--accent); border-color: var(--jt-action-edge); background: color-mix(in srgb, var(--tint) 50%, var(--panel)); }
+.jt-next:enabled:hover { border-color: var(--accent); background: var(--tint); }
+.jt-controls select { width: 144px; }
+.jt-controls button:enabled:hover, .jt-controls select:hover { border-color: var(--jt-wire); background: var(--hover, var(--inset)); }
+.jt-help { padding-block: 6px; font-size: 12px; }
+.jt-view-controls,.jt-zoom {display:flex;align-items:center;gap:2px}
+.jt-view-controls {margin-left:auto;gap:8px}
+.jt-view-controls button {height:30px;min-width:31px;padding:0 6px;border-radius:5px}
+.jt-view-controls button:enabled:hover {background:var(--inset);color:var(--text)}
+.jt-zoom {border-left:1px solid var(--line);padding-left:6px}
+.jt-zoom [data-zoom=reset] {min-width:52px;font-variant-numeric:tabular-nums}
+.jt-zoom [data-zoom=in],.jt-zoom [data-zoom=out] {font-size:17px}
+.jt-viewport {
+  border-block: 1px solid var(--line);
+  height: clamp(320px, calc(100dvh - 315px), 900px);
+  background-color: var(--inset);
+  background-image: radial-gradient(var(--line) .8px, transparent .9px);
+  background-size: 18px 18px;
+  background-attachment: local;
+  overflow: auto;
+  scrollbar-color: var(--jt-wire) transparent;
+  overflow-anchor: none;
+  cursor: grab;
+}
+.jt-viewport.jt-panning { cursor: grabbing; user-select: none; }
+.jt-viewport:focus-visible { outline-offset: -2px; }
+.jt-canvas {
+  --h: 116px;
+  --step: 132px;
+  --pad: clamp(12px, 1.6cqi, 20px);
+  --indent: clamp(10px, 3.5cqi, 18px);
+  --joint: calc(var(--indent) * .56);
+  --root: clamp(140px, 14cqi, 174px);
+  --card: clamp(204px, 21cqi, 240px);
+  --gap: clamp(48px, 5.1cqi, 60px);
+  --elbow: calc(var(--gap) * .45);
+  position: relative;
+  margin: 0;
+  padding: var(--pad) 26px var(--pad) 14px;
+  list-style: none;
+}
+.jt-node {
+  cursor: auto;
+  position: relative;
+  height: var(--h);
+  background: var(--panel);
+  border-radius: 8px;
+  margin-left: calc(min(6, var(--depth)) * var(--indent));
+  margin-bottom: calc(var(--step) - var(--h));
+  box-shadow: inset 0 0 0 1px var(--jt-edge), 0 1px 2px color-mix(in srgb, var(--text) 5%, transparent);
+  font-size: 12px;
+}
+.jt-node:last-child { margin-bottom: 0; }
+.jt-task::before, .jt-stem {
+  pointer-events: none;
+  position: absolute;
+  border: 0 solid var(--jt-wire);
+}
+.jt-task::before {
+  content: '';
+  bottom: 50%;
+  left: calc(-1 * var(--joint));
+  width: var(--joint);
+  border-bottom-width: 1.5px;
+}
+.jt-task.jt-last::before {
+  height: 8px;
+  border-left-width: 1.5px;
+  border-bottom-left-radius: 7px;
+}
+.jt-stem {
+  top: 100%;
+  left: calc(var(--indent) - var(--joint));
+  height: calc(var(--tail) * var(--step) - var(--h) / 2 - 8px);
+  border-left-width: 1.5px;
+}
+.jt-deep::before, .jt-deep .jt-stem, .jt-limit .jt-stem { display: none; }
+.jt-prev { margin-right: 4px; }
+.jt-root {
+  display: flex;
+  flex-direction: column;
+  padding: 13px 15px 12px;
+  color: var(--on-accent, var(--panel));
+  background: var(--accent-solid);
+  box-shadow: none;
+}
+.jt-label { font-size: 11px; }
+.jt-root strong { font-size: 15px; margin-top: 4px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.jt-root-meta { display: flex; align-items: baseline; justify-content: space-between; margin-top: auto; font-size: 11px; }
+.jt-root-meta b { font-size: 16px; font-weight: 600; }
+.jt-meter { display: block; height: 4px; border-radius: 3px; background: var(--track, var(--line)); overflow: hidden; margin-top: 7px; }
+.jt-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--accent-solid); }
+.jt-root .jt-meter { background: color-mix(in srgb, currentColor 22%, transparent); }
+.jt-root .jt-meter > span { background: currentColor; }
+.jt-task:hover { box-shadow: inset 0 0 0 1px var(--jt-action-edge), 0 2px 5px color-mix(in srgb, var(--text) 5%, transparent); }
+.jt-task:focus-within { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.jt-task button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+.jt-task .jt-edit {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  text-align: left;
+  padding: 10px 16px 12px 13px;
+}
+.jt-edit:focus-visible { outline: 0; }
+.jt-head, .jt-detail, .jt-task .jt-add, .jt-task .jt-fold, .jt-task .jt-follow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.jt-head { width: 100%; padding-left: 23px; height: 19px; }
+.jt-task:has(.jt-fold) .jt-head { padding-right: 40px; }
+.jt-milestone { color: var(--amber); }
+.jt-code { font-family: Consolas, monospace; }
+.jt-due { margin-left: auto; text-overflow: ellipsis; overflow: hidden; }
+.jt-due.jt-late { color: var(--rose); }
+.jt-edit strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.4;
+  max-height: 2.8em;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.jt-detail { justify-content: flex-end; margin-top: auto; }
+.jt-done .jt-detail { color: var(--mint); }
+.jt-done .jt-meter > span { background: var(--mint); }
+.jt-task .completion-control {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  width: 28px;
+  height: 29px;
+  min-height: 0;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.jt-task .completion-control input { width: 15px; height: 15px; flex-basis: 15px; accent-color: var(--mint); }
+.jt-task .jt-fold, .jt-task .jt-add {
+  position: absolute;
+  justify-content: center;
+  gap: 2px;
+  min-height: 26px;
+  border-radius: 4px;
+  padding-inline: 4px;
+}
+.jt-task .jt-fold { top: 6px; right: 7px; }
+.jt-task .jt-add { bottom: 18px; left: 7px; }
+.jt-task .jt-follow {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  right: -14px;
+  translate: 0 -50%;
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--panel);
+  border: 1px solid var(--jt-action-edge);
+}
+.jt-task .jt-follow:hover, .jt-task .jt-follow:focus-visible { color: var(--on-accent, var(--panel)); background: var(--accent-solid); border-color: var(--accent); }
+.jt-task .jt-add:hover, .jt-task .jt-fold:hover, .jt-task .jt-fold[aria-expanded="false"] { color: var(--accent); background: var(--tint); }
+.jt-head svg, .jt-fold svg, .jt-add svg { width: 14px; height: 14px; }
+.jt-task .jt-follow svg { width: 17px; height: 17px; stroke-width: 2; }
+
+/* Keep the same DOM, controls and tab order when the board changes direction. */
+@container jt (min-width: 641px) {
+  .jt-canvas:not(.jt-outline) {
+    zoom: var(--zoom,1);
+    width: calc(2 * var(--pad) + var(--root) + var(--cols) * (var(--gap) + var(--card)) + 14px);
+    height: calc(2 * var(--pad) + (var(--rows) - 1) * var(--step) + var(--h));
+    padding: 0;
+  }
+  .jt-canvas:not(.jt-outline) .jt-node {
+    position: absolute;
+    width: var(--card);
+    top: calc(var(--pad) + var(--row) * var(--step));
+    left: calc(var(--pad) + var(--root) + var(--gap) + (var(--depth) - 1) * (var(--card) + var(--gap)));
+    margin: 0;
+  }
+  .jt-canvas:not(.jt-outline) .jt-root { width: var(--root); left: var(--pad); }
+  .jt-canvas:not(.jt-outline) .jt-stem {
+    display: block;
+    top: 50%;
+    left: calc(100% + var(--gap) - var(--elbow));
+    height: calc(var(--down) * var(--step) - 8px);
+  }
+  .jt-canvas:not(.jt-outline) .jt-task::before { display: block; left: calc(-1 * var(--elbow)); width: var(--elbow); }
+  .jt-canvas:not(.jt-outline) .jt-first::before { width: var(--gap); left: calc(-1 * var(--gap)); height: 0; border-left-width: 0; }
+  .jt-canvas:not(.jt-outline) .jt-prev { display: none; }
+}
+@container jt (max-width: 640px) {
+  .jt-switch,.jt-zoom { display: none; }
+  .jt-tools, .jt-help { padding: 10px 12px; }
+  .jt-help {padding-block:6px;font-size:11px}
+  .jt-controls { flex: 1 1 100%; }
+  .jt-controls select { width: 0; flex: 1; }
+  .jt-viewport { height: max(340px, calc(100dvh - 357px)); }
+  .jt-task .jt-follow { width: 32px; height: 32px; right: -16px; }
+  .jt-task .jt-add { min-height: 30px; bottom: 16px; }
+}
+@media(max-width:600px) {
+  .page-head:has(+.jt-board) p {display:none}
+  .page-head:has(+.jt-board) {margin-bottom:12px;gap:8px}
+}
+@container jt (max-width: 370px) {
+  .jt-canvas { --indent: 8px; padding-left: 10px; }
+  .jt-edit strong { font-size: 13px; }
+  .jt-code, .jt-prev { display: none; }
+}
