@@ -29,6 +29,13 @@ function checkEligibility(db,actor,row,revision) {
   if(reasons.length)reject(409,'BLOCKED',reasons.join('。'),{reasons});
   return snap;
 }
+function checkAvailable(db,b,snap){
+  const current=db.prepare('SELECT id FROM runs WHERE binding_id=? AND status IN '+liveStatus).get(b.id);
+  if(current) reject(409,'BUSY','任务已有活动运行。',{runId:current.id});
+  const pending=db.prepare(`SELECT r.id FROM runs r JOIN reviews v ON v.run_id=r.id LEFT JOIN applications p ON p.review_id=v.id
+    WHERE r.binding_id=? AND r.snapshot_id=? AND (v.decision='pending' OR p.status IN ('pending','failed')) LIMIT 1`).get(b.id,snap.id);
+  if(pending)reject(409,'PENDING_REVIEW','此版本还有待验收或待写回结果。',{runId:pending.id});
+}
 function dispatch(req,{previous=null}={}) {
   const {actor,flags,body,store}=req,db=store.db;
   enabled(flags);
@@ -52,11 +59,7 @@ function dispatch(req,{previous=null}={}) {
         reject(409,'ALREADY_RETRIED','已有后续重试，请查看最新运行。');
     }
     const snap=checkEligibility(db,actor,b,revision);
-    const current=db.prepare('SELECT id FROM runs WHERE binding_id=? AND status IN '+liveStatus).get(b.id);
-    if(current) reject(409,'BUSY','任务已有活动运行。',{runId:current.id});
-    const pending=db.prepare(`SELECT r.id FROM runs r JOIN reviews v ON v.run_id=r.id LEFT JOIN applications p ON p.review_id=v.id
-      WHERE r.binding_id=? AND r.snapshot_id=? AND (v.decision='pending' OR p.status IN ('pending','failed')) LIMIT 1`).get(b.id,snap.id);
-    if(pending)reject(409,'PENDING_REVIEW','此版本还有待验收或待写回结果。',{runId:pending.id});
+    checkAvailable(db,b,snap);
     const now=Date.now(),id=randomUUID();
     db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`)
@@ -173,4 +176,4 @@ function tick(store,flags,now=Date.now()) {
     }
   });
 }
-module.exports={simulation,dispatch,command,control,tick,recover,scenarios};
+module.exports={simulation,dispatch,command,control,tick,recover,scenarios,checkEligibility,checkAvailable,liveStatus};

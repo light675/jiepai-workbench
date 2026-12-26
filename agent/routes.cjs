@@ -7,6 +7,7 @@ const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  if(path==='/execution'||path.startsWith('/execution/'))return req.local.route(req,path);
   const teams=path.match(/^\/teams(?:\/(roster|export|preview|import|probe))?$/);
   if(teams&&(!teams[1]||method==='GET'&&['roster','export'].includes(teams[1])||method==='POST'&&['preview','import','probe'].includes(teams[1])))
     return teamRoute(req,scope(actor,method==='GET'?Object.fromEntries(url.searchParams):req.body),teams[1]);
@@ -18,11 +19,19 @@ function route(req) {
     if(id)return record(run(store.db,actor,id[1]));
   } else if(method==='POST') {
     if(path==='/bindings')return bind(req);
-    if(path==='/runs')return dispatch(req);
-    if(path==='/controls')return control(req);
+    if(path==='/runs')return ['codex','opencode'].includes(req.body.executor)?req.local.dispatch(req):dispatch(req);
+    if(path==='/controls'){
+      const result=control(req);
+      req.local.control(scope(actor,req.body),result.mode);
+      return result;
+    }
     if(path==='/messages')return messages(req);
     const runRoute=path.match(/^\/runs\/([a-f0-9-]+)\/(actions|reviews)$/);
-    if(runRoute)return runRoute[2]==='actions'?command(req,runRoute[1]):review(req,runRoute[1]);
+    if(runRoute){
+      if(runRoute[2]==='reviews')return review(req,runRoute[1]);
+      const row=run(store.db,actor,runRoute[1]);
+      return row.plan?req.local.command(req,row):command(req,row.id);
+    }
     const app=path.match(/^\/applications\/([a-f0-9-]+)\/(prepare|ack)$/);
     if(app)return application(req,app[1],app[2]);
   }

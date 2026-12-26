@@ -10,7 +10,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('JIEPAI_POR
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ...['style', 'tree', 'roles', 'planner','agent'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
-  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-space',
+  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-local','agent-space',
     'tree','roles','dates','app','planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
 ]);
 

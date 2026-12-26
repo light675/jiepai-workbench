@@ -1,0 +1,32 @@
+{
+  "label": "合成重试样例",
+  "root": "E:\\Lab\\retry-example",
+  "files": ["src/retry.cjs"],
+  "write": ["src/retry.cjs"],
+  "resources": [
+    {
+      "id": "codex-readonly",
+      "channel": "codex",
+      "mode": "read",
+      "exe": "E:\\Programs\\Codex\\codex.exe",
+      "model": "REPLACE_WITH_MODEL_FROM_NODE_CATALOG",
+      "provider": "OpenAI",
+      "alias": "订阅一",
+      "terms": "subscription",
+      "endpoint": "",
+      "timeoutSec": 180
+    },
+    {
+      "id": "opencode-local",
+      "channel": "opencode",
+      "mode": "patch",
+      "exe": "E:\\Programs\\OpenCode\\opencode.exe",
+      "model": "ollama/REPLACE_WITH_INSTALLED_TAG",
+      "provider": "本地",
+      "alias": "本机推理",
+      "terms": "local",
+      "endpoint": "http://127.0.0.1:11434/v1",
+      "timeoutSec": 240
+    }
+  ]
+}

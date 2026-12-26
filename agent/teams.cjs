@@ -91,7 +91,7 @@ function portable(team){
 }
 function importTemplate(data){
   const budget=['parallel','tokens','minutes','cents'];
-  object(data,['format','members',...budget]);noCredentials(data);
+  object(data,['format','members',...budget]);
   ensure(data.format==='jiepai-team-v1'&&Array.isArray(data.members),'请选择节拍团队模板。');
   const keys=data.members.map(()=>randomUUID());
   const ref=x=>x===null?'':keys[integer(x,0,keys.length-1)];
@@ -101,6 +101,7 @@ function importTemplate(data){
     const m=R.member(x.kind,ref(x.parent),keys[i]);
     return {...m,...x,id:keys[i],name:m.name+' '+(i+1),parent:ref(x.parent),proxy:ref(x.proxy)};
   });
+  noCredentials(data);
   const {format,...values}=data;
   const config={...R.preset('custom'),...values,members};
   validate(config);

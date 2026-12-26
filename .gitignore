@@ -23,6 +23,7 @@ user-data/
 *.json
 !package.json
 !package-lock.json
+!docs/execution.example.json
 backups/
 *.zip
 *.sqlite

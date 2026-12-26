@@ -1,0 +1,186 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const {hash}=require('./database.cjs');
+const {binding}=require('./bindings.cjs');
+const {scope,scopeOf,names}=require('./records.cjs');
+const {state}=require('./teams.cjs');
+const {validate,inspect:effective}=require('./resource-policy.cjs');
+const {config,match}=require('./permit.cjs');
+const {info,prompt,messages}=require('./cli.cjs');
+const files=require('./workbox.cjs');
+const {checkEligibility,checkAvailable}=require('./simulation.cjs');
+const {stable}=require('../dist/project-access.js');
+const {object,uuid,string,integer,reject,ensure}=require('./contracts.cts');
+const deny=()=>reject(403,'NO_GRANT','未获得本项目的本机授权，或授权已失效。');
+const fingerprint=resource=>hash(stable(resource));
+function setup(store,flags,policyFile,driver){
+  const {db}=store;
+  const attempts=new Map(),probing=new Map();
+  function policy(){
+    if(!flags.real)reject(403,'REAL_OFF','未开启本机真实执行器。');
+    return config(policyFile,store.folder);
+  }
+  function grant(key,cfg){
+    const row=db.prepare('SELECT id,expires_at FROM execution_grants WHERE scope=? AND policy_hash=? AND disabled_at IS NULL AND expires_at>?')
+      .get(key,cfg.policyHash,Date.now());
+    if(!row)deny();
+    return row;
+  }
+  function recordProbe(grantId,resource,stage,detail){
+    const id=randomUUID();
+    db.prepare('INSERT INTO execution_probes VALUES(?,?,?,?,?,?,?)')
+      .run(id,grantId,resource.id,fingerprint(resource),Date.now(),stage,stable(detail));
+    return id;
+  }
+  function latest(grantId,res){
+    const row=db.prepare('SELECT * FROM execution_probes WHERE grant_id=? AND resource=? AND digest=? ORDER BY rowid DESC LIMIT 1')
+      .get(grantId,res.id,fingerprint(res));
+    if(!row)return null;
+    return {id:row.id,at:row.verified_at,stage:row.stage,...JSON.parse(row.details)};
+  }
+  function describe(req){
+    const key=scope(req.actor,Object.fromEntries(req.url.searchParams));
+    const base={available:false,authorized:false,fixture:driver.fixture,adapters:info};
+    let cfg,g;
+    try{cfg=policy();base.available=true;g=grant(key,cfg);}
+    catch(e){return {...base,reason:e.expose?e.message:'本机执行服务尚未就绪。',code:e.code||'SETUP'};}
+    const t=state(db,key);
+    const resources=cfg.resources.map(x=>{
+      const check=latest(g.id,x),matches=[];
+      if(t.enabled){
+        const refs=validate(t.config);
+        for(const m of t.config.members){
+          const limits=effective(t.config,m,refs,req.actor);
+          for(const model of limits.models){
+            const node=refs.nodes.get(model.node),resource=refs.models.get(model.id);
+            if(!match(x,resource,node,refs.accounts.get(resource.account)))continue;
+            const rights=limits.nodes.find(n=>n.id===node.id)?.grants||[];
+            matches.push({member:m.id,model:model.id,node:node.id,reason:blocked(rights,x)});
+          }
+        }
+      }
+      return {id:x.id,model:x.model,account:x.alias,provider:x.provider,endpoint:x.endpoint,channel:x.channel,
+        mode:x.mode,terms:x.terms,timeoutSec:x.timeoutSec,check,matches};
+    });
+    return {...base,authorized:true,expiresAt:g.expires_at,label:cfg.label,resources,files:cfg.files,write:cfg.write,
+      teamRevision:t.revision,teamEnabled:t.enabled};
+  }
+  function blocked(rights,res){
+    if(!rights.includes('read'))return '缺少副本读取权';
+    if(res.mode==='patch'&&!rights.includes('write'))return '缺少副本写入权';
+    if(res.terms!=='local'&&!rights.includes('network'))return '未授权外部模型联网';
+    return '';
+  }
+  function activate(req){
+    const {body,actor}=req;
+    object(body,[...names,'code']);const key=scope(actor,body),cfg=policy(),now=Date.now();
+    const fail=attempts.get(cfg.codeHash)||{at:now,n:0};
+    if(now-fail.at>60000){fail.n=0;fail.at=now;}
+    if(fail.n>=6)reject(429,'COOLDOWN','尝试次数过多，请稍后再试。');
+    const code=hash(string(body.code,128).trim());
+    if(code!==cfg.codeHash){fail.n++;attempts.set(cfg.codeHash,fail);deny();}
+    return store.write(()=>{
+      const old=db.prepare('SELECT * FROM execution_grants WHERE code_hash=?').get(code);
+      if(old){
+        if(old.scope===key&&!old.disabled_at&&old.policy_hash===cfg.policyHash)return {authorized:true,expiresAt:old.expires_at};
+        deny();
+      }
+      db.prepare('INSERT INTO execution_grants(id,scope,owner,code_hash,policy_hash,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
+        .run(randomUUID(),key,actor.owner,code,cfg.policyHash,now,cfg.expiresAt);
+      return {authorized:true,expiresAt:cfg.expiresAt};
+    });
+  }
+  function revoke(req){
+    object(req.body,names);
+    const key=scope(req.actor,req.body);
+    store.write(()=>db.prepare('UPDATE execution_grants SET disabled_at=? WHERE scope=? AND disabled_at IS NULL').run(Date.now(),key));
+    for(const p of probing.values())if(p.key===key)p.signal.abort();
+    return key;
+  }
+
+  async function probe(req){
+    const {body,actor}=req;
+    object(body,[...names,'resource']);
+    const key=scope(actor,body),cfg=policy(),g=grant(key,cfg);
+    const resource=cfg.resources.find(x=>x.id===body.resource);
+    if(!resource)deny();
+    if(probing.has(g.id))reject(409,'CHECKING','正在检查节点，请等待当前检查完成。');
+    const temp=fs.mkdtempSync(path.join(store.folder,'probe-'));
+    const signal=new AbortController();
+    const timeout=setTimeout(()=>signal.abort(),Math.min(55000,cfg.expiresAt-Date.now()));
+    probing.set(g.id,{key,signal});
+    let details,stage='connected';
+    try{
+      try{details=await driver.probe(resource,temp,signal.signal);}
+      catch(e){stage='failed';details={error:e.reason||'CAPABILITY',reason:messages[e.reason]||messages.CAPABILITY,fixture:driver.fixture};}
+      if(signal.signal.aborted||grant(key,policy()).id!==g.id)deny();
+      store.write(()=>recordProbe(g.id,resource,stage,details));
+      return latest(g.id,resource);
+    }finally{
+      clearTimeout(timeout);probing.delete(g.id);
+      // Only fresh, server-created CLI metadata. Never follow a user-provided directory.
+      if(path.dirname(temp)===store.folder&&/^probe-[a-z0-9]{6}$/i.test(path.basename(temp))&&
+         fs.existsSync(temp)&&!fs.lstatSync(temp).isSymbolicLink()){
+        try{fs.rmSync(temp,{recursive:true,force:true,maxRetries:2});}catch{/* Excluded from backups. */ }
+      }
+    }
+  }
+  function authorize(actor,key,resId,mId,modelId,teamRevision,checkId){
+    const cfg=policy(),g=grant(key,cfg);
+    const resource=cfg.resources.find(x=>x.id===resId);
+    const team=state(db,key);
+    if(!resource||!team.enabled)deny();
+    if(team.revision!==teamRevision)reject(409,'TEAM_CHANGED','团队或模型配置已变化，必须重新预览。');
+    const refs=validate(team.config),m=refs.members.get(mId),model=refs.models.get(modelId);
+    if(!m||!m.models.includes(modelId)||!model)deny();
+    const node=refs.nodes.get(model.node),account=refs.accounts.get(model.account);
+    if(!match(resource,model,node,account))deny();
+    const rights=effective(team.config,m,refs,actor);
+    const reason=blocked(rights.nodes.find(n=>n.id===node.id)?.grants||[],resource);
+    if(reason)reject(403,'PERMISSION',reason);
+    const check=latest(g.id,resource);
+    if(!check||check.fixture!==driver.fixture||check.stage==='failed'||check.at<Date.now()-10*60000||check.id!==checkId)
+      reject(409,'PROBE_REQUIRED','请重新核对程序、登录与模型，检查结果最多有效十分钟。');
+    return {resource,cfg,g,check,team,rights,model,node,m,account};
+  }
+  function validatePlan(req,enqueue=false){
+    const {body,actor}=req;
+    const keys=['bindingId','expectedRevision','resource','member','model','teamRevision','checkId'];
+    object(body,enqueue?[...keys,'requestId','executor','mode','proof','confirmed','previousId']:keys);
+    const b=binding(db,actor,body.bindingId),key=scope(actor,scopeOf(b));
+    const snap=checkEligibility(db,actor,b,integer(body.expectedRevision,1));
+    checkAvailable(db,b,snap);
+    const grantData=authorize(actor,key,string(body.resource,60),uuid(body.member),uuid(body.model),integer(body.teamRevision,1),uuid(body.checkId));
+    const {resource,cfg,g,check,rights,model,node,m}=grantData;
+    const snapshot=files.inspect(cfg.root,cfg.files);
+    const write=resource.mode==='patch'?cfg.write:[];
+    const input=prompt(JSON.parse(snap.input),snapshot,write);
+    const size=Buffer.byteLength(input);
+    if(size>rights.limits.tokens)reject(409,'INPUT_BUDGET','输入超过预算预检上限，请减少上下文或提高成员的 Token 预算。');
+    const limits=rights.models.find(x=>x.id===model.id);
+    const plan={resource:resource.id,channel:resource.channel,model:resource.model,member:m.id,modelId:model.id,node:node.id,
+      nodeName:node.name,mode:resource.mode,terms:resource.terms,checkId:check.id,teamRevision:body.teamRevision,
+      label:cfg.label,quota:limits.quota,parallel:limits.parallel,timeoutMs:Math.min(resource.timeoutSec*1000,rights.limits.minutes*60000),
+      inputDigest:hash(input),inputBytes:size,files:snapshot.manifest,write,target:snapshot.digest,install:check.install};
+    const proof=hash(stable([key,snap.id,snap.digest,plan,g.id]));
+    if(enqueue){
+      ensure(body.confirmed===true,'需要明确确认本次调用范围。');
+      ensure(body.executor===resource.channel,'执行器与授权资源不匹配。');
+      if(body.proof!==proof)reject(409,'BASE_CHANGED','委派快照、资源或授权文件已改变，请重新预览。');
+    }
+    return {...grantData,key,plan,b,snap,proof,input,snapshot};
+  }
+  function preview(req){
+    const {plan,input,proof,g}=validatePlan(req);
+    return {plan,input,proof,expiresAt:g.expires_at,fixture:driver.fixture};
+  }
+  function recheck(job){
+    const cfg=policy(),g=grant(job.key,cfg);
+    if(g.id!==job.g.id||state(db,job.key).revision!==job.plan.teamRevision)deny();
+    return cfg;
+  }
+  return {policy,grant,activate,describe,probe,preview,validatePlan,recordProbe,revoke,recheck,latest,
+    close(){for(const x of probing.values())x.signal.abort();}};
+}
+module.exports={setup};

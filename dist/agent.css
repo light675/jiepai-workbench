@@ -301,6 +301,16 @@ button.ag-person:hover,.ag-group.ag-btn:hover,.ag-node-job:is(button):hover{back
 .at-feedback p:not(:empty),.at-confirm{padding-block:6px}
 .at-feedback .form-error{color:var(--rose)}
 #ag-team .dialog-actions [data-team]{margin-right:auto}
+#dialog:has(#ag-local){width:min(728px,calc(100vw - 26px))}
+#ag-local .dialog-body{max-height:calc(100dvh - 185px);overflow:auto;overscroll-behavior:contain}
+#ag-local .dialog-body>*{min-width:0;overflow-wrap:anywhere}
+#ag-local .ag-actions,#ag-local .ag-line{flex-wrap:wrap}
+#ag-local .ag-line strong{overflow-wrap:anywhere;min-width:0}
+.ag-form label.ex-check{flex-direction:row;align-items:center;gap:8px}
+.ag-form .ex-check input{flex:none}
+.ex-receipt{overflow-wrap:anywhere}
+.ex-receipt .ex-minus{border-left:3px solid var(--rose)}
+.ex-receipt .ex-plus{border-left:3px solid var(--accent)}
 .ag-app .at-reports{width:100%;border-top:1px solid var(--control);padding:14px 0 24px}
 .at-reports h3{text-align:center;font-weight:500;color:var(--muted);margin-bottom:14px}
 .at-reports>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(214px,100%),1fr));gap:14px}

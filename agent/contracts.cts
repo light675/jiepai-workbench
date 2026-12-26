@@ -31,6 +31,8 @@ function choice<T extends string>(v:unknown,allowed:readonly T[]):T {
   return v as T;
 }
 function noCredentials(input:unknown) {
+  if (/(?:\b(?:token|device[_-]?token|refresh[_-]?token|api[_-]?key|password|passwd|cookie|secret|access[_-]?key)\b["']?\s*[:=]\s*["']?[^\s"'\]}]{4,}|https?:\/\/[^\/\s]+:[^\/\s]+@|\beyJ[A-Za-z0-9_-]{9,}\.[A-Za-z0-9_-]{8,}\.|\bAKIA[A-Z0-9]{16}\b)/i.test(JSON.stringify(input)))
+    reject(422,'SENSITIVE','请删除敏感内容后再提交。');
   if (/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|github_pat_)[\w-]{12,}|(?:api[_ -]?key|password|authorization|access[_ -]?token|密钥|密码)\s*[:=]\s*\S+|\bBearer\s+[\w./+-]{10,})/i.test(JSON.stringify(input)))
     reject(422,'SENSITIVE','输入疑似含凭据，请删除敏感内容后再提交。');
 }

@@ -25,10 +25,10 @@ const AgentWorkflow=(()=>{
     return {taskId,projectId,context,source:source?.generation||null,blocks:access.blocks(context)};
   }
   const diff=(a,b)=>access.diff(a,b).map(key=>changedNames[key]||key);
-  async function dispatch(preview,options,requestId) {
+  async function freezeInput(preview,options) {
     if(preview.blocks.length)throw Error(preview.blocks.join('。'));
     const {projectId,taskId,context}=preview;
-    const {goal,acceptance,mode='stage',scenario='success',member='gamma'}=options;
+    const {goal,acceptance}=options;
     const source=await access.exclusive(async()=>{
       selected(projectId);
       const id=await access.ensureSource(storedValue);
@@ -45,7 +45,12 @@ const AgentWorkflow=(()=>{
     if(state.selected!==projectId || access.identity()?.generation!==source.generation ||
        localStorage.getItem(STORAGE_KEY)!==storedValue || diff(context,access.context(state,projectId,taskId)).length)
       throw Error('派发前内容已变化，请重新预览。');
-    return api('/runs',{requestId,bindingId:b.bindingId,expectedRevision:b.revision,executor:'mock',mode,scenario,member});
+    return {bindingId:b.bindingId,expectedRevision:b.revision};
+  }
+  async function dispatch(preview,options,requestId){
+    const {mode='stage',scenario='success',member='gamma'}=options;
+    const frozen=await freezeInput(preview,options);
+    return api('/runs',{requestId,...frozen,executor:'mock',mode,scenario,member});
   }
   function sourceProblem(row){
     let id;
@@ -127,5 +132,5 @@ const AgentWorkflow=(()=>{
     if(decision==='reject')return result;
     return apply(row.id);
   }
-  return Object.freeze({preview,dispatch,ensure,scope,apply,decide,changes,sourceProblem});
+  return Object.freeze({preview,dispatch,ensure,scope,apply,decide,changes,sourceProblem,freezeInput});
 })();

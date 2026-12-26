@@ -4,6 +4,7 @@ const {openDatabase,hash}=require('./database.cjs');
 const {reject}=require('./contracts.cts');
 const {route}=require('./routes.cjs');
 const {tick,recover}=require('./simulation.cjs');
+const {createLocal}=require('./local-runs.cjs');
 const messages={
   NO_SQLITE:'当前 Node.js 缺少 SQLite 支持。请使用已验证的 Node.js 24 并重新启动。',
   INVALID_DIR:'请指定独立的本机数据目录，不能放在程序目录、共享目录或链接内。',
@@ -44,9 +45,9 @@ async function json(req) {
     return obj;
   } catch { reject(400,'BAD_JSON','请求内容格式错误。'); }
 }
-function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase,manualClock=false}={}) {
+function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase,manualClock=false,driver}={}) {
   const flags=policy(env), nonce=randomBytes(32).toString('hex');
-  let store,errorCode,timer;
+  let store,errorCode,timer,local;
   function advance(now) {
     if(store)tick(store,flags,now);
   }
@@ -55,6 +56,8 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     try {
       store=open({dir});
       recover(store);
+      local=createLocal({store,flags,policyFile:env.JIEPAI_EXEC_CONFIG,driver});
+      local.recover();
       if(flags.simulate && !manualClock)timer=setInterval(()=>{
         try {advance();}
         catch {errorCode='OPEN_FAILED';close();}
@@ -67,7 +70,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
   }
   function health(){
     return {ready:!!store,version:store?.version??null,configured:flags,
-      capabilities:{simulate:!!store && flags.simulate,real:false},code:errorCode??null,reason:messages[errorCode]||''};
+      capabilities:{simulate:!!store && flags.simulate,real:!!store&&!!local?.enabled()},code:errorCode??null,reason:messages[errorCode]||''};
   }
   function authorize(req,origin) {
     if (!flags.enabled) reject(404,'DISABLED','未开启 Agent 工作空间。');
@@ -85,14 +88,14 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       if (!key || !/^[a-f0-9-]{36}$/.test(key)) reject(401,'IDENTITY','请先确认本地工作区身份。');
       const actor={owner:hash(key),source:origin};
       const body=req.method==='POST'?await json(req):{};
-      const result=await route({store,flags,actor,body,method:req.method,url:new URL(req.url,origin)});
+      const result=await route({store,flags,actor,body,local,method:req.method,url:new URL(req.url,origin)});
       respond(res,200,result);
     } catch(error) {
       if (error.expose) return respond(res,error.status,{error:error.code,message:error.message,details:error.details});
       respond(res,500,{error:'INTERNAL',message:'操作未完成。请检查本机服务并核对运行状态。'});
     }
   }
-  const close=()=>{ clearInterval(timer);store?.close(); store=null; };
+  const close=()=>{ clearInterval(timer);local?.close();local=null;store?.close(); store=null; };
   return {flags,start,health,authorize,handle,close,advance,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))
     :body};

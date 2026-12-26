@@ -4,7 +4,9 @@ const {reject,object,choice,string,uuid,noCredentials}=require('./contracts.cts'
 const {run,record,event}=require('./records.cjs');
 const {compare,binding}=require('./bindings.cjs');
 const {hash}=require('./database.cjs');
-function valid(row,db,actor){
+const path=require('node:path');
+const {unchanged}=require('./workbox.cjs');
+function valid(row,db,actor,store){
   binding(db,actor,row.binding_id);
   compare(db,row.binding_id,row.revision);
   if(row.status!=='succeeded'||!row.artifact||hash(row.artifact)!==row.artifact_digest)
@@ -12,6 +14,12 @@ function valid(row,db,actor){
   const result=JSON.parse(row.artifact);
   if(result.snapshot!==row.snapshot_id || result.revision!==row.revision)
     reject(409,'EXPIRED','结果与任务修订不匹配，必须重新委派。');
+  if(row.plan){
+    try{
+      const box=path.join(store.folder,'jobs',uuid(row.id),'work');
+      unchanged(box,result.files.map(f=>f.name),result.diff.digest);
+    }catch{reject(409,'COPY_CHANGED','运行副本缺失或内容已变更。原记录保留，请核对后重新委派。');}
+  }
 }
 function review(req,id) {
   const {actor,store,body}=req,db=store.db;
@@ -29,7 +37,7 @@ function review(req,id) {
           (row.decision==='accepted' && row.action===action && row.review_reason===reason && JSON.parse(row.result).userNote===note))return record(row);
       reject(409,'REVIEWED','此产物已完成审核，不重复处理。');
     }
-    if(action!=='reject')valid(row,db,actor);
+    if(action!=='reject')valid(row,db,actor,store);
     const now=Date.now(),decision=action==='reject'?'rejected':'accepted';
     db.prepare('UPDATE reviews SET decision=?,reviewer=?,reason=?,at=? WHERE id=?').run(decision,actor.owner,reason,now,row.review_id);
     if(action!=='reject'){
@@ -54,7 +62,7 @@ function application(req,applyId,op) {
     const now=Date.now();
     if(op==='prepare'){
       object(body,['version','generation','digest']);
-      valid(row,db,actor);
+      valid(row,db,actor,store);
       if(body.generation!==row.generation || body.version!==row.version || body.digest!==row.digest)
         reject(409,'STALE','绑定、快照或产物版本已变化。');
       if(row.attempted_at!==null)reject(409,'RECHECK','上次写入尚未回执，请先核对原任务。');

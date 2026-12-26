@@ -55,10 +55,10 @@ const AgentViews=(()=>{
       '<small>'+(m.sample?'隔离样例 · 回放':'Agent 工作空间')+'</small></div></div>'+
       '<nav class="ag-layouts" aria-label="工作空间布局">'+layouts.map(([id,name,symbol])=>
         act('layout',name,symbol,'',idAttr(id)+' aria-pressed="'+(m.layout===id)+'"')).join('')+'</nav>'+
-      '<div class="ag-controls"><span class="ag-sim">'+icon('diamond')+(m.sample?'模拟回放':'模拟')+'</span>'+
+      '<div class="ag-controls"><span class="ag-sim">'+icon('diamond')+(m.sample?'模拟回放':m.health?.configured?.real?'本机':'模拟')+'</span>'+
       (m.sample?act('sample','退出样例','left') :
         '<span class="ag-link-status" role="status">'+esc(m.issue?'离线':!m.health?'连接中':!ready?'不可用':
-          m.control==='stopped'?'已停止':paused?'派发已暂停':m.health.capabilities.simulate?'本机已连接':'模拟未开启')+'</span>'+
+          m.control==='stopped'?'已停止':paused?'派发已暂停':m.health.configured.real?'按次确认':m.health.capabilities.simulate?'本机已连接':'模拟未开启')+'</span>'+
         mini('pause',paused?'恢复项目派发':'暂停项目派发',paused?'play':'pause',(!ready||!m.scope?'disabled':''))
         +act('stop','紧急停止','stop','ag-danger',!ready||!m.scope?'disabled':''))+
       mini('theme','外观设置','palette')+helpButton('agent','工作空间')+'</div></header>';
@@ -111,7 +111,7 @@ const AgentViews=(()=>{
       return '<div class="ag-welcome"><div class="ag-welcome-mark">'+(who?avatar(who):icon('chat'))+'</div>'+
         '<h3>'+esc(lead?'本阶段要交付什么？':who?who.name+' · '+who.role:'项目讨论组')+'</h3>'+
         '<p>'+esc(who?.description||'记录团队范围内的讨论。')+'。在下方添加说明，或选择一项任务查看委派预览。</p>'+
-        '<p class="ag-muted">当前为模拟模式，消息只在本机记录，不会调用模型。</p></div>';
+        '<p class="ag-muted">'+(m.sample?'隔离样例只回放预设事件。':m.health?.configured?.real?'要调用模型，请从任务详情进入本机 CLI。':'当前为模拟模式，')+'消息只在本机记录，不会调用模型。</p></div>';
     }
     return messages.map(x=>{
       const author=member(m,x.who);
@@ -136,7 +136,7 @@ const AgentViews=(()=>{
       '<div class="ag-line"><label><input name="impact" type="checkbox" '+(m.impact?'checked':'')+'> 影响计划，抄送总设计师</label>'+
         '<div>'+(!m.sample && t && t.status==='todo' && !isLive(m.latest.get(t.id))?act('preview','委派预览','agent','ag-quiet',idAttr(t.id)):'')+
         '<button type="submit" class="ag-btn ag-primary" '+(!draft.trim()?'disabled':'')+'>记入会话'+icon('send')+'</button></div></div></form>'+
-      '<small class="ag-footnote">'+(m.sample?'仅限样例会话，退出样例不影响项目。':'本地模拟 · 发消息不会自动派工或改变计划。')+'</small></div></div>';
+      '<small class="ag-footnote">'+(m.sample?'仅限样例会话，退出样例不影响项目。':'本机会话 · 发消息不会自动派工或改变计划。')+'</small></div></div>';
   }
   function phasePick(m){
     const phases=[...new Set(m.project.tasks.map(t=>t.phase).filter(Boolean))];
@@ -203,7 +203,8 @@ const AgentViews=(()=>{
         '<p>当前项目暂无运行记录。</p>')+(m.moreRuns?act('more-runs','加载更早记录','clock'):'')+'</div></section>';
   }
   const eventNames={queued:'已排队',running:'执行中','simulation-input':'已冻结输入',artifact:'生成产物',failed:'执行失败',succeeded:'执行结束',
-    paused:'用户暂停',cancelled:'已取消',interrupted:'服务中断',review:'已审核',applying:'准备回写',application:'回写结果','project-control':'项目控制'};
+    paused:'用户暂停',cancelled:'已取消',interrupted:'服务中断',review:'已审核',applying:'准备回写',application:'回写结果','project-control':'项目控制',
+    'cli-event':'模型事件','cli-exit':'进程回执','file-baseline':'文件基准',reconcile:'人工核对',stopping:'停止中'};
   function log(m,r){
     const lines=m.sample?['回放输入 · '+r.title,'回放状态 · '+r.reason].map(s=>'<li>'+esc(s)+'</li>').join(''):
       m.events.map(e=>'<li><small>#'+e.seq+' · '+time(e.at)+'</small><strong>'+esc(eventNames[e.type]||e.type)+'</strong>'+
@@ -216,18 +217,19 @@ const AgentViews=(()=>{
     if(!r.input)return '<p role="status">正在核对运行详情…</p>';
     const a=r.application;
     const controls=[];
-    if(['running','queued'].includes(r.status))controls.push(act('pause-run','暂停','pause'));
+    if(!r.local&&['running','queued'].includes(r.status))controls.push(act('pause-run','暂停','pause'));
     if(r.status==='paused')controls.push(act('resume','继续','play'));
-    if(r.status==='interrupted')controls.push(act('reconcile','核对后恢复','play'));
-    if(isLive(r))controls.push(act('cancel','取消运行','stop','ag-danger'));
+    if(r.status==='interrupted')controls.push(r.local?act('local-check','核对原进程','alert'):act('reconcile','核对后恢复','play'));
+    if(isLive(r)&&(!r.local||!['interrupted','stopping'].includes(r.status)))controls.push(act('cancel','取消运行','stop','ag-danger'));
     const retry=['failed','cancelled'].includes(r.status)||['rejected','needs_recheck'].includes(r.decision);
-    if(retry&&!r.retired)controls.push(act('retry','重试 / 改派','swap'));
+    if(retry&&!r.retired)controls.push(r.local?act('local-retry','核对并新开运行','swap','',idAttr(r.taskId)):act('retry','重试 / 改派','swap'));
     const changes=AgentWorkflow.changes(r);
     const canDecide=r.decision==='pending';
     const waiting=a && ['pending','failed'].includes(a.status);
     return '<div class="ag-note">'+(r.simulated?'模拟运行 · ':'')+esc(r.id.slice(0,8))+' · 修订 '+r.revision+' · '+esc(({success:'正常完成',failure:'执行失败',delay:'延迟 30 秒',expired:'产物过期'})[r.scenario]||r.executor)+
       (r.previousId?' · '+act('run','上次运行','left','ag-quiet',idAttr(r.previousId)):'')+'</div>'+
       (controls.length?'<div class="ag-actions">'+controls.join('')+'</div>':'')+
+      (r.local?AgentLocal.details(r):'')+
       '<details class="ag-evidence"><summary>委派目标与快照</summary><p>'+esc(r.input.goal)+'</p>'+
       '<ol>'+r.input.acceptance.map(check=>'<li>'+esc(check.check)+'</li>').join('')+'</ol>'+
       '<pre>'+esc(JSON.stringify(r.input.context,null,2))+'</pre></details>'+
@@ -238,7 +240,8 @@ const AgentViews=(()=>{
       (changes.length && (canDecide||waiting||a?.status==='conflict')?'<div class="ag-warning">对照时发现变化 · '+esc(changes.join('、'))+
         '<details><summary>查看新旧差异</summary><pre>'+esc(changedText(m,r))+'</pre></details></div>':'')+
       (r.reviewReason?'<p>审核意见 · '+esc(r.reviewReason)+'</p>':'')+
-      (canDecide?'<div class="ag-review"><h3>模拟验收</h3><p>采纳会写入当前个人任务。进度点会标注「模拟」。</p>'+
+      (canDecide?'<div class="ag-review">'+(r.simulated?'<h3>模拟验收</h3><p>采纳会写入当前个人任务。进度点会标注「模拟」。</p>':
+        '<h3>人工验收</h3><p>采纳只更新个人任务与进度，不合并工程。请先检查原文与独立测试证据。</p>')+
         '<textarea rows="2" maxlength="2000" data-ag-note aria-label="验收说明" placeholder="填写进度内容或退回原因">'+esc(m.notes[r.id]||'')+'</textarea>'+
         '<div class="ag-actions">'+act('progress','只采纳进度点','plus')+act('complete','采纳并完成','check','ag-primary')+
         act('reject','退回并说明原因','left','ag-quiet')+'</div></div>':'')+
@@ -269,7 +272,9 @@ const AgentViews=(()=>{
       (who?'<button class="ag-assignee" data-ag="talk" '+idAttr(who.id)+'>'+avatar(who)+'<span>'+esc(who.name+' · '+who.role)+'</span>'+icon('chat')+'</button>':'')+
       (r?.reason && (m.sample || !['accepted','rejected'].includes(r.decision))?'<p class="ag-muted">'+esc(r.reason)+'</p>':'')+
       (t&&!m.sample?'<div class="ag-actions">'+(!isLive(r) && (fresh||!r) && (!r?.decision||r.decision!=='pending' || r.generation!==m.scope?.generation)?
-        act('preview','新建委派','agent','ag-primary',idAttr(t.id)):'')+act('edit','原任务','edit','',idAttr(t.id))+act('history','历史','clock','ag-quiet')+'</div>':'')+
+        act('preview',m.health?.configured?.real?'模拟委派':'新建委派','agent',m.health?.configured?.real?'':'ag-primary',idAttr(t.id)):'')+
+        (m.health?.configured?.real?act('local','本机 CLI','agent','ag-primary',idAttr(t.id)):'')+
+        act('edit','原任务','edit','',idAttr(t.id))+act('history','历史','clock','ag-quiet')+'</div>':'')+
       (r?runInfo(m,r):'<p class="ag-muted">还没有运行。选择委派预览后，确认任务和允许传递的内容。</p>')+
       '</div></section>';
   }

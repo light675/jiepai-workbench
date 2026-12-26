@@ -68,7 +68,6 @@ function graph(members){
 }
 function validate(team){
   object(team,['name','members','nodes','accounts','models','tools','parallel','tokens','minutes','cents']);
-  noCredentials(team);
   string(team.name,80);budget(team);
   const members=inventory(team.members,['kind','role','name','description','color','avatar','persona','parent','proxy','temporary','candidate',
     'grants','models','nodes','toolIds','parallel','tokens','minutes','cents']);
@@ -115,6 +114,7 @@ function validate(team){
         reject(403,'TOOL_DENIED','工具超出成员职责、节点或授权范围。');
     });
   }
+  noCredentials(team);
   return {members,nodes,models,accounts,tools,lead:graph(members)};
 }
 function inspect(team,m,refs,actor){

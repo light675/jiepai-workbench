@@ -229,6 +229,7 @@ const AgentSpace=(()=>{
     if(!m.health?.capabilities.simulate || m.issue)reasons.push(m.issue||m.health?.reason||'未开启模拟执行。请启用 JIEPAI_SIMULATE 后重新启动。');
     if(m.control!=='open')reasons.push('请先恢复项目派发。');
     const form=formShell('委派预览 · 模拟','ag-dispatch',
+      (m.health?.configured?.real?'<button type="button" class="ag-btn" id="ag-use-local">转到本机 CLI · 单独核对授权</button>':'')+
       (reasons.length?'<div class="ag-warning" role="alert">'+esc(reasons.join('。'))+'</div>':'')+previewScope(p)+
       '<label>本次目标<textarea name="goal" required maxlength="4000" rows="2">'+esc(draft.goal)+'</textarea></label>'+
       '<label>验收条件 · 每行一条<textarea name="acceptance" required maxlength="16000" rows="3">'+esc(draft.acceptance)+'</textarea></label>'+
@@ -236,6 +237,8 @@ const AgentSpace=(()=>{
       '<label>模拟结果<select name="scenario">'+scenarios(draft.scenario)+'</select></label></div>',
       '确认模拟委派',reasons.length>0);
     let requestId=crypto.randomUUID();
+    const live=form.querySelector('#ag-use-local');
+    if(live)live.onclick=()=>handle(m,'local',id);
     form.oninput=()=>{requestId=crypto.randomUUID();m.previewDrafts['task:'+id]=Object.fromEntries(new FormData(form));remember(m);};
     form.onsubmit=e=>{
       e.preventDefault();
@@ -268,7 +271,7 @@ const AgentSpace=(()=>{
     catch(error){showError(m,error);}
     finally{
       m.busy=false;
-      if(submit?.isConnected && !pendingSync)submit.disabled=false;
+      if(submit?.isConnected && !pendingSync && !submit.hasAttribute('data-locked'))submit.disabled=false;
       if(current===m){
         paint(m);
         if(!m.sample)pull(m);
@@ -338,6 +341,12 @@ const AgentSpace=(()=>{
       case 'team':
         if(!m.sample)return perform(m,()=>AgentTeam.open(m,id,work=>perform(m,work)));
         return;
+      case 'local':case 'local-retry':
+        if(!m.sample)return perform(m,()=>AgentLocal.open(m,id,action==='local-retry'?detailRow(m):null,
+          {perform:work=>perform(m,work),select:r=>selectRun(m,r),team:()=>handle(m,'team'),shell:formShell}));
+        return;
+      case 'local-check':
+        return AgentLocal.reconcile(detailRow(m),formShell,work=>perform(m,work),r=>selectRun(m,r));
       case 'talk':
         m.savedChannel=null;
         m.channel=id;m.layout='chat';m.people=window.innerWidth>=1060;m.toBottom=true;

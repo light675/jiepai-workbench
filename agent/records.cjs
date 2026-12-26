@@ -16,13 +16,15 @@ function page(query,max=100){
   return {limit,after};
 }
 const joined=`SELECT r.*, b.source,b.instance,b.generation,b.project_id,b.task_id,b.retired_at,b.baseline,
-  s.revision,s.input,s.digest, d.member,d.scenario,d.remaining_ms,d.due_at,
+  s.revision,s.input,s.digest, COALESCE(d.member,ta.member) AS member,d.scenario,d.remaining_ms,d.due_at,
+  le.plan,le.program_version,le.exit_code,le.exit_signal,le.outcome,le.stats,le.fixture,le.target_digest,le.process_id,
   a.version,a.simulated,a.payload AS artifact,a.digest AS artifact_digest,
   rv.id AS review_id,rv.decision,rv.reason AS review_reason,rv.at AS reviewed_at,
   ap.id AS apply_id,ap.action,ap.status AS applied,ap.reason AS conflict,ap.payload AS result,ap.ack_at,ap.attempted_at,ap.settled_note
   FROM runs r JOIN bindings b ON b.id=r.binding_id AND b.owner=r.owner
   JOIN snapshots s ON s.id=r.snapshot_id AND s.binding_id=b.id
   LEFT JOIN simulation d ON d.run_id=r.id LEFT JOIN artifacts a ON a.run_id=r.id
+  LEFT JOIN team_assignments ta ON ta.run_id=r.id LEFT JOIN local_executions le ON le.run_id=r.id
   LEFT JOIN reviews rv ON rv.run_id=r.id AND rv.artifact_version=a.version
   LEFT JOIN applications ap ON ap.review_id=rv.id`;
 function run(db,actor,id){
@@ -34,10 +36,16 @@ function record(row,detail=true){
   const r={id:row.id,requestId:row.request_id,bindingId:row.binding_id,previousId:row.previous_id,baseline:row.baseline,
     ...scopeOf(row),taskId:row.task_id,revision:row.revision,title:JSON.parse(row.input).context.task.title,
     retired:row.retired_at!==null,status:row.status,reason:row.reason,mode:row.mode,executor:row.executor,
-    simulated:row.executor==='mock',member:row.member,scenario:row.scenario,createdAt:row.created_at,startedAt:row.started_at,
+    simulated:row.executor==='mock'||!!row.fixture,member:row.member,scenario:row.scenario,createdAt:row.created_at,startedAt:row.started_at,
     finishedAt:row.finished_at,version:row.version,decision:row.decision,reviewReason:row.review_reason,reviewedAt:row.reviewed_at,
     application:row.apply_id?{id:row.apply_id,action:row.action,status:row.applied,reason:row.conflict,attemptedAt:row.attempted_at,
       ackAt:row.ack_at,settledNote:row.settled_note}:null};
+  if(row.plan){
+    const plan=JSON.parse(row.plan);
+    r.local={model:plan.model,channel:plan.channel,mode:plan.mode,label:plan.label,fixture:!!row.fixture,
+      version:row.program_version,exitCode:row.exit_code,signal:row.exit_signal,outcome:row.outcome,stats:row.stats?JSON.parse(row.stats):null};
+    if(detail)Object.assign(r.local,{plan,baseline:row.target_digest,workspace:'jobs/'+row.id+'/work'});
+  }
   if(detail) {
     r.input=JSON.parse(row.input);r.digest=row.digest;
     r.artifact=row.artifact?{...JSON.parse(row.artifact),digest:row.artifact_digest}:null;
@@ -62,10 +70,11 @@ function events(req) {
     filter=' AND b.instance=? AND b.generation=? AND b.project_id=?';
     params.push(q.instance,q.generation,q.projectId);
   }
-  const found=db.prepare(`SELECT e.*,r.executor FROM events e JOIN runs r ON r.id=e.run_id JOIN bindings b ON b.id=r.binding_id
+  const found=db.prepare(`SELECT e.*,r.executor,le.fixture FROM events e JOIN runs r ON r.id=e.run_id JOIN bindings b ON b.id=r.binding_id
+    LEFT JOIN local_executions le ON le.run_id=r.id
     WHERE b.owner=? AND b.source=? AND e.seq>?`+filter+' ORDER BY e.seq LIMIT ?').all(...params,limit+1);
   const items=found.slice(0,limit).map(row=>({seq:row.seq,id:row.id,runId:row.run_id,type:row.type,at:row.at,
-    simulated:row.executor==='mock',data:JSON.parse(row.data)}));
+    simulated:row.executor==='mock'||!!row.fixture,data:JSON.parse(row.data)}));
   return {items,after:items.at(-1)?.seq??after,more:found.length>limit};
 }
 function controlMode(db,key){return db.prepare('SELECT mode FROM controls WHERE scope=?').get(key)?.mode||'open';}

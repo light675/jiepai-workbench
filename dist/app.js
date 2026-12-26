@@ -150,7 +150,11 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
     ['对话工作台','选择成员记录指令。委派前先检查本机快照、前置条件和验收要求。'],
     ['阶段看板','项目完成按末级任务统计。Agent 验收按本阶段曾委派任务的最新运行统计。个人已完成不会自动标为 Agent 已验收。'],
     ['团队组织图','查看职责、关联任务和成员会话。样例为隔离回放，模拟执行不接触工程。'],
-    ['停止与回写','暂停派发会保留运行中的任务。紧急停止会取消本项目的模拟运行。验收时可只添加进度，或添加进度并完成个人任务。']];
+    ['停止与回写','暂停派发会保留运行中的任务。紧急停止会取消模拟、请求终止本机进程，需核实停止回执。验收可只添加进度，或添加进度并完成个人任务。']];
+  SECTION_GUIDES['agent-local']=['本机 CLI','使用节点上已授权的命令行模型。程序、工程目录、文件、模型和期限从节点的授权文件读取。',
+    ['核对范围','执行前核对实际输入和数据去向。Codex 使用已有登录。OpenCode 可指向已批准的本机模型或免费模型。'],
+    ['产物','只读交付返回原文位置和结论。修改型交付仅对副本应用原文唯一的替换。采纳进度不会合并工程。'],
+    ['取消与重试','点击取消后等待进程退出回执。无法自动恢复时先在节点核实，再确认中断，按新副本重新委派。']];
   SECTION_GUIDES['agent-chat']=['会话','消息只记录在本地。模拟成员不会调用模型，发送消息不会触发委派。',
     ['传递指令','如内容影响计划，请勾选抄送选项。Ctrl + Enter 发送。'],['引用任务','选中任务后，该任务随消息一起记录。']];
   SECTION_GUIDES['agent-team']=['团队与资源','使用模板会重新分配成员身份。如需保留私聊和任务归属，直接编辑原成员。',
@@ -185,6 +189,7 @@ function editorGuide(title) {
   if (title==='定位任务' || title==='待排期任务') return 'gantt';
   const form = dialog.querySelector('form');
   if(form?.id==='ag-team')return 'agent-team';
+  if(form?.id==='ag-local'||form?.id==='ag-cli-check')return 'agent-local';
   if(form?.classList.contains('ag-form'))return 'agent';
   if (form?.id === 'record-form') return form.dataset.kind === 'tasks' ? 'taskEdit' : form.dataset.kind;
   const forms = {'planner-form':'planner','planner-preview':'planner','planner-config-form':'api','project-form':'projects','progress-form':'notes'};
