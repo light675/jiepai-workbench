@@ -26,11 +26,11 @@ function showRoles() {
     '</span><span><strong>' + spec.name + '</strong><small>' + spec.hint + '</small></span>' + icon(key === selected ? 'check' : 'chevron-right') + '</button>').join('');
   const agent = '<button type="button" class="project-card" data-action="choose-role" data-role="agent">' +
     '<span class="project-card-mark">' + icon('agent') + '</span><span><strong>Agent 视图</strong>' +
-    '<small>功能规划中，保留当前职业</small></span>' + icon('chevron-right') + '</button>';
+    '<small>'+(typeof AgentClient!=='undefined' && AgentClient.enabled?'打开工作空间，保留当前职业':'功能规划中，保留当前职业')+'</small></span>' + icon('chevron-right') + '</button>';
   modal('切换职业界面','<div class="dialog-body"><p>每个项目单独记住选择。切换后，原有任务和专属字段都会保留。</p><div class="project-list">' + rows + agent + '</div></div>');
 }
 function agentView() {
-  if (typeof AgentClient!=='undefined' && AgentClient.enabled) return AgentClient.landing();
+  if (typeof AgentClient!=='undefined' && AgentClient.enabled) return AgentSpace.landing();
   return pageHeader(VIEWS.agent[0], '', '') +
     '<section class="agent-placeholder" aria-labelledby="agent-status">' + icon('agent') +
     '<h2 id="agent-status">功能规划中</h2>' +
@@ -393,6 +393,7 @@ function roleContent(project,key,board) {
     const marker = key==='general' && t.milestone ? '<span class="phase-milestone" aria-label="里程碑" title="里程碑">' + icon('diamond') + '</span>' : '';
     return '<div class="role-row" data-status="' + t.status + '">' + completionControl('tasks',t,true) + '<div>' + marker + recordLink('tasks',t) +
       (caption ? '<small>' + esc(caption) + '</small>' : '') + (board ? board.context(t) : '') +
+      (board && typeof AgentSpace!=='undefined' ? AgentSpace.link(t) : '') +
       '</div><span class="date-cell ' + (isLate(t)?'late':'') + '">' + dateLabel(t.due) + '</span></div>';
   }
   const parents = board?.parents.length ? '<details class="panel code-parents"' + (board.filtered || filters.codeParents?' open':'') + '><summary>母任务 · ' +

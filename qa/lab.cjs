@@ -49,13 +49,16 @@ async function start(options={},port=0) {
   await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   assert.notEqual(server.address().port,17641);
-  const html=await(await fetch(origin)).text();
-  const nonce=html.match(/name="jiepai-runtime" content="([^"]+)"/)[1];
+  let nonce;
+  try {
+    const html=await(await fetch(origin,{headers:{connection:'close'}})).text();
+    nonce=html.match(/name="jiepai-runtime" content="([^"]+)"/)[1];
+  } catch(error) {await stop();throw error;}
   const owner=randomUUID();
   async function call(route,body,expected=200,options={}) {
     const {headers,...extra}=options;
     const response=await fetch(origin+'/api/agent'+route,{method:body===undefined?'GET':'POST',
-      headers:{origin,'content-type':'application/json','x-jiepai-client':nonce,'x-jiepai-owner':owner,...headers},
+      headers:{origin,connection:'close','content-type':'application/json','x-jiepai-client':nonce,'x-jiepai-owner':owner,...headers},
       body:JSON.stringify(body),...extra});
     const result=await response.json();
     assert.equal(response.status,expected,route+' '+JSON.stringify(result).slice(0,300));
@@ -100,4 +103,13 @@ async function edge(t,app,options={}) {
   return {browser,context,tab};
 }
 const read=p=>p.evaluate(()=>JSON.parse(localStorage.getItem(STORAGE_KEY)));
-module.exports={tmp,clean,storeFixture,sample,delegation,start,service,edge,read,env};
+// Evaluate the resolved result, as opposed to the truthiness of the returned Promise.
+async function until(page,predicate,arg,timeout=6000) {
+  const started=Date.now();
+  do {
+    if(await page.evaluate(predicate,arg)===true)return;
+    await new Promise(done=>setTimeout(done,25));
+  }while(Date.now()-started<timeout);
+  throw Error('浏览器始终未满足预期条件 '+predicate.toString());
+}
+module.exports={tmp,clean,storeFixture,sample,delegation,start,service,edge,read,env,until};

@@ -135,6 +135,15 @@ const ProjectAccess = (() => {
     if(prev && !allowRecovery && (prev.digest!==digest || (prev.generation && prev.generation!==identity()?.generation))) throw stale();
     return {prev,digest};
   }
+  async function ensureSource(expected) {
+    if (!coordinated()) throw Error('此环境不支持安全写入，请在本机 Edge 中打开。');
+    const {digest}=await checkRevision(expected);
+    const source=identity(true);
+    localStorage.setItem(fenceKey,'1');
+    await revision({digest,generation:source.generation,pending:false});
+    if(localStorage.getItem(STORAGE_KEY)!==expected)throw stale();
+    return source;
+  }
   async function guarded(next,expected,commitFn,{recover=false,required=false}={}) {
     if (!coordinated()) {
       if (required || localStorage.getItem(fenceKey)!==null) throw stale();
@@ -173,6 +182,6 @@ const ProjectAccess = (() => {
   }
   function exportJSON(workspace) { return JSON.stringify(validateWorkspace(workspace),null,2); }
   return Object.freeze({locate,context,blocks,stable,diff,read,identity,exclusive,commit,exportJSON,sourceKey,
-    coordinated,needsLock,checkRevision,guarded,reconcile,fenceKey});
+    coordinated,needsLock,checkRevision,ensureSource,guarded,reconcile,fenceKey});
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=ProjectAccess;

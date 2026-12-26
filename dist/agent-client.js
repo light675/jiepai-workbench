@@ -20,19 +20,5 @@ const AgentClient = (() => {
     if (!response.ok) throw Object.assign(Error(out.message||'操作未完成。'),{code:out.error,details:out.details,status:response.status});
     return out;
   }
-  function landing(){
-    queueMicrotask(async ()=>{
-      const label=document.getElementById('agent-status');
-      if(!label)return;
-      try {
-        const status=await request('/health');
-        label.textContent=status.ready?'本机运行库已连接 · 版本 '+status.version:status.reason;
-      } catch(error) { label.textContent=error.message; }
-    });
-    return pageHeader('Agent 工作空间','个人项目仍然保存在此浏览器。','')+
-      '<section class="agent-placeholder" aria-labelledby="agent-status">'+icon('agent')+
-      '<h2 id="agent-status" role="status">正在检查本机运行库…</h2>'+
-      button('返回项目概览','goto','left','','data-view="overview"')+'</section>';
-  }
-  return Object.freeze({enabled,request,landing});
+  return Object.freeze({enabled,request});
 })();

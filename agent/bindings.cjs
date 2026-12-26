@@ -95,6 +95,8 @@ function bind({store,actor,body}) {
     }
     let snap=latest(db,id);
     if (!snap || snap.digest!==digest){
+      if(snap && db.prepare("SELECT id FROM runs WHERE binding_id=? AND status IN ('queued','running','pausing','paused','stopping','interrupted')").get(id))
+        reject(409,'BUSY','已有活动运行，请先核对或取消后再变更委派。');
       const rev=(snap?.revision??0)+1;
       db.prepare('INSERT INTO snapshots(id,binding_id,revision,digest,input,author,created_at) VALUES(?,?,?,?,?,?,?)')
         .run(randomUUID(),id,rev,digest,raw,actor.owner,now);

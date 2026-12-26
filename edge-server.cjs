@@ -9,8 +9,9 @@ const port = Number(process.env.JIEPAI_PORT || 17641);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('JIEPAI_PORT 端口无效');
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
-  ...['style', 'tree', 'roles', 'planner'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
-  ...['data','project-access','agent-client','tree','roles','dates','app','planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
+  ...['style', 'tree', 'roles', 'planner','agent'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
+  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-view','agent-space',
+    'tree','roles','dates','app','planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
 ]);
 
 function createServer(options) {

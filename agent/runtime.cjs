@@ -2,7 +2,8 @@
 const {randomBytes,timingSafeEqual}=require('node:crypto');
 const {openDatabase,hash}=require('./database.cjs');
 const {reject}=require('./contracts.cts');
-const {bind}=require('./bindings.cjs');
+const {route}=require('./routes.cjs');
+const {tick,recover}=require('./simulation.cjs');
 const messages={
   NO_SQLITE:'当前 Node.js 缺少 SQLite 支持。请使用已验证的 Node.js 24 并重新启动。',
   INVALID_DIR:'请指定独立的本机数据目录，不能放在程序目录、共享目录或链接内。',
@@ -43,21 +44,30 @@ async function json(req) {
     return obj;
   } catch { reject(400,'BAD_JSON','请求内容格式错误。'); }
 }
-function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase}={}) {
+function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase,manualClock=false}={}) {
   const flags=policy(env), nonce=randomBytes(32).toString('hex');
-  let store,errorCode;
+  let store,errorCode,timer;
+  function advance(now) {
+    if(store)tick(store,flags,now);
+  }
   function start(){
     if(!flags.enabled || store)return;
     try {
       store=open({dir});
+      recover(store);
+      if(flags.simulate && !manualClock)timer=setInterval(()=>{
+        try {advance();}
+        catch {errorCode='OPEN_FAILED';close();}
+      },180).unref();
       errorCode=null;
     } catch(err) {
+      close();
       errorCode=Object.hasOwn(messages,err.runtimeCode)?err.runtimeCode:'OPEN_FAILED';
     }
   }
   function health(){
     return {ready:!!store,version:store?.version??null,configured:flags,
-      capabilities:{simulate:false,real:false},code:errorCode??null,reason:messages[errorCode]||''};
+      capabilities:{simulate:!!store && flags.simulate,real:false},code:errorCode??null,reason:messages[errorCode]||''};
   }
   function authorize(req,origin) {
     if (!flags.enabled) reject(404,'DISABLED','未开启 Agent 工作空间。');
@@ -82,12 +92,8 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       respond(res,500,{error:'INTERNAL',message:'操作未完成。请检查本机服务并核对运行状态。'});
     }
   }
-  function route(req) {
-    if(req.method==='POST' && req.url.pathname==='/api/agent/bindings') return bind(req);
-    reject(404,'NOT_FOUND','操作不存在或当前版本尚未提供。');
-  }
-  const close=()=>{ store?.close(); store=null; };
-  return {flags,start,health,authorize,handle,close,html:body=>flags.enabled
+  const close=()=>{ clearInterval(timer);store?.close(); store=null; };
+  return {flags,start,health,authorize,handle,close,advance,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))
     :body};
 }

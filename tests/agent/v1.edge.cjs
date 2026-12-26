@@ -1,10 +1,13 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {sample,edge,service,read}=require('../../qa/lab.cjs');
+const {sample,edge,service,read,until}=require('../../qa/lab.cjs');
 const {failure}=require('../../agent/database.cjs');
 const click=(p,selector)=>p.locator(selector+':visible').first().click();
 const closed=p=>p.locator('#dialog').waitFor({state:'hidden'});
-const nav=(p,view)=>click(p,'#navigation a[href="#'+view+'"]');
+async function nav(p,view){
+  if(await p.locator('#ag-root [data-ag=back]').count())await click(p,'#ag-root [data-ag=back]');
+  return click(p,'#navigation a[href="#'+view+'"]');
+}
 async function restore(p,workspace){
   await click(p,'#sidebar [data-action=settings]');
   await p.locator('#import-file').setInputFiles({name:'legacy.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(workspace))});
@@ -73,7 +76,7 @@ test('AT-02 · Edge 真实导入 v1/v2/v3，恢复同 ID 仍换代，异常原�
     previous=next;assert.ok(!JSON.stringify(after).includes(next.owner));
   }
   await nav(p,'tree');await nav(p,'agent');
-  await p.waitForFunction(async()=>(await AgentClient.request('/health')).ready);
+  await until(p,async()=>(await AgentClient.request('/health')).ready);
   assert.equal((await read(p)).projects[0].role,'code');
 });
 test('V1-03 · Web Locks 阻塞真实 UI 提交，锁内重读，另一窗口的编辑不会覆盖已提交的内容',async t=>{
@@ -84,7 +87,7 @@ test('V1-03 · Web Locks 阻塞真实 UI 提交，锁内重读，另一窗口的
   await b.keyboard.press('n');
   await b.fill('#record-form [name=title]','第二窗口未提交的任务');
   await click(b,'#record-form [type=submit]');
-  await a.waitForFunction(async()=>(await navigator.locks.query()).pending.some(l=>l.name==='jiepai-workspace-v1:write'));
+  await until(a,async()=>(await navigator.locks.query()).pending.some(l=>l.name==='jiepai-workspace-v1:write'));
   assert.equal((await read(b)).projects[0].tasks.length,4);
   await a.evaluate(()=>{
     const next=structuredClone(state);next.projects[0].tasks[0].title='第一窗口已保存';
@@ -93,7 +96,7 @@ test('V1-03 · Web Locks 阻塞真实 UI 提交，锁内重读，另一窗口的
   await b.bringToFront();
   await b.locator('#dialog .sync-warning').waitFor();
   assert.equal(await b.locator('#record-form [type=submit]').isDisabled(),true);
-  await b.waitForFunction(async()=>!(await navigator.locks.query()).held.some(l=>l.name==='jiepai-workspace-v1:write'));
+  await until(b,async()=>!(await navigator.locks.query()).held.some(l=>l.name==='jiepai-workspace-v1:write'));
   assert.match(await b.locator('#record-form .form-error').textContent(),/另一个窗口|保存失败/);
   assert.equal(await b.inputValue('#record-form [name=title]'),'第二窗口未提交的任务');
   const stored=await read(b);
@@ -131,7 +134,7 @@ test('V1-03 · 双窗口 32 轮同时保存，只有一个成功，无丢失更�
       next.projects[0].tasks[3].progressLog.push({note,recordedAt:new Date().toISOString()});
       window.savedNow=persist(next);
     },i+'-'+n)));
-    await a.waitForFunction(async()=>(await navigator.locks.query()).pending.filter(l=>l.name==='jiepai-workspace-v1:write').length===2);
+    await until(a,async()=>(await navigator.locks.query()).pending.filter(l=>l.name==='jiepai-workspace-v1:write').length===2);
     await a.evaluate(()=>unlock());
     const ok=await Promise.all([a,b].map(p=>p.evaluate(()=>savedNow)));
     assert.equal(ok.filter(Boolean).length,1,'round '+i);

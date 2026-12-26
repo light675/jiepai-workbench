@@ -1,4 +1,10 @@
 const ICONS = {
+  board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16M5 9h2m4 3h2m4-4h2"/>',
+  chat:'<path d="M5 18l-2 3V6a3 3 0 013-3h12a3 3 0 013 3v9a3 3 0 01-3 3H5Z"/><path d="M7 9h10M7 13h6"/>',
+  stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',
+  pause:'<path d="M8 5v14m8-14v14" stroke-width="3"/>',
+  play:'<path d="M6 4l13 8-13 8z"/>',
+  send:'<path d="M3 11 21 3l-8 18-2-8-8-2zm8 2L21 3"/>',
   agent:'<rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V3H9M9 12v2m6-2v2M2 12v3m20-3v3"/>',
   info:'<circle cx="12" cy="12" r="9.25"/><path d="M12 11v5" stroke-width="2"/><circle cx="12" cy="7.65" r="1.15" fill="currentColor" stroke="none"/>',
   moon:'<path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/>',
@@ -139,6 +145,16 @@ const SECTION_GUIDES = {
     ['可搜内容','可以用名称、编号、说明、阶段或进度原文查找，也可以输入图号、版次、科目或代码分支。'],
     ['打开记录','按上下方向键选择，按回车打开。选择另一个项目的结果时会切换到该项目，沿用它的职业界面。']]
 };
+if(typeof AgentClient!=='undefined' && AgentClient.enabled){
+  SECTION_GUIDES.agent=['Agent 工作空间','三种视图共享项目、任务、草稿和运行记录。进入时不自动派工。',
+    ['对话工作台','选择成员记录指令。委派前先检查本机快照、前置条件和验收要求。'],
+    ['阶段看板','项目完成按末级任务统计。Agent 验收按本阶段曾委派任务的最新运行统计。个人已完成不会自动标为 Agent 已验收。'],
+    ['团队组织图','查看职责、关联任务和成员会话。样例为隔离回放，模拟执行不接触工程。'],
+    ['停止与回写','暂停派发会保留运行中的任务。紧急停止会取消本项目的模拟运行。验收时可只添加进度，或添加进度并完成个人任务。']];
+  SECTION_GUIDES['agent-chat']=['会话','消息只记录在本地。模拟成员不会调用模型，发送消息不会触发委派。',
+    ['传递指令','如内容影响计划，请勾选抄送选项。Ctrl + Enter 发送。'],['引用任务','选中任务后，该任务随消息一起记录。']];
+  SECTION_GUIDES.roles=SECTION_GUIDES.roles.map(v=>Array.isArray(v)&&v[0]==='Agent 视图'?['Agent 视图','进入独立工作空间并保留职业。']:v);
+}
 function helpButton(topic, label) {
   const key = topic === 'role' ? 'role-' + activeRole() : topic;
   const guide = SECTION_GUIDES[key];
@@ -163,6 +179,7 @@ function editorGuide(title) {
   if (title.endsWith(' · 交付明细')) return 'progress';
   if (title==='定位任务' || title==='待排期任务') return 'gantt';
   const form = dialog.querySelector('form');
+  if(form?.classList.contains('ag-form'))return 'agent';
   if (form?.id === 'record-form') return form.dataset.kind === 'tasks' ? 'taskEdit' : form.dataset.kind;
   const forms = {'planner-form':'planner','planner-preview':'planner','planner-config-form':'api','project-form':'projects','progress-form':'notes'};
   const headings = {'切换项目':'projects','切换职业界面':'roles','外观设置':'appearance','数据管理':'data','导入工作区备份':'data','无法导入备份':'data','项目风险提醒':'alerts','搜索项目内容':'search'};
@@ -378,6 +395,7 @@ function progressButton(task) {
   return button('记进度','progress','plus','ghost','data-id="' + esc(task.id) + '" aria-label="记进度 · ' + esc(task.title) + '"');
 }
 function route(next, initialFilters = {}) {
+  if(typeof AgentSpace!=='undefined')AgentSpace.capture(next);
   filters = initialFilters;
   closeMenu();
   if (location.hash === '#' + next) {
@@ -397,6 +415,7 @@ function syncRoute() {
 window.addEventListener('popstate', syncRoute);
 window.addEventListener('hashchange', () => { if (location.hash.slice(1) !== view) syncRoute(); });
 function render(next = view) {
+  if(view==='agent' && next!=='agent' && typeof AgentSpace!=='undefined')AgentSpace.detach();
   if (drag) cancelDrag();
   trendObserver?.disconnect();
   view = next;
@@ -872,6 +891,7 @@ function listTable(project, kind, model = listModel(project,kind)) {
       (level ? '<div class="task-level" style="--indent:' + Math.min(level.depth,6)*14 + 'px">' + toggle + '<div>' : '') +
       (parent && !level ? '<span class="child-mark" title="父任务：' + esc(parent.title) + '">↳</span>' : '') +
       (item.milestone ? '<span class="child-mark" title="里程碑">◆</span>' : '') + recordLink(kind,item) +
+      (isTask && typeof AgentSpace!=='undefined' ? AgentSpace.link(item) : '') +
       (parent && (!level?.depth || level.depth > 6) ? '<small class="belongs">属于 ' + esc(parent.title) + '</small>' : '') +
       (sub?.total ? '<small class="sub-progress">' + meter(sub.percent) + sub.done + ' / ' + sub.total + (sub.done===sub.total && item.status!=='done'?' · 待确认':' 子任务') + '</small>' : '') +
       (level ? '</div></div>' : '') +
@@ -1853,6 +1873,7 @@ const actions = {
   'close-menu': closeMenu,
   roles: showRoles,
   'choose-role': ({role}) => chooseRole(role),
+  delegate: ({id}) => AgentSpace.enter(id),
   goto: ({view}) => route(view),
   focus: ({key}) => { filters.focus = key; render(); },
   month: ({offset}) => { calendarOffset = offset==='0' ? 0 : calendarOffset+Number(offset); render(); },
@@ -1984,6 +2005,7 @@ document.addEventListener('click',event => {
 });
 document.addEventListener('keydown',event => {
   if (event.isComposing || event.keyCode===229 || event.defaultPrevented) return;
+  if (view==='agent' && AgentClient.enabled && !dialog.open)return;
   if ($('#section-help').open || discardEdits.open) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k') event.preventDefault();
     return;

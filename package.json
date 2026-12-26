@@ -14,6 +14,7 @@
     "test:personal": "node --require ./qa/isolated.cjs --test --test-concurrency=4 tests/*.cjs",
     "test:agent": "node --require ./qa/isolated.cjs --test --test-concurrency=4 tests/agent/*.cjs",
     "qa:layout": "node qa/layout.cjs",
+    "qa:agent-layout": "node qa/agent-layout.cjs",
     "qa:smoke": "node qa/smoke.cjs",
     "qa:release": "node qa/release.cjs",
     "qa:cold": "node qa/cold-start.cjs"
