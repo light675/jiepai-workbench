@@ -134,5 +134,46 @@ const AgentWorkflow=(()=>{
     if(decision==='reject')return result;
     return apply(row.id);
   }
-  return Object.freeze({preview,dispatch,ensure,scope,apply,decide,changes,sourceProblem,freezeInput});
+  async function restore(item,fields,reason,keep=false){
+    return access.exclusive(async()=>{
+      if(!access.coordinated())throw Error('需要跨页保存锁。请保留记录，手动核对。');
+      selected(fields.projectId);
+      const row=await api('/runs/'+item.runId),app=row.application;
+      const problem=sourceProblem(row);
+      if(problem||access.stable(fields)!==access.stable(scope()))throw Error(problem||'工作区已更换。');
+      const pending=(await api('/restorations?'+new URLSearchParams(fields))).items.find(x=>x.id===item.id);
+      if(!pending||pending.applyId!==app?.id||pending.runId!==row.id||app.status!=='applied'||pending.task!==row.taskId||
+        pending.action!==app.action||pending.stable!==item.stable)throw Error('找不到匹配的原始业务回执。');
+      if(!['pending','conflict'].includes(pending.status))return pending;
+      const ack=(decision,detail=reason)=>api('/restorations/ack',{...fields,id:item.id,applyId:app.id,decision,reason:detail});
+      const latest=access.read();
+      if(!latest.workspace||latest.workspace.selected!==row.projectId||latest.raw!==storedValue)
+        throw Error('当前工作区已更新，请刷新并核对。');
+      await access.checkRevision(latest.raw);
+      let task;
+      try{task=access.locate(latest.workspace,row.projectId,'tasks',row.taskId).record;}
+      catch{return keep?ack('kept'):ack('conflict','任务已移除，无法同步变更。');}
+      const marker='工程回退 · '+pending.stable.slice(0,8)+' · ',prior=task.progressLog.filter(x=>x.applyId===pending.id);
+      if(prior.length===1&&prior[0].note.startsWith(marker))return ack('reopened',prior[0].note.slice(marker.length));
+      if(keep)return ack('kept');
+      if(prior.length)return ack('conflict','检测到重复或已修改的恢复记录，请手工核对。');
+      const found=task.progressLog.filter(x=>x.applyId===app.id),last=task.progressLog.at(-1);
+      if(found.length!==1||found[0]!==last||last.note!==app.payload.note||last.recordedAt!==app.payload.recordedAt)
+        return ack('conflict','原进度点已变动或存在后续进度，请手动核对。');
+      const live=access.context(latest.workspace,row.projectId,row.taskId),original=row.input.context.task;
+      const before={...live.task,status:original.status,completedOn:original.completedOn,progressLog:live.task.progressLog.slice(0,-1)};
+      if(access.stable(before)!==access.stable(original)||live.children.length||(pending.action==='progress'&&task.status!==original.status))
+        return ack('conflict','任务在交付后被修改或拆分，现有内容已保留。');
+      if(pending.action==='complete'){task.status='todo';task.completedOn='';}
+      task.progressLog.push({applyId:pending.id,note:marker+reason,recordedAt:new Date().toISOString()});
+      const ok=await access.guarded(latest.workspace,latest.raw,()=>{
+        if(sourceProblem(row)||storedValue!==latest.raw)return false;
+        return save(latest.workspace,false,latest.raw);
+      },{required:true});
+      if(!ok)throw Error('未能保存个人任务。请核对最新版本。');
+      try{return await ack('reopened');}
+      catch{throw Error('任务已保存，回执未确认。请重新核对该条记录，已有进度不会再次写入。');}
+    });
+  }
+  return Object.freeze({preview,dispatch,ensure,scope,apply,decide,changes,sourceProblem,freezeInput,restore});
 })();

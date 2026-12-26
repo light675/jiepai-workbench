@@ -62,9 +62,11 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     if(!flags.enabled || store)return;
     try {
       store=open({dir});
+      store.engine=require('./engineering.cjs').createEngineering(store,env.JIEPAI_ENGINE_CONFIG);
       recover(store);
       local=createLocal({store,flags,policyFile:env.JIEPAI_EXEC_CONFIG,driver});
       local.recover();
+      require('./changesets.cjs').recover(store);
       calls=require('./discussion-calls.cjs').createCalls(store,local);
       calls.recover();
       stream=require('./stream.cjs').createStream(store);
@@ -79,7 +81,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     }
   }
   function health(){
-    return {ready:!!store,version:store?.version??null,configured:flags,
+    return {ready:!!store,version:store?.version??null,configured:flags,...env.JIEPAI_ENGINE_CONFIG?{engineering:true}:{},
       capabilities:{simulate:!!store && flags.simulate,real:!!store&&!!local?.enabled()},code:errorCode??null,reason:messages[errorCode]||''};
   }
   function authorize(req,origin) {
@@ -107,7 +109,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
   }
   function disconnect(){stream?.close();stream=null;}
   function upgrade(req,socket,head){if(!stream)socket.destroy();else stream.upgrade(req,socket,head);}
-  const close=()=>{ clearInterval(timer);disconnect();calls?.close();calls=null;local?.close();local=null;store?.close(); store=null; };
+  const close=()=>{ clearInterval(timer);disconnect();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.close(); store=null; };
   return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))
     :body};

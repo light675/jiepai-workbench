@@ -1,0 +1,22 @@
+{
+  "sources": [
+    {
+      "key": "drawings",
+      "label": "样例图纸 · 仅用于试验",
+      "kind": "snapshot",
+      "root": "E:\\Jiepai-Lab\\drawings",
+      "code": [],
+      "assets": [
+        "样板.txt"
+      ],
+      "create": true,
+      "allow": [
+        "propose",
+        "merge",
+        "restore",
+        "reclaim"
+      ]
+    }
+  ],
+  "tests": []
+}

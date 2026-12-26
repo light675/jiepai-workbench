@@ -7,6 +7,7 @@ const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  if(/^\/(?:sources|changes|assurance|delivery|versions|restorations|external-review)(?:\/|$)/.test(path))return store.engine.route(req,path);
   if(/^\/(?:knowledge|context|handover)(?:\/|$)/.test(path))return require('./knowledge.cjs').knowledge(req,path);
   if(/^\/(?:messages|topics|orders|queue|meetings|seats|attachments|bulletins|directives|calls|stream-ticket|controls\/(?:project|all))(?:\/|$)/.test(path))
     return require('./cooperation.cjs').cooperate(req,path);
@@ -36,6 +37,7 @@ function route(req) {
     if(runRoute){
       if(runRoute[2]==='reviews')return review(req,runRoute[1]);
       const row=run(store.db,actor,runRoute[1]);
+      if(row.executor==='workspace')reject(409,'WORKSPACE','请到工程交付页核对、撤回或建立修复单。');
       return row.plan?req.local.command(req,row):command(req,row.id);
     }
     const app=path.match(/^\/applications\/([a-f0-9-]+)\/(prepare|ack)$/);

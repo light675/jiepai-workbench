@@ -2,6 +2,7 @@
 const AgentCollab=(()=>{
   const api=AgentClient.request;
   const navigation=[['queue','派工队列'],['plan','任务依赖'],['directives','待办指令'],['topics','主题会话'],['meetings','专题会'],['bulletins','公告板'],
+    ['engineering','工程交付'],['sources','工程来源'],['versions','稳定版本'],
     ['knowledge','工程知识库'],['context','任务上下文'],['handover','运行交接'],['calls','模型调用'],['access','控制与席位']];
   const attr=(name,x)=>' '+name+'="'+esc(String(x))+'"';
   const btn=(key,label,id='',kind='')=>'<button type="button" class="ag-btn '+kind+'" data-co="'+esc(key)+'"'+attr('data-key',id)+'>'+esc(label)+'</button>';
@@ -16,6 +17,9 @@ const AgentCollab=(()=>{
   const empty=msg=>'<div class="co-empty">'+esc(msg)+'</div>';
   const tools={api,btn,title,check,text,note,options,field,when,raw,empty,attr};
   function tabFor(screen){
+    if(['source','authorize'].includes(screen))return 'sources';
+    if(['stable','restore','settle','business'].includes(screen))return 'versions';
+    if(['change','propose','workspace','upload','seal','cancelChange','test','audit','director','external','rejectChange','merge','reclaim'].includes(screen))return 'engineering';
     if(['doc','writeDoc','signDoc','skillTest','compareDoc','syncDoc','minutesDoc','syncDiff'].includes(screen))return 'knowledge';
     if(['checkpoint','makePoint'].includes(screen))return 'handover';
     return ({order:'queue',assign:'queue',revise:'directives',newTopic:'topics',meeting:'meetings',createMeeting:'meetings',
@@ -44,7 +48,7 @@ const AgentCollab=(()=>{
       modal('项目协作','<form id="ag-coop" class="ag-form" data-screen="'+esc(screen)+'">'+
         '<nav class="co-nav" aria-label="项目协作">'+links+'</nav>'+
         '<div class="co-main"><div class="co-heading"><div><small>'+esc(m.project.name)+'</small><h2>'+esc(label)+
-        helpButton(['knowledge','handover','context'].includes(tab)?'agent-'+tab:'agent-coop',label)+'</h2></div><button class="ag-btn ag-quiet" type="button" data-co="reload" title="重新读取"><span class="co-dot" data-live="'+(!!m.live)+'"></span>刷新</button></div>'+
+        helpButton(['knowledge','handover','context','sources','engineering','versions'].includes(tab)?'agent-'+tab:'agent-coop',label)+'</h2></div><button class="ag-btn ag-quiet" type="button" data-co="reload" title="重新读取"><span class="co-dot" data-live="'+(!!m.live)+'"></span>刷新</button></div>'+
         '<div class="dialog-body co-body">'+html+'<p class="form-error" role="alert" hidden></p></div>'+
         (submit?'<div class="dialog-actions"><button class="ag-btn" type="button" data-tab="'+esc(tab)+'">返回列表</button>'+
           '<button type="submit" class="ag-btn ag-primary">'+esc(submit)+'</button></div>':'')+'</div></form>');
@@ -89,6 +93,7 @@ const AgentCollab=(()=>{
       }
     }
     async function loadPanel(name,keyValue){
+      if(['sources','engineering','versions'].includes(tabFor(name)))return AgentEngineering.render(ctx,name,keyValue);
       if(tabFor(name)==='knowledge')return AgentKnowledge.render(ctx,name,key);
       if(['context','handover'].includes(tabFor(name)))return AgentHandover.render(ctx,name,key);
       if(tabFor(name)==='meetings')return AgentMeet.render(ctx,name,key);
@@ -133,7 +138,7 @@ const AgentCollab=(()=>{
     const topics=active.slice(0,12).map(t=>AgentViews.act('talk',t.label,'chat','ag-group co-link',
       attr('data-id',t.id)+' aria-pressed="'+(m.channel===t.id)+'"')).join('');
     return topics+'<div class="ag-kicker">协作</div>'+
-      [['topics','主题与讨论组','chat'],['meetings','专题会','agent'],['bulletins','公告板','book'],['knowledge','工程知识库','book']].map(([id,label,sym])=>
+      [['topics','主题与讨论组','chat'],['meetings','专题会','agent'],['bulletins','公告板','book'],['knowledge','工程知识库','book'],['engineering','工程交付','check']].map(([id,label,sym])=>
       AgentViews.act('coop',label,sym,'ag-group co-link',attr('data-id',id))).join('');
   }
   return Object.freeze({open,decorate,tools});

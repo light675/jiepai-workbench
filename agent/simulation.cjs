@@ -116,12 +116,22 @@ function control(req) {
     const now=Date.now();
     db.prepare('INSERT INTO controls(scope,mode,changed_at,actor) VALUES(?,?,?,?) ON CONFLICT(scope) DO UPDATE SET mode=excluded.mode,changed_at=excluded.changed_at,actor=excluded.actor')
       .run(key,mode,now,actor.owner);
+    if(mode!=='open')store.reviewer?.cancel(key);
     const items=db.prepare(joined+` WHERE r.owner=? AND b.source=? AND b.instance=? AND b.generation=? AND b.project_id=? AND r.status IN `+liveStatus)
       .all(actor.owner,actor.source,body.instance,body.generation,body.projectId);
     let stopped=0;
     for(const row of items) {
       event(db,row.id,'project-control',{before,mode},now);
       if(mode==='stopped' && row.executor==='mock') {simulation.cancel(db,row,'项目紧急停止',now);stopped++;}
+      if(mode!=='open'&&row.executor==='workspace'){
+        if(row.status!=='interrupted'){
+          const reason='工程已暂停，保留本机副本，恢复后请核对。';
+          db.prepare("UPDATE runs SET status='interrupted',reason=? WHERE id=?").run(reason,row.id);
+          require('./changesets.cjs').log(db,row.id,'interrupted',reason);
+          event(db,row.id,'interrupted',{reason});
+        }
+        stopped++;
+      }
     }
     require('./stream.cjs').push(db,key,'control',mode);
     return {mode,stopped,pending:mode==='stopped'?items.length-stopped:0};

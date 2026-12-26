@@ -170,6 +170,8 @@ function setup(store,flags,policyFile,driver){
       label:cfg.label,quota:limits.quota,parallel:limits.parallel,timeoutMs:Math.min(resource.timeoutSec*1000,rights.limits.minutes*60000),
       inputDigest:hash(input),inputBytes:size,inputLimit:rights.limits.tokens,memory:require('./context.cjs').report(memory),
       files:snapshot.manifest,write,target:snapshot.digest,install:check.install};
+    const engineering=store.engine?.selectLocal(key,cfg.root,chosen,write);
+    if(engineering)plan.engineering=engineering;
     const proof=hash(stable([key,snap.id,snap.digest,plan,g.id]));
     if(enqueue){
       ensure(body.confirmed===true,'需要明确确认本次调用范围。');

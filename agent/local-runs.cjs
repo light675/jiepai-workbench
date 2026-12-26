@@ -56,7 +56,8 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       require('./queue.cjs').conflictCheck(db,key,plan.write,req.order);
       const previous=body.previousId?run(db,actor,body.previousId):null;
       if(previous){
-        ensure(previous.binding_id===b.id&&previous.snapshot_id===snap.id&&previous.plan,'重试需要同一任务的同一版本。');
+        const manualRepair=previous.executor==='workspace'&&previous.change_state==='rejected'&&plan.engineering;
+        ensure(previous.binding_id===b.id&&previous.snapshot_id===snap.id&&(previous.plan||manualRepair),'重试需要同一任务的同一版本。');
         if(!['failed','cancelled'].includes(previous.status)&&!['rejected','needs_recheck'].includes(previous.decision))
           reject(409,'NOT_RETRYABLE','请先核对当前运行的结果。');
         if(db.prepare('SELECT 1 FROM runs WHERE previous_id=?').get(previous.id))reject(409,'ALREADY_RETRIED','已有后续重试。');
@@ -66,6 +67,8 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`).run(id,b.id,snap.id,previous?.id||null,actor.owner,requestId,requestHash,mode,plan.channel,now);
       reserve(db,key,plan.member,id);
+      if(plan.engineering)require('./changesets.cjs').insert(store,key,id,actor,{...plan.engineering,member:plan.member,
+        parent:previous?.change_state==='rejected'?previous.id:null,origin:'cli',paths:plan.write,order:req.order});
       require('./dependencies.cjs').capture(db,id,snap.cooperation,{order:req.order||null,baseline:plan.target,
         write:plan.write,model:plan.model,stopAfterMs:plan.timeoutMs,simulation:driver.fixture});
       db.prepare('INSERT INTO local_executions(run_id,grant_id,target_digest,plan,program_version,fixture) VALUES(?,?,?,?,?,?)')
@@ -112,6 +115,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       if(outcome!=='OK'){
         const status=outcome==='UNCONFIRMED'?'interrupted':outcome==='CANCELLED'?'cancelled':'failed';
         const note=messages[outcome]||(error?.expose?error.message:'未能生成可核实的交付，请检查授权文件与节点。');
+        if(plan.engineering)require('./changesets.cjs').log(db,id,status,note,status!=='interrupted');
         transition(id,status,note,{cause:outcome});
         if(['LOGIN','NO_MODEL','QUOTA','CHANGE','OFFLINE'].includes(outcome))
           policy.recordProbe(job.g.id,job.resource,'failed',{error:outcome,reason:note,fixture:driver.fixture});
@@ -123,6 +127,10 @@ function createLocal({store,flags,policyFile,driver=cli()}){
         mode:plan.mode,workspace:'jobs/'+id+'/work',environment:{os:process.platform,arch:process.arch,node:process.versions.node},
         files:diff.after,diff,baseline:plan.target,verifiedCode:false,fixture:driver.fixture,
         checks:input.acceptance.map(a=>({...a,result:'尚未独立验证'}))};
+      if(plan.engineering){
+        require('./changesets.cjs').capture(db,id,job.engineProof);
+        payload.engineering=job.engineProof.digest;
+      }
       const raw=stable(payload),digest=hash(raw),v=(driver.fixture?'fixture-':'cli-')+digest.slice(0,16);
       db.prepare('INSERT INTO artifacts(run_id,version,digest,payload,author,simulated,created_at) VALUES(?,?,?,?,?,?,?)')
         .run(id,v,digest,raw,plan.member,Number(driver.fixture),Date.now());
@@ -148,6 +156,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       job.paused=false;
       const names=plan.files.map(f=>f.name);
       const snapshot=files.unchanged(job.cfg.root,names,plan.target);
+      if(plan.engineering)require('./changesets.cjs').prepare(store,job.key,id);
       box=files.makeCopy(store.folder,id,snapshot);
       store.write(()=>{
         event(db,id,'file-baseline',{digest:plan.target,note:'已核对 '+snapshot.files.length+' 个文件，隔离副本已建立。'});
@@ -173,6 +182,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
         files.unchanged(job.cfg.root,names,plan.target);
         diff=driver.collect(box,snapshot,exit.output,plan.write);
         files.unchanged(job.cfg.root,names,plan.target);
+        if(plan.engineering)job.engineProof=require('./changesets.cjs').stageLocal(store,job,box);
       }
     }catch(e){error=e;}
     finally{
@@ -197,6 +207,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       const note=string(body.reason,500).trim();noCredentials(note);
       store.write(()=>{
         event(db,row.id,'reconcile',{note});
+        if(row.change_id)require('./changesets.cjs').log(db,row.id,'cancelled','人工核对已停止。',true);
         transition(row.id,'cancelled','经节点人工核对已停止。原副本保留，重试将新建运行。');
       });
     }else reject(409,'UNSUPPORTED','此 CLI 不支持原地暂停或续接，停止核对后可重新预览。');

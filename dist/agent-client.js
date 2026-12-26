@@ -15,7 +15,7 @@ const AgentClient = (() => {
     let response;
     try {
       response=await fetch('/api/agent'+path,{method:body===undefined?'GET':'POST',headers,body:JSON.stringify(body),
-        signal:signal||AbortSignal.timeout(12000),redirect:'error',cache:'no-store',credentials:'omit'});
+        signal:signal||AbortSignal.timeout(/^\/(?:changes|sources|delivery|assurance|external-review|versions|restorations)\b/.test(path)?90000:12000),redirect:'error',cache:'no-store',credentials:'omit'});
     } catch { throw Error('与本机服务的连接已中断，请检查服务并重新核对。'); }
     const out=await response.json();
     if (!response.ok) throw Object.assign(Error(out.message||'操作未完成。'),{code:out.error,details:out.details,status:response.status});

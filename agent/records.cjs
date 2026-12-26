@@ -16,7 +16,8 @@ function page(query,max=100){
   return {limit,after};
 }
 const joined=`SELECT r.*, b.source,b.instance,b.generation,b.project_id,b.task_id,b.retired_at,b.baseline,
-  s.revision,s.input,s.digest, COALESCE(d.member,ta.member) AS member,d.scenario,d.remaining_ms,d.due_at,
+  s.revision,s.input,s.digest, COALESCE(d.member,ta.member,cs.member) AS member,d.scenario,d.remaining_ms,d.due_at,
+  cs.id AS change_id,cs.state AS change_state,cs.source_id AS change_source,
   le.plan,le.program_version,le.exit_code,le.exit_signal,le.outcome,le.stats,le.fixture,le.target_digest,le.process_id,
   a.version,a.simulated,a.payload AS artifact,a.digest AS artifact_digest,
   st.reason AS stale_reason,rc.input AS dispatch_context,rc.digest AS dispatch_digest,
@@ -26,6 +27,7 @@ const joined=`SELECT r.*, b.source,b.instance,b.generation,b.project_id,b.task_i
   JOIN snapshots s ON s.id=r.snapshot_id AND s.binding_id=b.id
   LEFT JOIN simulation d ON d.run_id=r.id LEFT JOIN artifacts a ON a.run_id=r.id
   LEFT JOIN team_assignments ta ON ta.run_id=r.id LEFT JOIN local_executions le ON le.run_id=r.id
+  LEFT JOIN changesets cs ON cs.id=r.id
   LEFT JOIN reviews rv ON rv.run_id=r.id AND rv.artifact_version=a.version
   LEFT JOIN applications ap ON ap.review_id=rv.id
   LEFT JOIN stale_runs st ON st.run_id=r.id LEFT JOIN run_contexts rc ON rc.run_id=r.id`;
@@ -43,6 +45,7 @@ function record(row,detail=true){
     application:row.apply_id?{id:row.apply_id,action:row.action,status:row.applied,reason:row.conflict,attemptedAt:row.attempted_at,
       ackAt:row.ack_at,settledNote:row.settled_note}:null};
   if(row.stale_reason)r.recheck=row.stale_reason;
+  if(row.change_id)r.engineering={id:row.id,state:row.change_state,source:row.change_source};
   if(detail&&row.dispatch_context)r.dispatchContext={...JSON.parse(row.dispatch_context),digest:row.dispatch_digest};
   if(row.plan){
     const plan=JSON.parse(row.plan);

@@ -355,7 +355,7 @@ const AgentSpace=(()=>{
       case 'team':
         if(!m.sample)return perform(m,()=>AgentTeam.open(m,id,work=>perform(m,work)));
         return;
-      case 'coop':case 'ask':case 'attachment':
+      case 'coop':case 'ask':case 'attachment':case 'change':
         if(m.sample)return;
         return perform(m,()=>AgentCollab.open(m,action==='coop'?id:action,action==='coop'?'':id,
           {valid:()=>current===m&&view==='agent',paint:()=>paint(m,true),go:(a,k)=>handle(m,a,k),perform:fn=>perform(m,fn)}));

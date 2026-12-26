@@ -8,6 +8,7 @@ const path=require('node:path');
 const {unchanged}=require('./workbox.cjs');
 function valid(row,db,actor,store){
   if(row.stale_reason)reject(409,'RECHECK_REQUIRED',row.stale_reason);
+  if(row.change_id)require('./delivery.cjs').validateResult(row,store);
   binding(db,actor,row.binding_id);
   compare(db,row.binding_id,row.revision);
   if(row.status!=='succeeded'||!row.artifact||hash(row.artifact)!==row.artifact_digest)
@@ -39,6 +40,7 @@ function review(req,id) {
       reject(409,'REVIEWED','此产物已完成审核，不重复处理。');
     }
     if(action!=='reject')valid(row,db,actor,store);
+    if(action==='reject'&&row.change_id)require('./assurance.cjs').rejectChange(req,row,reason);
     const now=Date.now(),decision=action==='reject'?'rejected':'accepted';
     db.prepare('UPDATE reviews SET decision=?,reviewer=?,reason=?,at=? WHERE id=?').run(decision,actor.owner,reason,now,row.review_id);
     if(action!=='reject'){

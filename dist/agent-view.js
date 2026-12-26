@@ -62,10 +62,10 @@ const AgentViews=(()=>{
       '<small>'+(m.sample?'隔离样例 · 回放':'Agent 工作空间')+'</small></div></div>'+
       '<nav class="ag-layouts" aria-label="工作空间布局">'+layouts.map(([id,name,symbol])=>
         act('layout',name,symbol,'',idAttr(id)+' aria-pressed="'+(m.layout===id)+'"')).join('')+'</nav>'+
-      '<div class="ag-controls"><span class="ag-sim">'+icon('diamond')+(m.sample?'模拟回放':m.health?.configured?.real?'本机':'模拟')+'</span>'+
+      '<div class="ag-controls"><span class="ag-sim">'+icon('diamond')+(m.sample?'模拟回放':m.health?.configured?.real||m.health?.engineering?'本机':'模拟')+'</span>'+
       (m.sample?act('sample','退出样例','left') :
         '<span class="ag-link-status" role="status">'+esc(m.issue?'离线':!m.health?'连接中':!ready?'不可用':
-          m.control==='stopped'?'已停止':paused?'派发已暂停':m.health.configured.real?'按次确认':m.health.capabilities.simulate?'本机已连接':'模拟未开启')+'</span>'+
+          m.control==='stopped'?'已停止':paused?'派发已暂停':m.health.configured.real||m.health.engineering?'按次确认':m.health.capabilities.simulate?'本机已连接':'模拟未开启')+'</span>'+
         mini('pause',paused?'恢复项目派发':'暂停项目派发',paused?'play':'pause',(!ready||!m.scope?'disabled':''))
         +act('stop','紧急停止','stop','ag-danger',!ready||!m.scope?'disabled':''))+
       mini('theme','外观设置','palette')+helpButton('agent','工作空间')+'</div></header>';
@@ -225,17 +225,20 @@ const AgentViews=(()=>{
     if(m.sample)return '<p class="ag-muted">样例事件回放 · 不含真实产物、文件或测试。</p>'+log(m,r);
     if(!r.input)return '<p role="status">正在核对运行详情…</p>';
     const a=r.application;
-    const controls=[];
+    const controls=[],manual=r.executor==='workspace';
+    if(r.engineering)controls.push(act('change','工程交付','check','ag-primary',idAttr(r.id)));
+    if(!manual){
     if(!r.local&&['running','queued'].includes(r.status))controls.push(act('pause-run','暂停','pause'));
     if(r.status==='paused')controls.push(act('resume','继续','play'));
     if(r.status==='interrupted')controls.push(r.local?act('local-check','核对原进程','alert'):act('reconcile','核对后恢复','play'));
     if(isLive(r)&&(!r.local||!['interrupted','stopping'].includes(r.status)))controls.push(act('cancel','取消运行','stop','ag-danger'));
     const retry=['failed','cancelled'].includes(r.status)||['rejected','needs_recheck'].includes(r.decision);
     if(retry&&!r.retired)controls.push(r.local?act('local-retry','核对并新开运行','swap','',idAttr(r.taskId)):act('retry','重试 / 改派','swap'));
+    }
     const changes=AgentWorkflow.changes(r);
-    const canDecide=r.decision==='pending'&&!r.recheck;
+    const canDecide=r.decision==='pending'&&!r.recheck&&(!r.engineering||r.engineering.state==='merged');
     const waiting=a && ['pending','failed'].includes(a.status)&&!r.recheck;
-    return '<div class="ag-note">'+(r.simulated?'模拟运行 · ':'')+esc(r.id.slice(0,8))+' · 修订 '+r.revision+' · '+esc(({success:'正常完成',failure:'执行失败',delay:'延迟 30 秒',expired:'产物过期'})[r.scenario]||r.executor)+
+    return '<div class="ag-note">'+(r.simulated?'模拟运行 · ':'')+esc(r.id.slice(0,8))+' · 修订 '+r.revision+' · '+esc(manual?'人工副本':({success:'正常完成',failure:'执行失败',delay:'延迟 30 秒',expired:'产物过期'})[r.scenario]||r.executor)+
       (r.previousId?' · '+act('run','上次运行','left','ag-quiet',idAttr(r.previousId)):'')+'</div>'+
       (controls.length?'<div class="ag-actions">'+controls.join('')+'</div>':'')+
       (r.recheck?'<p class="ag-warning">'+esc(r.recheck)+'</p>':'')+
@@ -256,7 +259,7 @@ const AgentViews=(()=>{
         '<h3>人工验收</h3><p>采纳只更新个人任务与进度，不合并工程。请先检查原文与独立测试证据。</p>')+
         '<textarea rows="2" maxlength="2000" data-ag-note aria-label="验收说明" placeholder="填写进度内容或退回原因">'+esc(m.notes[r.id]||'')+'</textarea>'+
         '<div class="ag-actions">'+act('progress','只采纳进度点','plus')+act('complete','采纳并完成','check','ag-primary')+
-        act('reject','退回并说明原因','left','ag-quiet')+'</div></div>':'')+
+        (r.engineering?'':act('reject','退回并说明原因','left','ag-quiet'))+'</div></div>':'')+
       (a?'<p class="ag-receipt">'+esc(a.reason||a.settledNote||({applied:'已写入个人项目',pending:'已验收，等待浏览器确认',conflict:'需要手工核对',failed:'保存失败'})[a.status])+'</p>':'')+
       (waiting?act('apply',a.attemptedAt?'核对回执':'重试写入','check','ag-primary'):'')+
       (a?.status==='conflict'?'<p>已保留交付结果。重新确认当前任务后可重新委派。</p>':'')+
@@ -284,7 +287,7 @@ const AgentViews=(()=>{
       (who?'<button class="ag-assignee" data-ag="talk" '+idAttr(who.id)+'>'+avatar(who)+'<span>'+esc(who.name+' · '+who.role)+'</span>'+icon('chat')+'</button>':'')+
       (r?.reason && (m.sample || !['accepted','rejected'].includes(r.decision))?'<p class="ag-muted">'+esc(r.reason)+'</p>':'')+
       (t&&!m.sample?'<div class="ag-actions">'+(!isLive(r) && (fresh||!r) && (!r?.decision||r.decision!=='pending' || r.generation!==m.scope?.generation)?
-        act('preview',m.health?.configured?.real?'模拟委派':'新建委派','agent',m.health?.configured?.real?'':'ag-primary',idAttr(t.id)):'')+
+        act('preview',m.health?.configured?.real||m.health?.engineering?'模拟委派':'新建委派','agent',m.health?.configured?.real?'':'ag-primary',idAttr(t.id)):'')+
         (m.health?.configured?.real?act('local','本机 CLI','agent','ag-primary',idAttr(t.id)):'')+
         act('edit','原任务','edit','',idAttr(t.id))+act('history','历史','clock','ag-quiet')+'</div>':'')+
       (r?runInfo(m,r):'<p class="ag-muted">还没有运行。选择委派预览后，确认任务和允许传递的内容。</p>')+
