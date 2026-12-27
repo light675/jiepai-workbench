@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const https=require('node:https');
+const {createHash}=require('node:crypto');
 const {labHub}=require('../../qa/hub.cjs');
 const {migrations}=require('../../agent/database.cjs');
 const {client,ORIGIN}=require('../../ops/oracle/client.cjs');
@@ -45,6 +46,16 @@ for(const legacy of [false,true])test('甲骨文连接 · '+(legacy?'旧主控�
     const login=await c.login(a.secret,true);
     const health=login.health||await c.api('/health');
     assert.deepEqual(calls,legacy?['/hub/login','/','/api/agent/health']:['/hub/login']);
+    if(legacy)assert.equal(login.assets,undefined);
+    else{
+      const expected=[];
+      for(const route of ['/hub/workspace.js','/hub/workspace.css','/data.js']){
+        const asset=await c.request(route);
+        assert.equal(asset.headers['content-encoding'],undefined);
+        expected.push(createHash('sha256').update(asset.text,'utf8').digest('hex'));
+      }
+      assert.deepEqual(login.assets,expected);
+    }
     assert.equal(health.ready,true);
     assert.equal(health.hub,true);
     assert.equal(health.version,migrations.length);
@@ -54,6 +65,28 @@ for(const legacy of [false,true])test('甲骨文连接 · '+(legacy?'旧主控�
   assert.equal(c.sessionCookie(),'');
   await assert.rejects(c.api('/health'),{code:'LOGIN'});
   await c.logout();
+});
+
+test('甲骨文连接 · 静态资源摘要缺失或格式异常时仍可认证并从网络读取原资源',async t=>{
+  const assets=require('../../agent/hub-assets.cjs'),prepare=assets.prepare;
+  let bundle;
+  t.mock.method(assets,'prepare',list=>(bundle=prepare(list)));
+  const a=await labHub(t),calls=localTransport(t,a);
+  const [js,css,data]=bundle.digests;
+  for(const bad of [undefined,null,js,[js,css],[js,css,data,js],[js,null,data],[js,[css],data],
+    [js,'A'.repeat(64),data],[js,css,data.slice(1)],[js+'\n',css,data]]){
+    bundle.digests=bad;
+    const c=client(a.tls.ca);
+    calls.length=0;
+    try{
+      const login=await c.login(a.secret,true);
+      assert.equal(login.assets,undefined);
+      assert.equal(login.health.ready,true);
+      assert.deepEqual(calls,['/hub/login']);
+      assert.equal(createHash('sha256').update((await c.request('/data.js')).text).digest('hex'),data);
+      assert.deepEqual(await c.api('/health'),login.health);
+    }finally{await c.logout();}
+  }
 });
 
 test('甲骨文连接 · 明确返回的损坏握手不可降级，不会重复提交登录',async t=>{

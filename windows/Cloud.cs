@@ -23,6 +23,7 @@ namespace Jiepai {
         string fingerprint,session;
         TaskCompletionSource<bool> cloudLogin;
         Task<long> verifiedAt;
+        Task<byte[][]> pageAssets;
 
         async void SetStatus(string state,string message){
             statusText=message;
@@ -58,6 +59,7 @@ namespace Jiepai {
             fingerprint=settings.certificate;
             session=null;
             verifiedAt=null;
+            pageAssets=null;
             cloudLogin=new TaskCompletionSource<bool>();
         }
         void LoginCloud(){
@@ -80,6 +82,11 @@ namespace Jiepai {
                 }
                 splash.Text="正在验证安全连接…";
                 verifiedAt=VerifyEndpoint(fingerprint);
+            }else if(line.StartsWith("ASSETS ",StringComparison.Ordinal)){
+                if(!ready&&session==null&&pageAssets==null&&Regex.IsMatch(line,@"\AASSETS [a-f0-9]{64} [a-f0-9]{64} [a-f0-9]{64}\z")){
+                    var digests=line.Split(' ');
+                    pageAssets=Task.Run(()=>MatchPageAssets(digests));
+                }
             }else if(line.StartsWith("SESSION ",StringComparison.Ordinal)){
                 var parts=line.Split(' ');
                 if(ready||session!=null||parts.Length!=3||parts[1]!=fingerprint||
@@ -105,6 +112,7 @@ namespace Jiepai {
             serviceEpoch++;
             session=fingerprint=null;
             verifiedAt=null;
+            pageAssets=null;
             if(cloudLogin!=null)cloudLogin.TrySetResult(false);
             if(testTimer!=null)testTimer.Stop();
             var pipe=control;
@@ -181,6 +189,34 @@ namespace Jiepai {
                 catch{return 0L;}
             });
         }
+        // The authenticated hub supplies hashes only. Never accept paths, HTML, data
+        // from a project, cookies or API responses through this optimisation.
+        static byte[][] MatchPageAssets(string[] digests){
+            try{
+                string dist=Path.Combine(Program.Bin,"app","dist");
+                string html=File.ReadAllText(Path.Combine(dist,"index.html"),Encoding.UTF8);
+                var result=new byte[3][];
+                using(var sha=SHA256.Create()){
+                    for(int i=0;i<3;i++){
+                        byte[] bytes;
+                        if(i==2)bytes=File.ReadAllBytes(Path.Combine(dist,"data.js"));
+                        else {
+                            string pattern=i==0?@"<script defer src=""([a-zA-Z0-9_-]+\.js)""></script>":
+                                @"<link rel=""stylesheet"" href=""([a-zA-Z0-9_-]+\.css)"">";
+                            var content=new StringBuilder();
+                            foreach(Match item in Regex.Matches(html,pattern)){
+                                if(content.Length>0)content.Append(i==0?"\n;\n":"\n");
+                                content.Append(File.ReadAllText(Path.Combine(dist,item.Groups[1].Value),Encoding.UTF8));
+                            }
+                            bytes=Encoding.UTF8.GetBytes(content.ToString());
+                        }
+                        string digest=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
+                        if(bytes.Length>0&&digest==digests[i+1])result[i]=bytes;
+                    }
+                }
+                return result;
+            }catch{return null;} // Incomplete or different desktop versions use HTTPS.
+        }
         async Task ConfigureCloudBrowser(CoreWebView2 core,int epoch){
             // Only the blank, isolated renderer may start before login. Neither a
             // session cookie nor a navigation is possible until both checks finish.
@@ -211,8 +247,23 @@ namespace Jiepai {
             // Host cookies do not distinguish ports. Reject requests to every
             // other origin, including other HTTPS services on this machine.
             core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+            var verifiedAssets=pageAssets;
             core.WebResourceRequested+=(sender,e)=>{
-                if(epoch==serviceEpoch&&!ended&&!closing&&CloudOriginOnly(e.Request.Uri))return;
+                if(epoch==serviceEpoch&&!ended&&!closing&&CloudOriginOnly(e.Request.Uri)){
+                    if(ready&&!offline&&e.Request.Method=="GET"&&verifiedAssets!=null&&
+                        verifiedAssets.Status==TaskStatus.RanToCompletion&&verifiedAssets.Result!=null){
+                        string uri=e.Request.Uri;
+                        int index=uri==Options.CloudOrigin+"/hub/workspace.js"?0:
+                            uri==Options.CloudOrigin+"/hub/workspace.css"?1:uri==Options.CloudOrigin+"/data.js"?2:-1;
+                        if(index>=0&&verifiedAssets.Result[index]!=null){
+                            var stream=new MemoryStream(verifiedAssets.Result[index],false);
+                            string type=index==1?"text/css":"text/javascript";
+                            e.Response=core.Environment.CreateWebResourceResponse(stream,200,"OK",
+                                "Content-Type: "+type+"; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                        }
+                    }
+                    return;
+                }
                 e.Response=core.Environment.CreateWebResourceResponse(null,403,"Forbidden","Cache-Control: no-store");
             };
             var manager=core.CookieManager;

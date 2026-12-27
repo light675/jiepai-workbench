@@ -74,6 +74,7 @@ function main(){
     const fingerprint=new crypto.X509Certificate(profile.ca).fingerprint256.replaceAll(':','');
     clearTimeout(watchdog);ready=true;
     if(health.version>=11)endRelay=require(path.join(engine,'agent/studio-git.cjs')).relay(c);
+    if(login.assets)send('ASSETS '+login.assets.join(' '));
     send('SESSION '+fingerprint+' '+c.sessionCookie());
     send('READY '+ORIGIN+'/#overview');
   }

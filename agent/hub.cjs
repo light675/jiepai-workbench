@@ -109,7 +109,7 @@ function createHub(input,options={}){
         // Optional desktop protocol. Only successful same-origin logins can
         // receive the runtime bootstrap. Old browser and CLI responses stay unchanged.
         const result=auth.login(req,res,await payload(req));
-        if(req.headers['x-jiepai-bootstrap']==='1')result.desktop=runtime.desktopBootstrap();
+        if(req.headers['x-jiepai-bootstrap']==='1')result.desktop={...runtime.desktopBootstrap(),assets:assets.digests};
         return respond(res,200,result);
       }
       if(url==='/hub/access.js'&&read)return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(loginScript);

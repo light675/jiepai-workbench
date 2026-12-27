@@ -51,7 +51,11 @@ function client(ca){
           boot.health?.ready!==true||boot.health.hub!==true||!Number.isSafeInteger(boot.health.version))
         throw bad('BAD_BOOTSTRAP');
       nonce=boot.nonce;
-      return {expires:response.parsed.expires,health:boot.health};
+      const result={expires:response.parsed.expires,health:boot.health};
+      // Asset hints are optional. A missing or malformed set keeps network loading.
+      if(Array.isArray(boot.assets)&&boot.assets.length===3&&
+          boot.assets.every(d=>typeof d==='string'&&/^[a-f0-9]{64}$/.test(d)))result.assets=boot.assets;
+      return result;
     }
     // Earlier servers ignore the header. Keep the original, authenticated page
     // and health checks for those servers only, without retrying a failed login.

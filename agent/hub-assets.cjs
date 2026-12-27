@@ -2,6 +2,7 @@
 // Only immutable, allowlisted scripts and styles are compressed. Never include the
 // authenticated HTML, runtime nonce, API result, session data or console traffic.
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
+const {createHash}=require('node:crypto');
 function prepare(list){
   const root=path.join(__dirname,'../dist');
   const read=name=>{
@@ -26,7 +27,11 @@ function prepare(list){
   add('/hub/workspace.js','text/javascript',scripts.join('\n;\n'));
   add('/hub/workspace.css','text/css',styles.join('\n'));
   add('/data.js','text/javascript',read('data.js'));
-  return {html:Buffer.from(html),serve(req,res){
+  // The desktop compares the exact decoded response bodies, in protocol order.
+  // Do not include the session-dependent HTML or the transport's gzip bytes.
+  const digests=['/hub/workspace.js','/hub/workspace.css','/data.js'].map(route=>
+    createHash('sha256').update(assets.get(route).bytes).digest('hex'));
+  return {html:Buffer.from(html),digests,serve(req,res){
     const item=assets.get(req.url);
     if(!item)return false;
     const gzip=(req.headers['accept-encoding']||'').split(',').some(v=>/^\s*gzip\s*(?:;\s*q=(?:1(?:\.0{1,3})?|0\.(?:[1-9]\d{0,2}|0[1-9]\d?|00[1-9])))?\s*$/i.test(v));
