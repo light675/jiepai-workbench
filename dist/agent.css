@@ -199,6 +199,11 @@ button.ag-person:hover,.ag-group.ag-btn:hover,.ag-node-job:is(button):hover{back
 .ag-facts{font-size:13px;background:var(--inset);padding:12px 14px;border-radius:7px;display:grid;gap:7px}
 .ag-facts p{display:grid;grid-template-columns:72px minmax(0,1fr);margin:0;font-weight:400;overflow-wrap:anywhere}
 .ag-facts b{font-weight:500;color:var(--muted)}
+.ag-setup{min-width:0;overflow-wrap:anywhere}
+.ag-setup h3{margin:0 0 4px;font-size:14px}
+.ag-setup p{margin:0;font-size:13px;color:var(--muted)}
+#ag-dispatch .dialog-actions{flex-wrap:wrap}
+#ag-dispatch .ag-facts,#ag-dispatch .ag-evidence,#ag-dispatch .ag-warning{min-width:0;overflow-wrap:anywhere}
 @media (max-width:1230px){
  .ag-link-status{display:none}.ag-layouts{gap:7px}.ag-bar{padding-inline:9px}.ag-controls{gap:4px}
  .ag-layouts .ag-btn{font-size:13px}.ag-project{gap:6px}

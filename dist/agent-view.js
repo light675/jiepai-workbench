@@ -314,7 +314,7 @@ const AgentViews=(()=>{
       (who?'<button class="ag-assignee" data-ag="talk" '+idAttr(who.id)+'>'+avatar(who)+'<span>'+esc(who.name+' · '+who.role)+'</span>'+icon('chat')+'</button>':'')+
       (r?.reason && (m.sample || !['accepted','rejected'].includes(r.decision))?'<p class="ag-muted">'+esc(r.reason)+'</p>':'')+
       (t&&!m.sample?'<div class="ag-actions">'+(!isLive(r) && (fresh||!r) && (!r?.decision||r.decision!=='pending' || r.generation!==m.scope?.generation)?
-        act('preview',m.health?.configured?.real||m.health?.engineering?'模拟委派':'新建委派','agent',m.health?.configured?.real?'':'ag-primary',idAttr(t.id)):'')+
+        act('preview',m.health?.capabilities?.simulate?'模拟委派':'委派预览','agent',m.health?.configured?.real?'':'ag-primary',idAttr(t.id)):'')+
         (m.health?.configured?.real?act('local','本机 CLI','agent','ag-primary',idAttr(t.id)):'')+
         act('edit','原任务','edit','',idAttr(t.id))+act('history','历史','clock','ag-quiet')+'</div>':'')+
       (r?runInfo(m,r):'<p class="ag-muted">还没有运行。选择委派预览后，确认任务和允许传递的内容。</p>')+
@@ -329,7 +329,7 @@ const AgentViews=(()=>{
   function render(m){
     const hasSide=m.panel!=='closed';
     const issue=m.sample?'':m.issue||(!m.health?'正在连接本机运行服务…':m.health.reason||'');
-    const info=(m.sample?'':storageWarning || (!storedValue?'当前为未保存的示例。先保存到本机，再委派个人任务。':''));
+    const info=(m.sample?'':storageWarning || (!storedValue?'这是未保存的示例。保存后可整理任务和记录会话，也可直接查看 ZTransfer 样例。':''));
     const reset=!m.sample&&m.health?.accessReset&&!m.resetRead?'已恢复或升级主控。请先核对旧执行与挂起工单，再重新授权或配对。':'';
     const control=dispatchStatus(m);
     return '<div class="ag-app" data-layout="'+esc(m.layout)+'">'+toolbar(m,control)+

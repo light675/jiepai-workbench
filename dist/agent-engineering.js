@@ -39,11 +39,11 @@ const AgentEngineering=(()=>{
         (!x.main?btn('main','设为主要',x.id):'')+btn('source','只读预检',s.key)+
         (s.allow.includes('propose')?btn('begin','新建作业',x.id,'ag-primary'):''):'',x.main?badge('主要工作区',true):'');
     }).join('');
-    return show('工程来源',title('已绑定',btn('list','查看交付'))+(bound||empty('尚未绑定工程。个人任务和模拟委派仍可使用。'))+
+    return show('工程来源',title('已绑定',btn('list','查看交付'))+(bound||empty('尚未绑定工程。仍可管理个人项目与任务。'))+
       title('节点授权',auth?btn('revoke','撤回授权','','ag-danger'):'')+
       (auth?note('实际文件操作 · 本机授权至 '+when(info.expiresAt)+' · '+info.tests.length+' 项已批准测试 · '+(info.ocr&&info.reviewer?'独立审查 '+info.reviewer:'人工审查'))+
         info.choices.filter(s=>!s.id).map(x=>line(x.label,kinds[x.kind]+' · '+x.root,btn('source','预检与绑定',x.key))).join(''):
-        !info.configured?note('未启用工程文件访问。请按「工程交付」文档在本机签发目录、路径和操作清单，再用 JIEPAI_ENGINE_CONFIG 指向授权文件启动服务。'):
+        !info.configured?note('未启用工程文件访问。请按「工程交付」文档签发许可，限定目录、文件和操作。桌面入口用 --engineering 加载许可，自托管主控请核对服务配置。'):
         note(info.reason||'请先核对本机授权。')+secret('code','本机工程授权码 · 仅本次提交使用',48)),
       {source:key=>route('source',key),list:()=>route('engineering'),begin:id=>route('propose',id),
         main:async id=>{await post('/sources/primary',{id});return route('sources');},

@@ -216,14 +216,35 @@ const AgentSpace=(()=>{
   function members(m,selected){
     return m.roster.map(r=>option(r.id,r.name+' · '+r.role,selected)).join('');
   }
-  function previewScope(preview){
+  function previewScope(preview,simulation=true){
     const c=preview.context,pre=c.predecessor,refs=[...c.requirements,...c.defects];
     return '<div class="ag-facts"><p><b>目标任务</b>'+esc(c.task.title)+'</p>'+
       '<p><b>直接前置</b>'+esc(pre?pre.title+' · '+(pre.status==='done'?'已确认':'未确认'):'无')+'</p>'+
       '<p><b>关联事项</b>'+esc(refs.map(r=>r.title).join('、')||'无')+'</p>'+
-      '<p><b>执行范围</b>本机模拟器 · 不访问工程文件，不调用模型，不产生模型费用</p>'+
-      '<p><b>验收方式</b>手动确认 · 仅在采纳时写入本机任务</p></div>'+
-      '<details class="ag-evidence"><summary>检查提交给本机服务的全部任务上下文</summary><pre>'+esc(JSON.stringify(c,null,2))+'</pre></details>';
+      (simulation?'<p><b>执行范围</b>本机模拟器 · 不访问工程文件，不调用模型，不产生模型费用</p>'+
+      '<p><b>验收方式</b>手动确认 · 仅在采纳时写入本机任务</p>':
+      '<p><b>当前操作</b>只在本页查看，尚未派发或读取工程文件</p>')+'</div>'+
+      '<details class="ag-evidence"><summary>'+(simulation?'检查提交给本机服务的全部任务上下文':'查看任务上下文')+'</summary><pre>'+esc(JSON.stringify(c,null,2))+'</pre></details>';
+  }
+  function showOptions(m,id,preview,warning){
+    const real=m.health?.capabilities?.real&&!m.issue,hub=m.health?.hub;
+    const next=real?'本机执行已启用。先核对项目许可、成员和可读写的文件，再预览发送内容。':
+      hub?'请在「协作」的「设备管理」中确认设备在线、项目范围与派发权限。':
+      '使用真实模型前，请按「开始使用.md」准备本机执行许可，启动时通过 --execution 加载。';
+    const enabled=real&&!!storedValue&&!storageWarning;
+    modal('委派预览','<div id="ag-dispatch" class="ag-form"><div class="dialog-body">'+warning+
+      previewScope(preview,false)+'<section class="ag-setup"><h3>实际执行</h3><p>'+esc(next)+'</p></section>'+
+      '<section class="ag-setup"><h3>先试试演练</h3><p>可以直接打开 ZTransfer 样例回放。要练习派工、退回和验收，请双击 Windows 包中的 Start-Jiepai-Demo.cmd，在独立工作台使用示例副本。</p></section>'+
+      '</div><div class="dialog-actions"><button type="button" class="ag-btn" data-action="close">关闭</button>'+
+      '<button type="button" class="ag-btn'+(enabled?'':' ag-primary')+'" id="ag-replay">样例回放</button>'+
+      (enabled?'<button type="button" class="ag-btn ag-primary" id="ag-use-local">核对本机许可</button>':'')+'</div></div>');
+    const open=action=>{
+      if(m!==current||!dialog.open||pendingSync||state.selected!==m.project.id)return;
+      dialog.close();handle(m,action,id);
+    };
+    dialog.querySelector('#ag-replay').onclick=()=>open('sample');
+    const local=dialog.querySelector('#ag-use-local');
+    if(local)local.onclick=()=>open('local');
   }
   function formShell(heading,id,content,submit,disabled=false){
     modal(heading,'<form class="ag-form" id="'+id+'"><div class="dialog-body">'+content+
@@ -240,12 +261,14 @@ const AgentSpace=(()=>{
     const reasons=p.blocks.slice();
     if(!storedValue)reasons.push('未保存的示例无法派发，请先点击工作空间顶部「保存当前示例」。');
     if(storageWarning)reasons.push(storageWarning);
-    if(!m.health?.capabilities.simulate || m.issue)reasons.push(m.issue||m.health?.reason||'未开启模拟执行。请启用 JIEPAI_SIMULATE 后重新启动。');
+    if(m.issue||m.health?.reason)reasons.push(m.issue||m.health.reason);
     if(m.cooperation?.global==='stopped')reasons.push('请先在「控制与席位」核对全局停止');
     else if(m.control!=='open')reasons.push('请先恢复项目派发。');
+    const warning=reasons.length?'<div class="ag-warning" role="alert">'+reasons.map(r=>'<div>'+esc(r)+'</div>').join('')+'</div>':'';
+    if(!m.health?.capabilities?.simulate||m.issue)return showOptions(m,id,p,warning);
     const form=formShell('委派预览 · 模拟','ag-dispatch',
       (m.health?.configured?.real?'<button type="button" class="ag-btn" id="ag-use-local">转到本机 CLI · 单独核对授权</button>':'')+
-      (reasons.length?'<div class="ag-warning" role="alert">'+esc(reasons.join('。'))+'</div>':'')+previewScope(p)+
+      warning+previewScope(p)+
       '<label>本次目标<textarea name="goal" required maxlength="4000" rows="2">'+esc(draft.goal)+'</textarea></label>'+
       '<label>验收条件 · 每行一条<textarea name="acceptance" required maxlength="16000" rows="3">'+esc(draft.acceptance)+'</textarea></label>'+
       '<div class="ag-pair"><label>模拟成员<select name="member">'+members(m,draft.member)+'</select></label>'+
@@ -344,7 +367,7 @@ const AgentSpace=(()=>{
       case 'save-sample':
         return perform(m,async()=>{
           if(storedValue!==null || storageWarning || m.sample || !await persist(state))throw Error('未能保存示例，请返回项目检查。');
-          m.notice='当前示例已保存到这个浏览器，可以委派任务。';
+          m.notice='当前示例已保存到这个浏览器，可以整理任务和记录会话。';
         });
       case 'layout':
         if(!layouts.includes(id))return;
@@ -431,7 +454,7 @@ const AgentSpace=(()=>{
           const mode=m.control==='open'?'paused':'open';
           const result=await api('/controls',{...m.scope,mode});
           m.control=result.mode;
-          m.notice=mode==='open'?'已恢复项目派发。':'已暂停新的派发，已开始的运行会继续。';
+          m.notice=mode==='open'?'已恢复项目派发。':'';
         });
       case 'retry':return retry(m,detailRow(m));
       case 'pause-run':case 'cancel':case 'resume':case 'reconcile':

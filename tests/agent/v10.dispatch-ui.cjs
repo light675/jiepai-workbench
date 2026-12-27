@@ -1,8 +1,55 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {lab,ready,click,history,dispatch}=require('../../qa/ui-agent.cjs');
+const {lab,ready,click,history,dispatch,read,closed}=require('../../qa/ui-agent.cjs');
 const {until,env}=require('../../qa/lab.cjs');
-const {screen}=require('../../qa/host-ui.cjs');
+const {screen,panel}=require('../../qa/host-ui.cjs');
+const {configFixture}=require('../../qa/real-lab.cjs');
+
+test('AT-01/20 · 未启用执行时仅看本页上下文和实际启动途径，初次打开、回放和返回都不保存原件',async t=>{
+  const {tab}=await lab(t,{env:{...env,JIEPAI_SIMULATE:'0'}});
+  const p=await tab('agent');
+  await p.locator('.ag-link-status:text("本机执行关闭")').waitFor();
+  const posts=[];p.on('request',req=>{if(req.method()==='POST')posts.push(new URL(req.url()).pathname);});
+  const id=await p.locator('.ag-task-list .ag-task').first().getAttribute('data-id');
+  await click(p,'task',id);
+  assert.equal(await p.locator('.ag-details [data-ag=preview]').innerText(),'委派预览');
+  await p.locator('.ag-details [data-ag=preview]').click();
+  const form=p.locator('#ag-dispatch');
+  await form.waitFor();
+  assert.equal(await form.locator('[type=submit],[name=member],#ag-use-local').count(),0);
+  assert.match(await form.innerText(),/Start-Jiepai-Demo\.cmd/);
+  assert.match(await form.innerText(),/--execution/);
+  assert.doesNotMatch(await form.innerText(),/JIEPAI_SIMULATE|。。/);
+  await form.locator('summary').click();
+  for(const width of [1440,700,375,320]){
+    await p.setViewportSize({width,height:650});
+    assert.ok(await form.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&
+      el.querySelector('.dialog-body').scrollWidth<=el.querySelector('.dialog-body').clientWidth+1),'宽度 '+width);
+  }
+  await form.locator('#ag-replay').click();await closed(p);
+  assert.match(await p.locator('.ag-sim').textContent(),/模拟回放/);
+  await click(p,'sample');await p.locator('.ag-link-status').waitFor({state:'attached'});
+  assert.equal(await read(p),null);
+  assert.deepEqual(posts,[]);
+});
+test('AT-20 · 只开启本机许可时从任务预览进入独立授权，未提交前不启动模型',async t=>{
+  const f=configFixture(t);
+  const {tab}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver:f.driver});
+  const p=await tab('agent',ready());
+  await p.locator('.ag-link-status:text("按授权执行")').waitFor();
+  await click(p,'task','b');
+  const before=await read(p);
+  await p.locator('.ag-details [data-ag=preview]').click();
+  await p.locator('#ag-dispatch #ag-use-local').click();
+  await p.locator('#ag-local [name=code]').waitFor();
+  assert.equal((await history(p)).records.length,0);
+  assert.deepEqual(await read(p),before);
+  await p.keyboard.press('Escape');await closed(p);
+  await panel(p,'sources');
+  const guide=await p.locator('#ag-coop .co-body').innerText();
+  assert.match(guide,/--engineering/);
+  assert.doesNotMatch(guide,/JIEPAI_ENGINE_CONFIG|模拟委派仍可使用/);
+});
 
 test('V10-07 · 普通启动不标模拟，切换到样例长期标注回放，未启用的执行不冒充可用',async t=>{
   const {tab}=await lab(t,{env:{...env,JIEPAI_SIMULATE:'0'}});
@@ -51,6 +98,7 @@ test('AT-15 · 两窗口，全部停止与单个项目恢复不能越序，停�
   assert.equal((await history(q)).control,'open');
   await click(q,'pause');
   await state.waitFor();assert.match(await state.innerText(),/暂停新派发/);
+  assert.equal(await q.locator('.ag-banner').count(),1);
   await click(q,'stop');
   await state.getByText(/本项目已停止新派发/).waitFor();
   assert.equal((await history(q)).control,'stopped');
