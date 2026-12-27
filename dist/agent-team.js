@@ -21,6 +21,49 @@ const AgentTeam=(()=>{
   const rights=(list)=>list.map(v=>R.rights[v]).join('、')||'未授权';
   const roleList=Object.entries(R.roles).map(([id,[v]])=>[id,v]);
   const available=Object.entries(R.rights).filter(([id])=>id!=='coordinate');
+  const norm=s=>s.trim().normalize('NFKC').toLowerCase();
+  const sameAccount=(a,b)=>norm(a.provider)===norm(b.provider)&&norm(a.alias)===norm(b.alias);
+  const roleAdapter=a=>(a.type||a.channel)==='opencode'&&a.model==='@role'&&a.terms==='role';
+  const modelId=id=>typeof id==='string'&&id.length<=512&&id.trim()===id&&!id.includes('..')&&
+    /^[A-Za-z0-9][A-Za-z0-9_.+-]*\/[\p{L}\p{N}_.+:@~ -]+(?:\/[\p{L}\p{N}_.+:@~ -]+)*(?:#[A-Za-z0-9_.+:@-]+)?$/u.test(id)&&
+    id.split(/[/#]/).every(x=>x.trim()===x&&x!=='.');
+  const free=id=>/^opencode\/(?:[a-z0-9._-]+-free|big-pickle)$/i.test(id.split('#')[0]);
+  const billingOptions=[['','未核对'],['included','确认当前账号已包含此模型，无额外费用'],['metered','已核实供应商强制限制单次费用']];
+  const validCap=n=>Number.isInteger(n)&&n>=1&&n<=1000000000;
+  function billingForm(model,limit){
+    if(model?.channel!=='opencode'||!modelId(model.name))return '';
+    if(free(model.name))return hint('OpenCode 免费模型，无需填写计费声明。');
+    const b=model.billing;
+    return row(line('账号计费','<select data-billing="kind">'+options(billingOptions,b?.kind||'')+'</select>'),
+      b?.kind==='metered'?line('供应商单次硬上限（美分）','<input data-billing="upperCents" type="number" step="1" min="1" max="1000000000" required value="'+esc(b.upperCents??'')+'">'):'')+
+      hint((b?.kind==='metered'?'请填写供应商强制执行的单次上限，不能填估算值。还受团队和成员费用上限约束，当前上限 '+limit+' 美分。':
+        b?.kind==='included'?'请先核实该账号的套餐与额度。':'未核对也可保存，实际派工仍需核对费用。')+' 计费声明由使用此资源的成员共享。');
+  }
+  // Read only the advertised model directory. Editing the team never probes a device.
+  function roleSources(paired,local,config){
+    const result=[];
+    function add(node,adapter,quota,catalog,device){
+      if(!quota?.provider||!quota.alias)return;
+      let source=result.find(s=>s.nodeId===node?.id&&sameAccount(s,quota));
+      if(!source){
+        const name=node?.name||'本机';
+        source={nodeId:node?.id,name,remote:!!device,provider:quota.provider,alias:quota.alias,catalog:new Set(),
+          label:name+(node?' · '+node.id.slice(0,8):'')+' · '+quota.provider+' / '+quota.alias+(device&&!device.live?' · 离线':''),
+          allowed:!device};
+        result.push(source);
+      }
+      if(device?.access?.active&&device.access.policy?.adapters?.includes(adapter.id))source.allowed=true;
+      if(Array.isArray(catalog))for(const id of catalog)if(modelId(id))source.catalog.add(id);
+    }
+    for(const device of paired)for(const a of device.capabilities?.adapters||[]){
+      if(roleAdapter(a))add(device,a,a.quota,a.catalog,device);
+    }
+    const nodes=config.nodes.filter(n=>n.type==='local');
+    for(const a of local)if(roleAdapter(a))for(const node of nodes.length?nodes:[null]){
+      add(node,a,{provider:a.provider,alias:a.account},a.check?.catalog);
+    }
+    return result;
+  }
   function apply(m,data){
     const custom=!!data.enabled;
     const roster=custom?data.members:AgentDemo.roster;
@@ -127,23 +170,125 @@ const AgentTeam=(()=>{
     const scope=await AgentWorkflow.ensure(m.project.id),query='?'+new URLSearchParams(scope);
     const data=await api('/teams'+query);
     const paired=AgentClient.hub?(await api('/nodes'+query)).items.filter(n=>n.status==='paired'):[];
+    const execution=m.health?.configured?.real?await api('/execution'+query).catch(()=>null):null;
+    const local=execution?.authorized?execution.resources||[]:[];
     m.scope=scope;
     const {revision}=data;
-    let config=data.config||R.preset('lite'),tab='members',selected=id||config.members[0].id;
+    let config=data.config||R.preset('lite'),tab='members',selected=config.members.find(r=>r.id===id)?.id||config.members[0].id;
     let dirty=false,notice='',pending=null;
+    let sources=[],draft=null;
     const access=()=>tab==='budget'?config:config[tab]?.find(x=>x.id===selected);
     function choose(next,key){
       tab=next;selected=key||config[tab]?.[0]?.id;
-      pending=null;notice='';render();
+      pending=null;notice='';draft=null;render();
     }
-    const label=x=>x.name||(x.alias?x.provider+' · '+x.alias:'未命名');
+    const label=x=>{
+      if(x.channel&&x.name){
+        const node=config.nodes.find(n=>n.id===x.node),account=config.accounts.find(a=>a.id===x.account);
+        return [x.name,node?.name,account?.provider,account?.alias].filter(Boolean).join(' · ');
+      }
+      return x.name||(x.alias?x.provider+' · '+x.alias:'未命名');
+    };
     const choices=(k,exclude='')=>config[k].filter(x=>x.id!==exclude).map(x=>[x.id,label(x)+(k==='members'?' · '+x.role:'')]);
+    const accountFor=s=>config.accounts.find(a=>sameAccount(a,s));
+    const matches=(model,s)=>model?.channel==='opencode'&&model.node===s.nodeId&&!model.endpoint&&model.account===accountFor(s)?.id;
+    function roleResource(s,name){
+      const list=config.models.filter(y=>y.name===name&&matches(y,s));
+      return list.find(y=>y.enabled)||list[0];
+    }
+    function setRoleDraft(index,name){
+      const s=sources[index];
+      if(name===undefined){
+        const preferred=access().models.map(id=>config.models.find(y=>y.id===id)).find(y=>y?.enabled&&matches(y,s));
+        name=preferred?.name||'';
+      }
+      const model=roleResource(s,name);
+      draft={index,channel:'opencode',name,billing:model?.billing&&{...model.billing}};
+    }
+    function rolePicker(x){
+      sources=roleSources(paired,local,config);
+      if(!sources.length)return '';
+      if(!draft){
+        const assigned=x.models.map(id=>config.models.find(y=>y.id===id));
+        const index=assigned.filter(y=>y?.enabled).map(y=>sources.findIndex(s=>matches(y,s))).find(i=>i>=0);
+        setRoleDraft(index??0);
+      }
+      return '<section class="at-picker" aria-labelledby="at-picker-title"><h3 id="at-picker-title">OpenCode · 角色选模</h3>'+
+        line('执行节点与账号','<select id="at-role-source">'+options(sources.map((s,i)=>[i,s.label]),draft.index)+'</select>')+
+        row(line('搜索或手填完整模型 ID','<input type="search" id="at-role-name" placeholder="provider/model" autocomplete="off" spellcheck="false" aria-describedby="at-role-state" value="'+esc(draft.name)+'">'),
+          line('节点模型目录','<select id="at-role-catalog" aria-describedby="at-role-state"></select>'))+
+        '<p class="at-tip" id="at-role-state" aria-live="polite"></p><div class="at-billing"></div>'+
+        hint('外部模型可能按所选账号收费。保存配置不会调用模型、扣费或开通项目授权。')+
+        '<div id="at-role-grants"></div><div class="at-wrap">'+btn('role-model','设为首选')+'<small>保留其他候选，保存团队后生效</small></div></section>';
+    }
+    function rolePlan(){
+      const x=access(),s=sources[draft.index],node=config.nodes.find(n=>n.id===s.nodeId);
+      const model=roleResource(s,draft.name),account=accountFor(s),need=['read',R.maximum(x.kind).includes('network')?'network':'inference'];
+      const memberNeeds=need.filter(k=>!x.grants.includes(k)),nodeNeeds=need.filter(k=>!node?.grants.includes(k));
+      const link=!x.nodes.includes(s.nodeId),confirm=[];
+      if(link)confirm.push((!node?'登记并':'')+'关联节点「'+s.name+'」');
+      if(memberNeeds.length)confirm.push('成员补充'+rights(memberNeeds));
+      if(nodeNeeds.length)confirm.push((node?'共享节点':'节点')+'补充'+rights(nodeNeeds));
+      const extra=link&&node?.grants.filter(k=>!need.includes(k)&&x.grants.includes(k));
+      let block='';
+      if(!need.every(k=>R.maximum(x.kind).includes(k)))block='当前职责不允许联网，不能使用此入口。';
+      else if(node&&!node.enabled)block='节点已停用，请先在「执行节点」中核对。';
+      else if(node&&node.type!==(s.remote?'remote':'local'))block='节点类型不符，请先在「执行节点」中核对。';
+      else if(extra?.length)block='关联此节点还会开放'+rights(extra)+'，请先在下方「允许的节点」中手动确认。';
+      else if(model&&!model.enabled)block='此资源已停用，请先在「模型资源」中核对。';
+      return {x,s,node,model,account,memberNeeds,nodeNeeds,link,confirm,block};
+    }
+    function updateRoleButton(){
+      const button=form.querySelector('[data-team="role-model"]');
+      if(!button)return;
+      const {block,confirm}=rolePlan();
+      button.disabled=!!block||!modelId(draft.name)||(confirm.length>0&&!form.querySelector('#at-role-consent')?.checked)||
+        (draft.billing?.kind==='metered'&&!validCap(draft.billing.upperCents));
+    }
+    function updateBilling(){
+      const box=form.querySelector('.at-billing');
+      if(box)box.innerHTML=billingForm(tab==='members'?draft:access(),tab==='members'?Math.min(config.cents,access().cents):config.cents);
+    }
+    function refreshRole(){
+      const catalog=form.querySelector('#at-role-catalog');
+      if(!catalog)return;
+      const {s,confirm,block}=rolePlan(),name=draft.name,listed=s.catalog.has(name);
+      const filtered=[...s.catalog].filter(id=>listed||id.toLowerCase().includes(name.toLowerCase()));
+      catalog.innerHTML=option('',filtered.length?'选择模型 · '+filtered.length+' 项':'无匹配，可手填',name)+
+        filtered.map(id=>option(id,id,name)).join('');
+      catalog.disabled=!filtered.length;
+      const status=!name?'选择目录中的模型或填写完整 ID。':!modelId(name)?'请填写 provider/model，最多 512 字符，可带 #变体。':
+        listed?'目录已列出，实际调用能力仍需核验。':s.catalog.has(name.split('#')[0])?'基础模型在目录中，所选变体未核验。':'目录未列出，模型未核验。';
+      form.querySelector('#at-role-state').textContent=status+(s.allowed?'':' 此设备的适配器尚未获得项目授权，派工前需另行授权。');
+      form.querySelector('#at-role-grants').innerHTML=block?'<p class="at-danger">'+esc(block)+'</p>':
+        confirm.length?'<label class="at-tick"><input type="checkbox" id="at-role-consent">确认'+esc(confirm.join('，'))+'</label>':'';
+      updateBilling();updateRoleButton();
+    }
+    function applyRole(){
+      if(tab!=='members'||!draft)return;
+      updateRoleButton();
+      if(form.querySelector('[data-team="role-model"]')?.disabled!==false)return;
+      const {x,s,node,account,model,memberNeeds,nodeNeeds,link}=rolePlan();
+      const n=node||{...R.node(s.name),id:s.nodeId||crypto.randomUUID(),type:s.remote?'remote':'local',grants:[]};
+      const a=account||{id:crypto.randomUUID(),provider:s.provider,alias:s.alias};
+      const y=model||{...fresh('models',config),channel:'opencode',node:n.id,account:a.id,name:draft.name};
+      if(!node)config.nodes.push(n);
+      if(!account)config.accounts.push(a);
+      if(!model)config.models.push(y);
+      if(draft.billing&&!free(draft.name))y.billing={...draft.billing};else delete y.billing;
+      n.grants.push(...nodeNeeds);x.grants.push(...memberNeeds);
+      if(link)x.nodes.push(n.id);
+      x.models=[y.id,...x.models.filter(id=>id!==y.id)];
+      dirty=true;pending=null;draft=null;notice='已将 '+y.name+' 设为首选，保存团队后生效。';
+      render();form.querySelector('#at-role-name')?.focus();
+    }
     function memberForm(x){
       const lead=x.kind==='director',all=choices('members',x.id);
-      const models=choices('models'),candidates=models.filter(([k])=>x.models.includes(k));
+      const models=choices('models'),candidates=x.models.map(id=>models.find(([k])=>id===k)).filter(Boolean);
       const preset=roleList.filter(([k])=>k!=='director');
       return row(field(x,'name','昵称',50),lead?line('职责','<input value="总设计师" disabled>'):pick(x,'kind','职责',preset))+
         (x.kind==='custom'?field(x,'role','自定义职责名称',50):'')+
+        rolePicker(x)+
         row(field(x,'avatar','头像 · 两字以内或表情',12,false),pick(x,'color','头像颜色',Object.entries(R.colors)))+
         '<div class="at-wrap">'+['◈','Σ','☀','✦','◎','⌘','◇','⚑'].map(sym=>btn('avatar',sym,sym)).join('')+'</div>'+
         area(x,'description','职责与交付边界')+area(x,'persona','人物设定 · 仅本项目可见，不增加权限',2000)+
@@ -181,14 +326,16 @@ const AgentTeam=(()=>{
             hint('同一供应方和账号请始终使用同一别名。跨节点、跨项目共用额度。此处不接受密钥、登录名或密码。')+
             card('共享额度',hint(group)+hint('已用 '+(q?.used??'未知')+' · 剩余 '+(q?.remaining??'未知')+' · 重置 '+(q?.resetAt?fmt(q.resetAt):'未知')));
         }
-        case 'models':return row(pick(x,'channel','接入方式',Object.entries(R.channels)),field(x,'name','实际模型标识',160))+
+        case 'models':return row(pick(x,'channel','接入方式',Object.entries(R.channels)),field(x,'name','实际模型标识',x.channel==='opencode'?512:160))+
           row(pick(x,'account','资源账号',[['','请选择账号'],...choices('accounts')]),pick(x,'node','执行节点',[['','请选择节点'],...choices('nodes')]))+
+          (x.channel==='opencode'?hint('填写完整 ID（provider/model，可带 #变体）。通用 OpenCode 会依次匹配成员在此节点与账号下的首个启用模型。设置首选不会自动派工，实际调用可能按账号收费。')+
+            '<div class="at-billing"></div>':'')+
           field(x,'endpoint','服务地址 · 可选，仅地址，无凭据',500,false)+num(x,'parallel','资源并发',1,10000)+
           checkbox('enabled',x.enabled,'允许列入候选')+
           hint('登记后仅显示已配置。真实连接须经单独核验。切换成员首选模型不会清除会话。');
         case 'tools':return row(pick(x,'type','类型',Object.entries(R.tools)),field(x,'name','名称'))+
           row(field(x,'version','版本',50),field(x,'source','来源',280))+field(x,'scope','作用范围',240)+
-          multi(x,'roles','适用职责',roleList)+multi(x,'nodes','支持节点',choices('nodes'))+multi(x,'needs','必要权限',available)+
+          multi(x,'roles','适用职责',roleList)+multi(x,'nodes','支持节点',choices('nodes'))+multi(x,'needs','必要权限',available.filter(([id])=>id!=='inference'))+
           checkbox('enabled',x.enabled,'启用配置')+hint('配置不自动加载任何程序。停用后保留分配记录。');
       }
     }
@@ -218,6 +365,8 @@ const AgentTeam=(()=>{
         cancelButton()+'<button class="ag-btn ag-primary" type="submit">'+actionLabel+'</button></div>';
       form.querySelector('.at-active')?.scrollIntoView({block:'nearest',inline:'nearest'});
       form.querySelector('.at-menu [aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+      if(tab==='members')refreshRole();
+      if(tab==='models')updateBilling();
     }
     const ask=(label,work)=>{pending={label,work};render();};
     function reset(configNext){
@@ -241,6 +390,7 @@ const AgentTeam=(()=>{
       switch(op){
         case 'tab':return choose(key);
         case 'select':return choose(tab,key);
+        case 'role-model':return applyRole();
         case 'paired':{
           const n=paired.find(x=>x.id===key);
           if(!n||tab!=='nodes'||config.nodes.some(x=>x.id===key))return;
@@ -312,25 +462,54 @@ const AgentTeam=(()=>{
         reset(data.config);
       });
     };
+    form.onkeydown=e=>{
+      if(e.key==='Enter'&&e.target.closest('.at-picker')&&e.target.tagName==='INPUT'&&!e.isComposing)e.preventDefault();
+    };
     form.oninput=e=>{
       const el=e.target,k=el.dataset.field,x=access();
-      if(!k||!x)return;
+      if(!x)return;
+      const picker=el.closest('.at-picker'),billing=el.dataset.billing;
+      if(!picker&&!billing&&!k)return;
+      pending=null;form.querySelector('.at-confirm')?.remove();
+      if(picker&&!billing){
+        if(el.id==='at-role-consent')return updateRoleButton();
+        if(el.id==='at-role-source')setRoleDraft(Number(el.value));
+        else setRoleDraft(draft.index,el.value);
+        if(el.id!=='at-role-name')form.querySelector('#at-role-name').value=draft.name;
+        return refreshRole();
+      }
+      if(billing){
+        const target=picker?draft:x;
+        if(billing==='kind'){
+          if(el.value)target.billing={kind:el.value};else delete target.billing;
+          updateBilling();
+          form.querySelector('[data-billing="kind"]')?.focus({preventScroll:true});
+        }else target.billing.upperCents=el.value===''?null:Number(el.value);
+        if(picker)return updateRoleButton();
+      }
       dirty=true;pending=null;form.dataset.edited='true';
-      form.querySelector('.at-confirm')?.remove();
       form.querySelector('#at-effective')?.replaceChildren();
       form.querySelector('.form-error').hidden=true;
       form.querySelector('[role=status]').textContent='有未保存的改动';
+      if(billing)return;
+      if(tab==='models'&&['name','channel','account','node','endpoint'].includes(k)&&x[k]!==el.value)delete x.billing;
+      if((tab==='accounts'&&['provider','alias'].includes(k)||tab==='nodes'&&k==='type')&&x[k]!==el.value){
+        for(const model of config.models)if(model[tab==='accounts'?'account':'node']===x.id)delete model.billing;
+      }
       if(k==='preferred')x.models=[el.value,...x.models.filter(v=>v!==el.value)];
       else if(k==='kind'){
         const y=R.member(el.value);
-        Object.assign(x,{kind:y.kind,role:y.role,description:y.description,grants:y.grants,toolIds:[]});
+        Object.assign(x,{kind:y.kind,role:y.role,description:y.description,grants:x.grants.filter(r=>R.maximum(y.kind).includes(r)),toolIds:[]});
         if(x.name==='成员')x.name=y.name;
       }else if(Array.isArray(x[k]))x[k]=el.checked?[...x[k],el.value]:x[k].filter(id=>id!==el.value);
       else x[k]=el.type==='checkbox'?el.checked:el.type==='number'?el.value===''?null:Number(el.value):el.value;
       if(k==='temporary'&&x.temporary)x.candidate=false;
       if(k==='candidate'&&x.candidate)x.temporary=false;
-      if(['models','kind','candidate','temporary'].includes(k)){
+      if(tab==='models')updateBilling();
+      if(tab==='members'&&['grants','nodes','cents'].includes(k))refreshRole();
+      if(['models','kind','candidate','temporary','preferred','channel'].includes(k)){
         const top=form.querySelector('.at-editor').scrollTop;
+        if(['models','kind','preferred'].includes(k))draft=null;
         render();form.querySelector('.at-editor').scrollTop=top;
         form.querySelector('[data-field="'+k+'"]'+(k==='models'?'[value="'+el.value+'"]':''))?.focus({preventScroll:true});
       }

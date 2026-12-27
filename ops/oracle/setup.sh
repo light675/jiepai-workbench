@@ -15,7 +15,7 @@ test ! -L check-core
 test ! -L "$n"
 test "$#" -eq 0 || test "$#" -eq 3
 if [ "$#" -eq 3 ];then
-  [[ "$1" = /* && -f "$1" && ! -L "$1" && -x "$1" && "$2" =~ ^[0-9a-f]{64}$ && "$3" =~ ^opencode/[a-z0-9.-]+-free$ ]]
+  [[ "$1" = /* && -f "$1" && ! -L "$1" && -x "$1" && "$2" =~ ^[0-9a-f]{64}$ && "$3" = "@role" ]]
   test "$(sha256sum < "$1" | cut -d' ' -f1)" = "$2"
 fi
 sudo -n true

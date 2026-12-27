@@ -266,12 +266,14 @@ function createNetwork(store,settings){
     const items=rows.map(r=>{
       const c=clients.get(r.id),capabilities=JSON.parse(r.capabilities);
       if(hash(r.capabilities)!==r.digest)reject(409,'DEVICE_DIGEST','设备登记校验失败。');
+      const roleAdapter=capabilities.adapters.filter(a=>a.terms==='role');
+      const roleQuotas=Object.fromEntries(roleAdapter.map(a=>[a.id,require('./resource-policy.cjs').quotaId(admin,a.quota)]));
       const invitation=db.prepare('SELECT scope,expires FROM node_invitations WHERE id=?').get(r.invited);
       return {id:r.id,name:r.name,os:r.os,fingerprint:r.fingerprint,revision:r.revision,status:r.status,epoch:r.epoch,created:r.created_at,
         canApprove:r.status==='pending'&&invitation.scope===key&&invitation.expires>now,until:invitation.expires,
         rotation:r.rotation?{fingerprint:W.fingerprint(r.rotation),at:r.rotation_at}:null,
         connected:r.connected,pulse:r.pulse,offline:r.offline,live:!!(c&&c.metrics&&c.at>now-lifetime&&c.session===r.session),
-        capabilities,digest:r.digest,metrics:r.snapshot?JSON.parse(r.snapshot):null,access:access(db,key,r,now)};
+        capabilities,...roleAdapter.length?{roleQuotas}:{},digest:r.digest,metrics:r.snapshot?JSON.parse(r.snapshot):null,access:access(db,key,r,now)};
     });
     const invites=db.prepare("SELECT id,created_at,expires,attempts FROM node_invitations WHERE scope=? AND state='waiting' AND expires>? ORDER BY rowid DESC").all(key,now);
     const events=db.prepare('SELECT seq,device,kind,actor,ts,entry FROM node_audit WHERE owner=? AND source=? AND (scope IS NULL OR scope=?) ORDER BY seq DESC LIMIT 100')

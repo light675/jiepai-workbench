@@ -115,6 +115,7 @@ function createCalls(store,local){
     const limits=rights.models.find(x=>x.id===model.id);
     const plan={node:model.node,quota:limits.quota,model:resource.model,member,teamRevision:body.teamRevision,
       timeoutMs:Math.min(resource.timeoutSec*1000,rights.limits.minutes*60000),manifest,fixture:driver.fixture,version:check.version};
+    if(resource.terms==='paid')plan.upperCents=resource.cents;
     if(breakdown)plan.breakdown=true;
     const proof=hash(stable([key,g.id,check.id,plan,input,channel,revision]));
     return {...auth,actor,key,member,channel,source,meeting,kind,input,proof,plan,body,goal:payload.question};
@@ -170,7 +171,7 @@ function createCalls(store,local){
       if(closed)return;
       if(exit.error)throw Error('CLI');
       check(j);
-      if(exit.observedModel&&exit.observedModel!==j.plan.model&&!j.plan.model.endsWith('/'+exit.observedModel))
+      if(!resource.roleSelected&&exit.observedModel&&exit.observedModel!==j.plan.model&&!j.plan.model.endsWith('/'+exit.observedModel))
         reject(409,'MODEL_CHANGED','模型与授权不同。');
       if(j.plan.breakdown)ensure(typeof exit.output?.summary==='string'&&exit.output.summary.trim()&&exit.output.summary.length<=4000,
         '总设计师返回了无效摘要，未创建任务组。请要求模型提供简短的单段摘要。');

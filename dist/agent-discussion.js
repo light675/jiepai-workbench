@@ -155,7 +155,7 @@ const AgentDiscussion=(()=>{
     for(const r of data.resources||[])for(const match of r.matches){
       if(match.reason||!allowed.includes(match.member)||!r.check||r.check.stage==='failed'||Date.now()-r.check.at>=600000)continue;
       if(breakdown&&match.member!==m.lead)continue;
-      choices.push({resource:r.id,model:match.model,member:match.member,teamRevision:data.teamRevision,checkId:r.check.id,label:member(match.member)+' · '+r.model+' · '+r.id});
+      choices.push({resource:r.id,model:match.model,member:match.member,teamRevision:data.teamRevision,checkId:r.check.id,label:member(match.member)+' · '+(match.name||r.model)+' · '+r.id});
     }
     if(!choices.length)return show(breakdown?'请总设计师拆解':'指定模型回答',note(!allowed.length?'这条消息没有点名可回应的成员。':'请为该成员配置资源，完成本机授权和模型核对。')+
       btn('probe','本机资源与预检')+btn('team','团队与资源')+(breakdown?btn('write','手工拆解'):''),
@@ -175,7 +175,7 @@ const AgentDiscussion=(()=>{
             taskId:fd.has('linkTask')?message.taskId:'',...(breakdown?{kind:'breakdown'}:{})};
         const p=await post('/calls/preview',body),requestId=crypto.randomUUID();
         show('核对实际输入',title(label)+note((p.plan.fixture?'隔离替身 · ':'')+p.bytes+' 字节 · '+
-          (p.terms==='local'?'本机模型服务':'将提交给指定的外部模型服务'),'ag-warning')+
+          (p.terms==='local'?'本机模型服务':'将提交给指定的外部模型服务')+(p.plan.upperCents?' · 按量计费，单次封顶 '+p.plan.upperCents+' 美分':''),'ag-warning')+
           raw('全文',p.input,true)+raw('授权来源与清单',p.plan)+check('approve','已核对本次调用和内容范围','yes'),
           {},'确认调用一次',async data=>{
             if(!data.has('approve'))throw Error('请先核对输入。');

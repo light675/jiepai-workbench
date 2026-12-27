@@ -1,4 +1,4 @@
-# 节拍 10.2 · 甲骨文主工作端
+# 节拍 10.3 · 甲骨文主工作端
 
 **日常使用**　配置完成后双击指向甲骨文的快捷方式，首页是项目概览。上方「本机」可打开独立的本地窗口。两个窗口共享应用程序，各自保留项目列表。服务器上的主控和执行端由 systemd 管理。电脑休眠或窗口退出后，已授权的服务器任务可以继续，本机测试则需要电脑在线。
 
@@ -15,27 +15,42 @@
 
 本节只适用于**新装**。已有服务请跳至日常核对。目标环境是 Ubuntu 22.04 ARM64、systemd、OpenSSH、OpenSSL、Python 3、curl、tar、xz、sha256sum 和具有非交互 sudo 权限的独立部署账户。使用既有的、已核对主机指纹的 SSH 连接。主控仅监听服务器 `127.0.0.1:17646`。不要为应用开放公网入站端口。
 
-1. 从 [10.2 发行页](https://github.com/light675/jiepai-workbench/releases/tag/desktop-v10.2.0) 下载 `Jiepai-Server-10.2.0-Ubuntu-arm64.tar.gz` 和桌面包。核对发布页 SHA-256 后再解压。源码仓库可先在干净副本执行 `npm ci --ignore-scripts`，然后 `node qa/oracle/pack-server.cjs <新目录的绝对路径>` 生成同结构的服务包。
+1. 从 [10.3 发行页](https://github.com/light675/jiepai-workbench/releases/tag/desktop-v10.3.0) 下载 `Jiepai-Server-10.3.0-Ubuntu-arm64.tar.gz` 和桌面包。核对发布页 SHA-256 后再解压。源码仓库可先在干净副本执行 `npm ci --ignore-scripts`，然后 `node qa/oracle/pack-server.cjs <新目录的绝对路径>` 生成同结构的服务包。
 2. 在服务器的私有新目录解压服务包，进入内层目录。从 [Node.js 官方 v24.24.0 目录](https://nodejs.org/dist/v24.24.0/) 另取 `node-v24.24.0-linux-arm64.tar.xz` 放到这一层。脚本会再次核对内置摘要，安装私有运行时，保留系统 Node。
 
 ```bash
 umask 077
-cd Jiepai-Server-10.2.0-Ubuntu-arm64
+cd Jiepai-Server-10.3.0-Ubuntu-arm64
 chmod 700 .
 sha256sum --quiet -c SHA256SUMS
 bash setup.sh
 ```
 
 3. `setup.sh` 先检查目标账户、目录及端口。它创建无登录 shell 的 `jiepai-hub`、`jiepai-worker` 及私有目录，生成主控身份和一年期回环证书，安装并启动两个单元，使用管道与设备指纹完成首次配对。初装默认只有样例检查和只读清单，不安装模型。部分失败时先检查日志和已生成的目录，保留现有身份，禁止清空后重试。
-4. 如已单独核实可信的 OpenCode ARM64 可执行文件、其 SHA-256 和可用的免费模型，可在第 2 步将安装命令改成 `bash setup.sh "$CLI" "$CLI_SHA256" "$FREE_MODEL"`。只接受 `opencode/…-free` 标识，无密钥导入，仅允许对样例只读。服务端列出模型不保证实际额度。额度不足时停止，待重新探测并核实后才更新读数，禁止将估算值当供应商额度。不要将登录环境、个人会话或其他项目复制到服务账户。
+4. 如已核实可信的 OpenCode ARM64 可执行文件和 SHA-256，可用 `bash setup.sh "$CLI" "$CLI_SHA256" "@role"` 安装按角色选模的工作端。样例依旧只读。不要将个人登录目录、会话或项目复制到服务账户。
 
 默认的 `sandbox` 固定工程仅含隔离的 `sum.js`。`contract` 读取签名和返回表达式，并在 8 秒内抽查 16 次文件稳定性，不解释或执行该工程。`transfer` 只允许 `README.md`、`request.txt`、`sum.js`、`src/index.js`、`src/main.py`、`src/main.cpp` 的显式清单核对。业务工程须先按[设备与授权手册](https://github.com/light675/jiepai-workbench/blob/main/docs/部署与设备管理.md)独立登记。授权文件由执行端管理员在服务器本地生成，列出固定根、精确文件名和工具。检查副本与写回边界后，再按项目确认。默认模板未授权实际工程写入、付费调用、交互式远程终端或 QQ 通知。
+
+## 按角色选择 OpenCode 模型
+
+1. 在「Agent 视图 → 团队与资源 → 团队成员」选择成员、工作端和模型，点「设为首选」并保存。角色的首选项会排在候选前面。工具获取当前节点的 `opencode models --standalone` 输出，不会同步另一台电脑上的账号。允许按完整标识搜索、粘贴或选取模型，支持多段服务方路径与 #变体。
+2. 在设备管理里核对本项目的目录和 OpenCode 授权。派工时选执行成员和 OpenCode，预览最终的模型标识。节点使用该成员在本设备和账号上的首个启用模型。目录不匹配时停止，遇到限额不会自动换到付费模型。修改团队后需重新预览。审计和秘书的模型请求单独许可，不提供通用联网工具。
+3. 服务器使用专用服务账号。可选的工作端私有 JSON 路径由操作员放在资源 `profileFile`，或通过服务环境变量 `JIEPAI_OPENCODE_PROFILE` 指定。文件和父目录仅限账号本人读取，Linux 权限分别为 600 和 700。凭据请直接在工作端管理，不放在项目、聊天或 Git。Windows 本机以 `--execution` 指定已签发的许可。使用 `channel: "opencode"`、`model: "@role"`、`terms: "role"`、空 endpoint，并保留原有文件和读写范围。旧版固定许可继续使用原模型。升级工作端时须重新核对工具授权。
+4. 专用账号支持 `providers` 下以供应商 ID 为键的 `env` 对象，例如 deepseek 对应 DEEPSEEK_API_KEY。可为兼容接口指定 endpoint、models 数组和可选 key。另可指定仅限节拍服务账户的 `loginData` 绝对目录，末级须为 `jiepai-opencode`，用该专用 XDG_DATA_HOME 完成 CLI 登录。此选项会在专用目录保留 CLI 运行数据。未配置时仅使用临时隔离目录。以下是无凭据的回环示例，需要将模型名替换为已安装的实际名称。
+
+```json
+{"localOnly":true,"providers":{"localbench":{"endpoint":"http://127.0.0.1:11434/v1","models":["example:7b"]}}}
+```
+
+目录可见不保证账号可用。免费模型同样受供应商限流。不同提供商的账号独立统计，同一供应商与账号别名下的角色共用额度。调度不会伪造余额。额度受限后在设备详情重新探测，并在「资源与预算」核对真实额度及有效期。对套餐内模型，确认没有额外费用后选择「账号已包含」。按量计费时必须核实服务商强制执行的单次上限并填写美分，团队和成员预算均须允许。程序无法代替上游设定硬限额。
+
+[OpenCode 选模说明](https://opencode.ai/docs/models/) · [提供方配置](https://opencode.ai/docs/providers/)
 
 ## Windows 首次连接
 
 已部署主控的所有者可用 PowerShell 7.2 以上进行一次性配置。日常启动不需要命令行。客户端使用 Windows OpenSSH 客户端、.NET Framework 4.8 和 WebView2。SSH 别名必须是已核对主机指纹、允许本机端口转发的独立配置，勿附加其他转发。配置程序通过该账户读取服务端所有者凭据，仅供主控所有者本人使用。没有服务器管理权时请使用独立的本机工作区。
 
-在 Windows 上解压同一服务包，进入包含 `Initialize-Desktop.ps1` 的目录。示例中的 `$App` 指向已核验的 10.2 桌面版目录，`$Ssh` 是自己的受信任主机别名。`$ProfileDir` 要求是本机磁盘上的新私有目录。先正常关闭正在使用同一连接的节拍窗口。
+在 Windows 上解压同一服务包，进入包含 `Initialize-Desktop.ps1` 的目录。示例中的 `$App` 指向已核验的 10.3 桌面版目录，`$Ssh` 是自己的受信任主机别名。`$ProfileDir` 要求是本机磁盘上的新私有目录。先正常关闭正在使用同一连接的节拍窗口。
 
 ```powershell
 $App = 'E:\Apps\Jiepai'

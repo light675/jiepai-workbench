@@ -1,4 +1,4 @@
-# 节拍 Windows 桌面客户端 10.2.0
+# 节拍 Windows 桌面客户端 10.3.0
 
 完整解压后双击 `节拍.exe`，默认打开**本机项目概览**。从左侧「Agent 视图」进入协作。请保留同目录的 `support` 文件夹。[使用说明](使用说明.html)介绍项目迁移、备份和退出操作。
 
@@ -29,6 +29,8 @@
 每次确认只允许在本机运行包内固定的 `WindowsSmoke.exe` 隔离样例，整次测试限时 40 秒，可中途取消。测试结束后关闭反向连接，结果回传到所选任务的「Windows 测试记录」。通过表示样例的六项检查通过，不代表实际应用已通过验收，也不会自动完成任务。实现见 [Cloud.cs](Cloud.cs) 和 [windows-test.cjs](../ops/oracle/windows-test.cjs)。
 
 ## 从源码构建
+
+也可用已验收的本版桌面 ZIP 作为下方 EngineZip，另传入已与发布页核对的 `-EngineSha256`。无需在本地保留旧工作台程序。
 
 在 Windows x64 上准备 Git、PowerShell 7.2 或更高版本、Node.js 24 与 npm，以及系统 .NET Framework 的 x64 C# 编译器。从 Git 工作树根目录运行以下命令。示例将输入文件放在仓库同级的 `jiepai-build\inputs`，构建输出须使用仓库外尚不存在的目录。
 
@@ -68,9 +70,9 @@ $app = Join-Path $base 'snapshot'
 ./windows/Build.ps1 @build -OutputDirectory $app -Snapshot
 ```
 
-[打包脚本](../qa/pack-desktop.cjs) 按[发布清单](../qa/release.cjs)从当前源码组装 10.2.0 引擎，校验运行依赖并生成 `support/app/release-manifest.json`。可用 `-ManifestSha256` 核对这份新清单的预期指纹。`-EngineSha256` 用于指定另行核准的输入 ZIP 指纹，Node.js 和许可证的固定校验仍生效。
+[打包脚本](../qa/pack-desktop.cjs) 按[发布清单](../qa/release.cjs)从当前源码组装 10.3.0 引擎，校验运行依赖并生成 `support/app/release-manifest.json`。可用 `-ManifestSha256` 核对这份新清单的预期指纹。`-EngineSha256` 用于指定另行核准的输入 ZIP 指纹，Node.js 和许可证的固定校验仍生效。
 
-构建结果以 JSON 输出，包含桌面程序版本 `10.2.0.0`、提交号及 `sha256`、`manifestSha256`、`smokeSha256`。发包时保留整个输出目录。程序内嵌组件清单，覆盖 WebView2、宿主、引擎校验入口、甲骨文辅助脚本和样例。启动时还会核对引擎文件清单。程序未用发行者证书签名，分发时请另行提供可信的校验值。
+构建结果以 JSON 输出，包含桌面程序版本 `10.3.0.0`、提交号及 `sha256`、`manifestSha256`、`smokeSha256`。发包时保留整个输出目录。程序内嵌组件清单，覆盖 WebView2、宿主、引擎校验入口、甲骨文辅助脚本和样例。启动时还会核对引擎文件清单。程序未用发行者证书签名，分发时请另行提供可信的校验值。
 
 ## 隔离验收
 

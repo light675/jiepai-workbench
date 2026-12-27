@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {ensure,object,uuid,reject}=require('./contracts.cts');
 const {names}=require('./records.cjs');
 const N=()=>require('./nodes.cjs');
-const {quotaId}=require('./resource-policy.cjs');
+const {quotaId,providerAccount}=require('./resource-policy.cjs');
 const {hash}=require('./database.cjs');
 function sources(db,key,actor){
   const found=[];
@@ -15,9 +15,15 @@ function sources(db,key,actor){
     const caps=JSON.parse(n.capabilities);
     for(const a of caps.adapters){
       if(!a.quota||!access.policy.adapters.includes(a.id))continue;
-      const quota=quotaId(actor,a.quota);
-      found.push({node:n.id,revision:n.revision,name:n.name,adapter:a.id,model:a.model,grant:access.revision,
-        quota,account:{...a.quota,id:'device-'+quota.slice(0,12),quota},policy:caps.policy});
+      const vendors=a.terms==='role'?[...new Set(a.catalog.map(id=>id.split('/')[0]))]:[];
+      const group=new Set();
+      for(const account of [a.quota,...vendors.map(id=>providerAccount(a.quota,id+'/model'))]){
+        const quota=quotaId(actor,account);
+        if(group.has(quota))continue;
+        group.add(quota);
+        found.push({node:n.id,revision:n.revision,name:n.name,adapter:a.id,model:a.terms==='role'?'OpenCode 角色目录':a.model,grant:access.revision,
+          quota,account:{...account,id:'device-'+quota.slice(0,12),quota},policy:caps.policy});
+      }
     }
   }
   return found;

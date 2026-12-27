@@ -3,6 +3,7 @@
 const {choice,object,string,integer,ensure,uuid,reject}=require('./contracts.cts');
 const W=require('./node-wire.cjs'),F=require('./workbox.cjs');
 const {stable}=require('../dist/project-access.js');
+const Roles=require('./role-models.cjs');
 const seal=x=>W.digest(stable(x));
 function unique(files){
   ensure(Array.isArray(files)&&files.length<=48);
@@ -41,7 +42,7 @@ function pair(cap,root,action,mode,write,files){
   return {r,a};
 }
 function inspect(task,cap,device,at=Date.now()){
-  object(task,['id','lease','target','policy','binding','root','adapter','mode','baseline','files','write','work','expires','timeout','access','identity']);
+  object(task,['id','lease','target','policy','binding','root','adapter','mode','baseline','files','write','work','expires','timeout','access','identity','roleModel','roleTerms','upperCents']);
   uuid(task.id);uuid(task.lease);uuid(task.binding);integer(task.access,1);integer(task.identity,1);
   ensure(task.target===device&&task.policy===cap.policy,'设备身份或本机策略已变化。');
   integer(task.expires,at+1,cap.expires);W.checksum(task.baseline);
@@ -49,6 +50,13 @@ function inspect(task,cap,device,at=Date.now()){
   ensure(Array.isArray(task.files)&&(!task.files.length||mode==='sync'));
   const sync=mode==='sync'?upload(task.files):null;
   const {a,r}=pair(cap,task.root,task.adapter,mode,task.write,task.files);
+  if(Roles.dynamic(a)){
+    ensure(Roles.listed(a.catalog,Roles.identifier(task.roleModel)),'指定模型已不可用，请重新核对角色和设备。');
+    choice(task.roleTerms,['free','included','paid']);
+    if(task.roleTerms==='free')ensure(Roles.free(task.roleModel),'请核对模型的计费方式。');
+    if(task.roleTerms==='paid')integer(task.upperCents,1,1000000000);
+    else ensure(task.upperCents===undefined);
+  }else ensure(task.roleModel===undefined&&task.roleTerms===undefined&&task.upperCents===undefined,'固定工具不可覆盖模型。');
   if(task.baseline!==(sync||r).digest)reject(409,'CHANGED','工程基准已改变。');
   integer(task.timeout,1,a.timeout);
   ensure(at+task.timeout*1000<=task.expires,'授权剩余时间不足。');
@@ -68,7 +76,7 @@ function result(data){
   return data;
 }
 function verify(receipt,plan){
-  object(receipt,['output','diff','baseline','adapter','version','proof','code','stats','reportedModel','run','elapsed','reads','after']);
+  object(receipt,['output','diff','baseline','adapter','version','proof','code','stats','reportedModel','run','elapsed','reads','after','roleModel']);
   const {baseline,adapter,version,run,output,diff}=receipt;
   ensure(run===plan.id&&adapter===plan.adapter&&version===plan.version&&baseline===plan.baseline&&receipt.code===0);
   integer(receipt.elapsed);W.checksum(receipt.proof);result(output);
@@ -90,7 +98,8 @@ function verify(receipt,plan){
   ensure(after.files.length===rows.size&&after.files.every(f=>rows.get(f.name)===f.text),'副本与差异不一致。');
   const checked={before:before.manifest,after:after.manifest,digest:after.digest,patches,
     evidence:{name:output.file,quote:output.evidence,line:quote.slice(0,quote.indexOf(output.evidence)).split('\n').length}};
-  ensure(seal(diff)===seal(checked)&&receipt.proof===seal([run,adapter,version,baseline,output,diff]));
+  ensure(plan.roleSelected?receipt.roleModel===plan.model:receipt.roleModel===undefined,'执行回执与角色所选模型不一致。');
+  ensure(seal(diff)===seal(checked)&&receipt.proof===seal([run,adapter,version,baseline,output,diff,...plan.roleSelected?[plan.model]:[]]));
   const stats=receipt.stats;
   if(stats!==null){
     object(stats,['input','output','cached','reasoning']);

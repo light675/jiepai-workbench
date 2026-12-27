@@ -88,6 +88,10 @@ function create(store,settings){
     const task={id:row.id,lease,target:opt.node,policy:opt.policy,binding:p.binding,root:p.root,adapter:p.adapter,
       mode:p.workspace,baseline:p.baseline,files:p.files,write:p.write,work:p.work,timeout:opt.timeout,access:opt.access,
       identity:opt.identity,expires:Math.min(p.deadline,opt.expires)};
+    if(opt.roleSelected){
+      task.roleModel=opt.model;task.roleTerms=opt.terms;
+      if(opt.terms==='paid')task.upperCents=opt.cents;
+    }
     P.inspect(task,s.info,s.id,now);
     const stamp=P.seal(task);
     capacity.reserve(request,row.scope,{...selection.entry,id:row.id,kind:'execution',task:p.task,difficulty:p.difficulty,

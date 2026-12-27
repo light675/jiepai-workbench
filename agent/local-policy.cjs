@@ -5,8 +5,9 @@ const {hash}=require('./database.cjs');
 const {binding}=require('./bindings.cjs');
 const {scope,scopeOf,names}=require('./records.cjs');
 const {state}=require('./teams.cjs');
-const {validate,inspect:effective}=require('./resource-policy.cjs');
+const {validate,inspect:effective,quotaId,providerAccount}=require('./resource-policy.cjs');
 const {config,match}=require('./permit.cjs');
+const Roles=require('./role-models.cjs');
 const {info,prompt,messages}=require('./cli.cjs');
 const files=require('./workbox.cjs');
 const {checkEligibility,checkAvailable}=require('./simulation.cjs');
@@ -56,6 +57,15 @@ function setup(store,flags,policyFile,driver){
             const node=refs.nodes.get(model.node),resource=refs.models.get(model.id);
             if(!match(x,resource,node,refs.accounts.get(resource.account)))continue;
             const rights=limits.nodes.find(n=>n.id===node.id)?.grants||[];
+            if(Roles.dynamic(x)){
+              let reason=blocked(rights,x),selected={};
+              if(!reason&&check?.catalog){
+                try{selected=Roles.select(resource,check.catalog,limits.limits);}
+                catch(e){reason=e.expose?e.message:'模型配置异常，请重新核对。';}
+              }
+              matches.push({member:m.id,model:model.id,node:node.id,reason,name:resource.name,terms:selected.terms,cents:selected.cents});
+              break;
+            }
             matches.push({member:m.id,model:model.id,node:node.id,reason:blocked(rights,x)});
           }
         }
@@ -69,7 +79,7 @@ function setup(store,flags,policyFile,driver){
   function blocked(rights,res){
     if(!rights.includes('read'))return '缺少副本读取权';
     if(res.mode==='patch'&&!rights.includes('write'))return '缺少副本写入权';
-    if(res.terms!=='local'&&!rights.includes('network'))return '未授权外部模型联网';
+    if(res.terms!=='local'&&!rights.includes('network')&&!(Roles.dynamic(res)&&rights.includes('inference')))return '未授权外部模型联网';
     return '';
   }
   function activate(req){
@@ -143,6 +153,13 @@ function setup(store,flags,policyFile,driver){
     const check=latest(g.id,resource);
     if(!check||check.fixture!==driver.fixture||check.stage==='failed'||check.at<Date.now()-10*60000||check.id!==checkId)
       reject(409,'PROBE_REQUIRED','请重新核对程序、登录与模型，检查结果最多有效十分钟。');
+    if(Roles.dynamic(resource)){
+      const preferred=m.models.map(id=>refs.models.get(id)).find(x=>match(resource,x,refs.nodes.get(x.node),refs.accounts.get(x.account)));
+      if(preferred?.id!==model.id)reject(403,'MODEL_DENIED','请使用角色在此工作端选择的首选 OpenCode 模型。');
+      const resolved=Roles.resolve(resource,Roles.select(model,check.catalog,rights.limits));
+      rights.models.find(x=>x.id===model.id).quota=quotaId(actor,providerAccount(account,model.name));
+      return {resource:resolved,permitResource:resource,cfg,g,check,team,rights,model,node,m,account};
+    }
     return {resource,cfg,g,check,team,rights,model,node,m,account};
   }
   function validatePlan(req,enqueue=false){
@@ -172,6 +189,7 @@ function setup(store,flags,policyFile,driver){
       label:cfg.label,quota:limits.quota,parallel:limits.parallel,timeoutMs:Math.min(resource.timeoutSec*1000,rights.limits.minutes*60000),
       inputDigest:hash(input),inputBytes:size,inputLimit:rights.limits.tokens,memory:require('./context.cjs').report(memory),
       files:snapshot.manifest,write,target:snapshot.digest,install:check.install};
+    if(resource.terms==='paid')plan.upperCents=resource.cents;
     const engineering=store.engine?.selectLocal(key,cfg.root,chosen,write);
     if(engineering)plan.engineering=engineering;
     const proof=hash(stable([key,snap.id,snap.digest,plan,g.id]));

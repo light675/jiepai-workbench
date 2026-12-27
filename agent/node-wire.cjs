@@ -72,15 +72,24 @@ function capabilities(input){
       files,write,manifest};
   });
   const adapters=list(input.adapters,x=>{
-    object(x,['id','name','type','version','status','model','terms','quota','timeout','write','grade']);
+    object(x,['id','name','type','version','status','model','terms','quota','timeout','write','grade','catalog']);
     const type=choice(x.type,['check','opencode','codex','inventory']);
     const out={id:identifier(x.id),name:label(x.name),type,
       version:label(x.version,40),status:choice(x.status,['connected','unavailable','tested','configured']),
       timeout:integer(x.timeout,1,3600),write:x.write,grade:choice(x.grade,['C','B','A','S'])};
     ensure(typeof x.write==='boolean');
+    const roles=require('./role-models.cjs');
+    if(!roles.dynamic(x))ensure(x.catalog===undefined);
     if(['opencode','codex'].includes(type)){
-      ensure(/^[a-zA-Z0-9._:/+-]{1,110}$/.test(string(x.model,110)));
-      out.model=x.model;out.terms=choice(x.terms,['subscription','local','free']);
+      if(roles.dynamic(x)){
+        out.catalog=list(x.catalog,roles.identifier,8192);
+        ensure(Buffer.byteLength(JSON.stringify(out.catalog))<=512*1024);
+        ensure(!['connected','tested'].includes(out.status)||out.catalog.length);
+        out.model=roles.marker;out.terms='role';
+      }else{
+        ensure(/^[a-zA-Z0-9._:/+-]{1,110}$/.test(string(x.model,110)));
+        out.model=x.model;out.terms=choice(x.terms,['subscription','local','free']);
+      }
       object(x.quota,['provider','alias']);out.quota={provider:label(x.quota.provider,60),alias:label(x.quota.alias,60)};
     }
     return out;

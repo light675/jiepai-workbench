@@ -3,7 +3,7 @@ const AgentLocal=(()=>{
   const api=AgentClient.request,flow=AgentWorkflow;
   const btn=(action,label,style='')=>'<button type="button" class="ag-btn '+style+'" data-exec="'+action+'">'+esc(label)+'</button>';
   const modes={read:'只读分析',patch:'隔离副本改动'};
-  const terms={local:'本机 Ollama',subscription:'已有 ChatGPT 登录',free:'已指定的免费模型'};
+  const terms={local:'本机 Ollama',subscription:'已有 ChatGPT 登录',free:'免费模型',role:'按角色选择 OpenCode',included:'账号内含',paid:'按量计费'};
   const when=ms=>new Date(ms).toLocaleString('zh-CN',{hour12:false});
   const line=(label,value)=>'<p><b>'+esc(label)+'</b>'+esc(value)+'</p>';
   function details(r){
@@ -46,7 +46,7 @@ const AgentLocal=(()=>{
     let chosen=previous?.member||'',frozen,requestId,revoking=false;
     let chosenFiles=previous?.local?.plan?.files.map(f=>f.name),chosenWrite=previous?.local?.plan?.write;
     const current=()=>data.resources?.find(x=>x.id===resourceId);
-    const label=x=>x.channel+' · '+x.model+' · '+modes[x.mode];
+    const label=x=>x.channel+' · '+(x.terms==='role'?'按角色选择':x.model)+' · '+modes[x.mode];
     const status=x=>x?.stage==='tested'?'已实测':x?.stage==='fixture'?'仅进程替身':x?.stage==='failed'?'不可用 · '+x.reason:
       x?.stage==='connected'?'节点已核对，尚未完成交付':'仅配置，未核对';
     function now(){
@@ -83,7 +83,7 @@ const AgentLocal=(()=>{
         const v=frozen.view,p=v.plan;
         content+='<h3>最后核对 · '+esc(modes[p.mode])+'</h3><div class="ag-facts">'+
           line('项目',m.project.name)+line('成员',roster.find(r=>r.id===p.member)?.name||'未知')+
-          line('程序',p.channel+' '+c.version)+line('指定模型',p.model)+line('调用范围',terms[p.terms]+' · '+p.nodeName)+
+          line('程序',p.channel+' '+c.version)+line('指定模型',p.model)+line('调用范围',terms[p.terms]+(p.upperCents?' · 单次封顶 '+p.upperCents+' 美分':'')+' · '+p.nodeName)+
           line('输入内容',p.inputBytes+' 字节，'+p.files.length+' 个文件')+line('允许改动',p.write.join('、')||'无')+
           (p.engineering?line('工程交付',p.engineering.kind+' · '+(p.engineering.branch||'文件快照')+' · '+p.engineering.baseline.slice(0,12)):'')+
           AgentHandover.manifest(p.memory)+
@@ -114,7 +114,7 @@ const AgentLocal=(()=>{
           '<div class="ag-actions">'+btn('probe','核对程序与模型')+btn('team','团队与资源')+'</div>'+
           (candidates.length?'<label>可用成员<select name="member">'+candidates.map(y=>{
             const m=roster.find(z=>z.id===y.member);
-            return option(y.member,m?m.name+' · '+m.role:'请刷新团队',chosen);
+            return option(y.member,m?m.name+' · '+m.role+(y.name?' · '+y.name:''):'请刷新团队',chosen);
           }).join('')+'</select></label>':'<p class="ag-warning">请在团队中匹配上述接入方式、模型标识、服务地址和账号。授权本机节点读取，外部调用需联网，修改需副本写入权。</p>')+
           a.matches.filter(x=>x.reason).map(x=>'<small>'+esc((roster.find(r=>r.id===x.member)?.name||'成员')+' · '+x.reason)+'</small>').join('')+
           '<label>本次目标<textarea name="goal" required maxlength="4000" rows="2" '+(previous?'readonly':'')+'>'+esc(values.goal)+'</textarea></label>'+

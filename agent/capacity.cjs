@@ -5,7 +5,7 @@ const fs=require('node:fs'),os=require('node:os');
 const {hash}=require('./database.cjs');
 const {reject,ensure,object,string,choice,integer,noCredentials,uuid}=require('./contracts.cts');
 const {stable}=require('../dist/project-access.js');
-const {quotaId}=require('./resource-policy.cjs');
+const {quotaId,providerAccount}=require('./resource-policy.cjs');
 const {roster}=require('./teams.cjs');
 const {owner,project,role}=require('./actors.cjs');
 const {names}=require('./records.cjs');
@@ -74,8 +74,21 @@ const remoteSources=(db,key,actor)=>require('./remote-probes.cjs').sources(db,ke
 function accounts(db,key,actor,remote=remoteSources(db,key,actor)){
   const {team}=roster(db,key);
   const list=[{...emulation,id:'mock'},...(team.enabled?team.config.accounts:[])].map(a=>({...a,quota:quotaId(actor,a)}));
+  if(team.enabled)for(const model of team.config.models.filter(x=>x.channel==='opencode')){
+    const acct=providerAccount(team.config.accounts.find(a=>a.id===model.account),model.name);
+    const quota=quotaId(actor,acct);
+    if(!list.some(x=>x.quota===quota))list.push({...acct,quota,id:'provider-'+quota.slice(0,12)});
+  }
   for(const {account} of remote)if(!list.some(x=>x.quota===account.quota))list.push(account);
   return list;
+}
+function matchesAccount(actor,resource,quota){
+  const base={provider:resource.provider,alias:resource.account};
+  if(quotaId(actor,base)===quota)return true;
+  if(resource.terms!=='role')return false;
+  const vendors=new Set((resource.check?.catalog||[]).map(x=>x.split('/')[0]));
+  for(const vendor of vendors)if(quotaId(actor,providerAccount(base,vendor+'/model'))===quota)return true;
+  return false;
 }
 function balance(db,q,now){
   const r=latest(db,q);
@@ -122,7 +135,7 @@ function sample(req,key){
       // A fresh CLI probe checks identity and availability. Only the separate
       // operator reading can assert remaining calls for opaque subscriptions.
       const available=req.local?.policy?.describe({actor,url:{searchParams:new URLSearchParams(Object.fromEntries(names.map(k=>[k,f[k]])))}});
-      const item=available?.resources?.find(x=>quotaId(actor,{provider:x.provider,alias:x.account})===a.quota&&
+      const item=available?.resources?.find(x=>matchesAccount(actor,x,a.quota)&&
         x.check?.id===f.probeId&&x.check?.at>prev.observed_at&&x.check?.at>now-600000&&x.check?.stage!=='failed');
       const remote=store.remoteProbes?.results(key,a.quota).find(x=>x.id===f.probeId&&x.at>prev.observed_at);
       if(!item&&!remote)reject(409,'PROBE_REQUIRED','请先在本机 CLI 或授权设备重新探测这个账号，再核对供应方的额度读数。');
@@ -178,6 +191,18 @@ function constraints(db,actor,key,job,metrics,now){
   const profiles=[project,global].map(s=>s.rules.profiles.find(x=>x.model===job.modelId)).filter(Boolean);
   if(profiles.some(p=>!p.enabled))reasons.push('模型已被停用');
   if(job.terms==='paid'&&job.cents===null)reasons.push('付费调用无法保证硬上限');
+  if(job.terms==='paid'&&job.cents!=null&&require('./teams.cjs').state(db,key).enabled){
+    const team=require('./teams.cjs').state(db,key).config;
+    const member=team.members.find(m=>m.id===job.member);
+    if(!member||job.cents<=0)reasons.push('付费模型缺少明确的成员与正数费用上限');
+    else for(const [name,limit,extra,args] of [
+      ['团队',team.cents,'',[]],['成员',member.cents,' AND member=?',[member.id]]
+    ]){
+      const spent=db.prepare("SELECT COALESCE(sum(COALESCE(actual_cents,cents)),0) used FROM capacity_holds WHERE scope=? AND state!='released'"+extra)
+        .get(key,...args).used;
+      if(spent+job.cents>limit)reasons.push(name+'费用预算不足');
+    }
+  }
   if(job.deadline&&now+job.seconds*1000>job.deadline)reasons.push('剩余时间不足以覆盖单次时限');
   if(job.strict&&job.terms==='subscription'&&!job.verified)reasons.push('订阅余量未核实');
   for(const [title,settings,where,args] of [['全局',global,'',[]],['项目',project,' AND scope=?',[key]],['账号',account,' AND quota=?',[job.quota]]]){
@@ -219,7 +244,7 @@ function inspect(store,actor,key,job,now=Date.now()){
 function values(actor,key,job){
   const {id,kind,member,model,quota,node,role,task,simulated,terms}=job;
   if(!/^[a-f0-9]{64}$/.test(quota))reject(409,'NO_QUOTA','账号组未确认。');
-  const knownFree=['free','local','subscription','simulation'].includes(terms);
+  const knownFree=['free','local','subscription','included','simulation'].includes(terms);
   return {owner:actor.owner,scope:key,id:uuid(id),kind,quota,node,model,modelId:job.modelId||model,role,member,task:task||'',
     local:job.local!==false,metrics:job.metrics||null,work:job.work||id,terms,meeting:job.meeting||'',seconds:integer(job.seconds,1,86400),
     tokens:unit(job.tokens),cents:knownFree?0:unit(job.cents),simulated:!!simulated,strict:!!job.strict,
@@ -255,7 +280,7 @@ function finish(db,id,status,{usage=null,cents=null,outcome='',release=false}={}
   const proof=JSON.parse(r.proof);
   const spent=Math.max(0,at-r.requested_at);
   const actual=Number.isSafeInteger(usage?.input)&&Number.isSafeInteger(usage?.output)?usage.input+usage.output:null;
-  const cost=release||['local','free','simulation'].includes(proof.terms)?0:unit(cents);
+  const cost=release||['local','free','included','simulation'].includes(proof.terms)?0:unit(cents);
   const state=release?'released':'settled';
   const seq=capacityEvent(db,r.quota,id,state,{status,outcome,ms:spent,tokens:actual,cents:cost},at);
   db.prepare('UPDATE capacity_holds SET state=?,ended_at=?,spent_ms=?,actual_tokens=?,actual_cents=?,outcome=?,settle_seq=? WHERE id=? AND state=?')
@@ -274,7 +299,7 @@ function reserveExecution(req,key,id,j,kind='execution'){
   reserve(req,key,{...capacity,id,kind,member:plan.member,model:plan.model,modelId:j.model.id,quota:plan.quota,node:plan.node,
     role:role(db,key,plan.member).kind,task:j.b?.task_id||j.body?.taskId||meeting?.task_id||'',
     simulated:!!(plan.fixture||req.local?.driver.fixture),meeting:meeting?.id||'',terms:resource.terms,
-    seconds:Math.ceil(plan.timeoutMs/1000),tokens:null});
+    seconds:Math.ceil(plan.timeoutMs/1000),tokens:null,cents:resource.terms==='paid'?resource.cents:0});
 }
 function reserveMock(req,key,id,member,task,seconds){
   const extra=req.capacity||{};
@@ -289,7 +314,7 @@ function stats(db,actor,key,f){
   const where=['h.owner=?','h.requested_at>=?','h.requested_at<?'],args=[actor.owner,from,to];
   if(f.all!=='1'){where.push('h.scope=?');args.push(key);}
   for(const filter of ['kind','difficulty','model','role','node']){
-    if(f[filter]){where.push('h.'+filter+'=?');args.push(string(f[filter]));}
+    if(f[filter]){where.push('h.'+filter+'=?');args.push(string(f[filter],filter==='model'?512:240));}
   }
   if(f.origin){
     choice(f.origin,['simulated','real']);where.push('h.simulated=?');args.push(f.origin==='simulated'?1:0);
@@ -340,8 +365,8 @@ function view(req,key){
   const remote=remoteSources(db,key,actor);
   const pools=accounts(db,key,actor,remote).map(a=>{
     const read=balance(db,a.quota,now);
-    const probes=(api?.resources||[]).filter(x=>quotaId(actor,{provider:x.provider,alias:x.account})===a.quota&&x.check?.stage!=='failed'&&x.check)
-      .map(x=>({id:x.check.id,at:x.check.at,name:x.model,fixture:api.fixture}))
+    const probes=(api?.resources||[]).filter(x=>matchesAccount(actor,x,a.quota)&&x.check?.stage!=='failed'&&x.check)
+      .map(x=>({id:x.check.id,at:x.check.at,name:x.terms==='role'?'OpenCode 角色目录':x.model,fixture:api.fixture}))
       .concat(store.remoteProbes?.results(key,a.quota,remote)||[]).sort((a,b)=>b.at-a.at);
     return {...a,...read,probes,budget:config(db,actor.owner,'account/'+a.quota)};
   });
