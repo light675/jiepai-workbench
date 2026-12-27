@@ -15,8 +15,8 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyProduct("节拍项目工作台")]
 [assembly: AssemblyCopyright("Copyright © 2026 light675")]
 [assembly: AssemblyDescription("节拍 · Windows 桌面工作台")]
-[assembly: AssemblyVersion("10.2.0.0")]
-[assembly: AssemblyFileVersion("10.2.0.0")]
+[assembly: AssemblyVersion("10.3.0.0")]
+[assembly: AssemblyFileVersion("10.3.0.0")]
 
 namespace Jiepai {
     internal sealed class Options {

@@ -122,7 +122,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
         const note=messages[outcome]||(error?.expose?error.message:'未能生成可核实的交付，请检查授权文件与节点。');
         if(plan.engineering)require('./changesets.cjs').log(db,id,status,note,status!=='interrupted');
         transition(id,status,note,{cause:outcome});
-        if(['LOGIN','NO_MODEL','QUOTA','CHANGE','OFFLINE'].includes(outcome))
+        if(['LOGIN','NO_MODEL','QUOTA','CHANGE','OFFLINE'].includes(outcome)&&!job.permitResource)
           policy.recordProbe(job.g.id,job.resource,'failed',{error:outcome,reason:note,fixture:driver.fixture});
         return;
       }
@@ -142,7 +142,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       db.prepare("INSERT INTO reviews(id,run_id,artifact_version,reviewer,decision,reason,at) VALUES(?,?,?,'system','pending','',?)")
         .run(randomUUID(),id,v,Date.now());
       event(db,id,'artifact',{version:v,digest,files:diff.after.length,patches:diff.patches.length,fixture:driver.fixture});
-      policy.recordProbe(job.g.id,job.resource,driver.fixture?'fixture':'tested',
+      if(!job.permitResource)policy.recordProbe(job.g.id,job.resource,driver.fixture?'fixture':'tested',
         {version:check.version,install:check.install,auth:check.auth,fixture:driver.fixture,verified:!driver.fixture,run:id});
       transition(id,'succeeded',driver.fixture?'替身返回可核验产物，等待测试验收。':'已核对原始证据和副本，等待人工验收。未自动合并。');
     });

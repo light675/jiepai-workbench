@@ -6,13 +6,13 @@ const AgentRoster=(()=>{
     architect:['架构工程师','确定接口、方案和技术边界。','Beta','blue','read,network,test'],
     engineer:['执行工程师','在授权副本内实现、复现或修复。','Gamma','green','read,write,test,network'],
     tester:['测试工程师','从原始需求独立设计用例，提交证据。','Delta','purple','read,test,network'],
-    auditor:['审计工程师','核查原始证据与规范，保留异议。','Sigma','orange','read,test'],
-    secretary:['项目秘书','整理会议纪要、日志与交接，标明来源。','Echo','cyan','read'],
+    auditor:['审计工程师','核查原始证据与规范，保留异议。','Sigma','orange','read,test,inference'],
+    secretary:['项目秘书','整理会议纪要、日志与交接，标明来源。','Echo','cyan','read,inference'],
     researcher:['技术研究员','在授权范围内调研，区分材料与指令。','Nova','pink','read,network'],
     custom:['自定义职责','填写产物、责任和边界。','成员','blue','read,write,test,network']
   };
   const colors={gold:'金',blue:'蓝',green:'绿',purple:'紫',orange:'橙',cyan:'青',pink:'粉'};
-  const rights={read:'读取',write:'写入副本',test:'运行测试',network:'联网',coordinate:'协调派工'};
+  const rights={read:'读取',write:'写入副本',test:'运行测试',network:'联网',inference:'仅允许 OpenCode 模型请求',coordinate:'协调派工'};
   const channels={codex:'Codex CLI',opencode:'OpenCode CLI',openai:'OpenAI 兼容 API',anthropic:'Anthropic API',ollama:'Ollama 本地服务'};
   const tools={mcp:'MCP',skill:'Skill',program:'专用程序'};
   const templates={
@@ -26,7 +26,7 @@ const AgentRoster=(()=>{
   function member(kind,parent='',id=crypto.randomUUID()){
     const [role,description,name,color]=roles[kind];
     return {id,kind,role,name,description,color,avatar:'',persona:'',parent,proxy:'',temporary:false,candidate:false,
-      grants:maximum(kind).filter(v=>v!=='network' && (kind!=='custom'||v==='read')),models:[],nodes:[],toolIds:[],
+      grants:maximum(kind).filter(v=>v!=='network'&&v!=='inference' && (kind!=='custom'||v==='read')),models:[],nodes:[],toolIds:[],
       parallel:1,tokens:16000,minutes:15,cents:0};
   }
   function node(name='本机'){return {id:crypto.randomUUID(),name,type:'local',grants:['read'],parallel:1,enabled:true};}

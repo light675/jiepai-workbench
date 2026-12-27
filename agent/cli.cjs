@@ -3,20 +3,21 @@ const fs=require('node:fs'),path=require('node:path');
 const {reject,ensure}=require('./contracts.cts');
 const {launch,alive}=require('./managed-process.cjs');
 const {executable}=require('./permit.cjs');
+const Roles=require('./role-models.cjs');
 const {safeText}=require('./workbox.cjs');
 const {hash}=require('./database.cjs');
 const {stable}=require('../dist/project-access.js');
 const info={
   codex:{name:'Codex CLI',modes:['read','patch'],session:'只读临时会话，需另授权才可由节拍修改副本',network:'已授权 ChatGPT 登录',pause:false,cancel:true,stream:'JSONL 事件'},
-  opencode:{name:'OpenCode CLI',modes:['read','patch'],session:'独立归档会话，新开运行',network:'指定的本机或免费模型',pause:false,cancel:true,stream:'JSONL 事件'}
+  opencode:{name:'OpenCode CLI',modes:['read','patch'],session:'独立归档会话，新开运行',network:'角色选择的 OpenCode 模型，按账号授权和预算运行',pause:false,cancel:true,stream:'JSONL 事件'}
 };
 const messages={
   NO_CLI:'未找到获准的 CLI，请检查节点安装。',SPAWN:'执行端无法启动该程序。',PIPE:'无法传递输入。',
   OUTPUT_LIMIT:'输出超过安全上限，已停止。',TIMEOUT:'超过本次运行时限。',CANCELLED:'已确认进程退出，任务取消。',
-  LOGIN:'未登录或当前登录失效。请在节点使用 CLI 完成登录。',NO_MODEL:'所选模型不可用，请核对节点模型清单。',
+  PROFILE:'请核对工作端 OpenCode 专用账号配置与文件权限。',LOGIN:'未登录或当前登录失效。请在节点使用 CLI 完成登录。',NO_MODEL:'所选模型不可用，请核对节点模型清单。',
   CAPABILITY:'当前版本缺少必要参数，已拒绝运行。',EXIT:'命令行程序异常退出。请检查节点状态。',
   INVALID_OUTPUT:'输出不符合约定或有未授权工具调用，没有生成可信产物。',UNCONFIRMED:'无法确认进程停止。请在节点核对，不要重复派发。',
-  QUOTA:'调用额度不足，未自动切换付费模型。',OFFLINE:'服务暂时无法连接。',TERMS:'本次受权范围不允许该类模型。',
+  QUOTA:'服务商限制了这次调用。请核对所选账号的额度和速率限制，未自动换模型。',MODEL_MISMATCH:'OpenCode 回报的模型与角色指定的模型不符，结果未采纳。',OFFLINE:'服务暂时无法连接。',TERMS:'本次受权范围不允许该类模型。',
   PERSIST_FAILED:'无法保存进程标识，已请求停止。',CHANGE:'CLI 已更新，须重新检查版本。'
 };
 function failure(code){return Object.assign(Error(messages[code]||messages.EXIT),{reason:code});}
@@ -27,7 +28,7 @@ function classify(text){
   if(/econnrefused|connect.{0,15}failed|error sending request|network error|could not connect|connection refused/i.test(text))return 'OFFLINE';
   return 'EXIT';
 }
-function minimal(resource,privateDir){
+function minimal(resource,privateDir,meta={}){
   const keep=/^(PATH|systemroot|windir|pathext|comspec|programfiles|programfiles\(x86\)|allusersprofile|programdata|processor_architecture|systemdrive|lang|LC_ALL|https?_proxy|no_proxy)$/i;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
   env.NO_COLOR='1';
@@ -56,6 +57,7 @@ function minimal(resource,privateDir){
     const file=path.join(privateDir,'opencode.json');
     fs.writeFileSync(file,JSON.stringify(config),{mode:0o600,flag:'wx'});
     env.OPENCODE_CONFIG=file;
+    if(Roles.dynamic(resource)||resource.roleSelected)meta.profile=require('./opencode-profile.cjs').apply(resource,env,config);
   }
   return env;
 }
@@ -117,7 +119,7 @@ function observer(channel,emit){
     const id=e.sessionID||e.thread_id||part.sessionID;
     if(id&&typeof id==='string')sessionRef=hash(id);
     const model=e.modelID||e.model?.id||part.modelID||e.model;
-    if(typeof model==='string'&&/^[\w./:+#-]{1,160}$/.test(model)){
+    if(typeof model==='string'&&/^[\p{L}\p{N}_./:+#@~ -]{1,512}$/u.test(model)){
       try{observedModel=safeText(model);}catch{error='INVALID_OUTPUT';}
     }
     if(kind==='error'||kind==='turn.failed'){
@@ -158,12 +160,12 @@ function program(resource){
     return path;
   }catch(e){throw failure(e.code==='CHANGE'||e.reason==='CHANGE'?'CHANGE':'NO_CLI');}
 }
-async function capture(spec,args,signal){
+async function capture(spec,args,signal,stdoutOnly=false){
   const chunks=[];
   const p=launch({...spec,args,signal,timeoutMs:24000,limit:12*1024*1024,onLine:l=>chunks.push(l)});
   const exit=await p.done,output=chunks.join('\n');
   if(exit.stopReason||exit.error||exit.code!==0)throw failure(exit.stopReason||exit.error||classify(exit.stderr+output));
-  return output+'\n'+exit.stderr;
+  return stdoutOnly?output:output+'\n'+exit.stderr;
 }
 async function installed(resource,signal){
   try{
@@ -177,13 +179,14 @@ async function installed(resource,signal){
 function cli({fixture=null}={}){
   const fake=!!fixture;
   function spec(resource,dir){
-    const env=minimal(resource,dir),exe=fake?process.execPath:program(resource);
-    return {env,exe,cwd:dir};
+    const meta={},env=minimal(resource,dir,meta),exe=fake?process.execPath:program(resource);
+    return {env,exe,cwd:dir,profile:meta.profile};
   }
   const mapped=(r,args)=>fake?fixture(r,args):args;
   async function probe(resource,dir,signal){
     const x=spec(resource,dir),codex=resource.channel==='codex';
-    const ask=args=>capture(x,mapped(resource,args),signal);
+    let catalog;
+    const ask=(args,stdoutOnly=false)=>capture(x,mapped(resource,args),signal,stdoutOnly);
     const out=await ask(['--version']);
     const version=(codex?/codex-cli\s+(\d+\.\d+\.\d+)/i:/opencode\s+v?(\d+\.\d+\.\d+)/i).exec(out)?.[1];
     if(!version)throw failure('CAPABILITY');
@@ -202,20 +205,35 @@ function cli({fixture=null}={}){
     }else if(resource.terms==='local'&&!fake){
       if(!await installed(resource,signal))throw failure('NO_MODEL');
     }else{
-      const list=await ask(['models','--standalone']);
-      if(!list.split(/\s+/).includes(resource.model))throw failure('NO_MODEL');
+      const list=await ask(['models','--standalone'],true);
+      if(Roles.dynamic(resource)){
+        catalog=Roles.parse(list);
+        if(x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&x.env.OPENCODE_CONFIG_CONTENT){
+          const local=JSON.parse(x.env.OPENCODE_CONFIG_CONTENT).providers;
+          const allowed=new Set(Object.entries(local).flatMap(([id,p])=>Object.keys(p.models).map(name=>id+'/'+name)));
+          catalog=catalog.filter(m=>allowed.has(m));
+        }
+        if(!catalog.length)throw failure('NO_MODEL');
+      }else if(!list.split(/\s+/).includes(resource.model))throw failure('NO_MODEL');
     }
     const st=fs.statSync(x.exe);
-    return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino])),auth:codex?'ChatGPT':resource.terms==='local'?'本机服务':'免费资源',
+    return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])),auth:codex?'ChatGPT':resource.terms==='local'?'本机服务':catalog?'OpenCode · 按角色选择':'免费资源',
+      ...(catalog?{catalog}:{}),
       verified:false,fixture:fake};
   }
   function start({resource,version,dir,signal,input,onPid,emit,timeoutMs}){
+    if(Roles.dynamic(resource)||resource.roleSelected&&!Roles.listed(version.catalog,Roles.identifier(resource.model)))throw failure('NO_MODEL');
     const x=spec(resource,dir);
     const st=fs.statSync(x.exe);
-    if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino])))throw failure('CHANGE');
+    if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])))throw failure('CHANGE');
     const reader=observer(resource.channel,emit);
     const handle=launch({...x,args:mapped(resource,argsFor(resource)),stdin:input+'\n',signal,onPid,timeoutMs,onLine:reader.observe});
-    return {cancel:handle.cancel,pid:handle.pid,done:handle.done.then(reader.result)};
+    return {cancel:handle.cancel,pid:handle.pid,done:handle.done.then(reader.result).then(exit=>{
+      if(!exit.error&&resource.roleSelected){
+        try{Roles.confirm(resource,exit.observedModel);}catch(e){return {...exit,error:e.reason};}
+      }
+      return exit;
+    })};
   }
   return {fixture:fake,probe,start,observe:observer,cancel:handle=>handle.cancel(),reconcile:pid=>!alive(pid),
     collect:require('./workbox.cjs').collect};

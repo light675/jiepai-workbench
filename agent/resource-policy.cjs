@@ -38,6 +38,13 @@ const normalize=value=>value.trim().normalize('NFKC').toLowerCase();
 function quotaId(actor,account){
   return hash(stable([actor.owner,normalize(account.provider),normalize(account.alias)]));
 }
+// Different OpenCode provider IDs use distinct upstream accounts. One provider/alias
+// remains a single pool across roles, devices, models and projects.
+function providerAccount(account,name){
+  const vendor=name.split('/')[0].toLowerCase();
+  if(normalize(account.provider)!=='opencode'||vendor==='opencode'||!name.includes('/')||!/^[a-z0-9][a-z0-9_.+-]*$/.test(vendor))return account;
+  return {provider:vendor,alias:account.alias};
+}
 function endpoint(x){
   string(x.endpoint,500,true);
   if(!x.endpoint)return;
@@ -73,7 +80,7 @@ function validate(team){
     'grants','models','nodes','toolIds','parallel','tokens','minutes','cents']);
   const nodes=inventory(team.nodes,['name','type','grants','parallel','enabled']);
   const accounts=inventory(team.accounts,['provider','alias']);
-  const models=inventory(team.models,['name','channel','account','node','endpoint','enabled','parallel']);
+  const models=inventory(team.models,['name','channel','account','node','endpoint','enabled','parallel','billing']);
   const tools=inventory(team.tools,['name','type','version','source','scope','roles','nodes','needs','enabled']);
   set([...members.keys(),...nodes.keys(),...accounts.keys(),...models.keys(),...tools.keys()],uuid,'对象标识');
   for(const n of nodes.values()){
@@ -86,13 +93,14 @@ function validate(team){
     ensure(!aliases.has(key),'同一账号请复用已有条目。');aliases.add(key);
   }
   for(const x of models.values()){
-    string(x.name,160);choice(x.channel,Object.keys(R.channels));pick(accounts,x.account);pick(nodes,x.node);
+    string(x.name,x.channel==='opencode'?512:160);require('./role-models.cjs').declaration(x);
+    choice(x.channel,Object.keys(R.channels));pick(accounts,x.account);pick(nodes,x.node);
     endpoint(x);bool(x.enabled);integer(x.parallel,1,10000);
   }
   for(const x of tools.values()){
     string(x.name,80);string(x.version,50);string(x.source,280);string(x.scope,240);
     choice(x.type,Object.keys(R.tools));set(x.roles,v=>choice(v,Object.keys(R.roles)));
-    set(x.nodes,n=>pick(nodes,n));permissions(x.needs);bool(x.enabled);
+    set(x.nodes,n=>pick(nodes,n));permissions(x.needs,available.filter(k=>k!=='inference'));bool(x.enabled);
     ensure(x.roles.length&&x.nodes.length&&x.needs.length,'请为工具指定职责、节点和所需权限。');
   }
   for(const m of members.values()){
@@ -151,4 +159,4 @@ function probe(team,actor,input){
   if(input.real)reject(409,'NOT_VERIFIED','资源未完成真实联调，未发起模型调用。');
   return {simulated:true,verified:false,message:'模拟检查通过，仅核对成员、候选模型与工具权限，未连接真实资源。',node,model};
 }
-module.exports={validate,inspect,probe,quotaId,normalize,inventory,pick,budget,set,permissions};
+module.exports={validate,inspect,probe,quotaId,providerAccount,normalize,inventory,pick,budget,set,permissions};

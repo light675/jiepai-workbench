@@ -8,6 +8,7 @@ const {folder,regular,inside,inspect,pathName}=require('./workbox.cjs');
 const {stable}=require('../dist/project-access.js');
 const {normalize}=require('./resource-policy.cjs');
 const root=fs.realpathSync(path.resolve(__dirname,'..'));
+const Roles=require('./role-models.cjs');
 const channels=['codex','opencode'];
 function binaryHash(file){
   const data=Buffer.alloc(1024*1024),sha=createHash('sha256');
@@ -31,16 +32,22 @@ function executable(file,channel,pin){
   return abs;
 }
 function resource(x){
-  object(x,['id','channel','model','provider','alias','mode','exe','endpoint','timeoutSec','terms','binaryHash']);
+  object(x,['id','channel','model','provider','alias','mode','exe','endpoint','timeoutSec','terms','binaryHash','profileFile']);
+  if(x.profileFile!==undefined){
+    ensure(Roles.dynamic(x)&&path.isAbsolute(string(x.profileFile,1024)),'专用账号文件只允许在工作端指定绝对路径。');
+    folder(path.dirname(x.profileFile));regular(x.profileFile);
+  }
   if(x.binaryHash!==undefined)ensure(/^[0-9a-f]{64}$/.test(x.binaryHash));
   ensure(/^[a-z][a-z0-9-]{0,50}$/.test(string(x.id,51)));
   choice(x.channel,channels);choice(x.mode,['read','patch']);integer(x.timeoutSec,5,1800);
-  ensure(/^[A-Za-z0-9][a-zA-Z0-9_./:+#-]{0,158}$/.test(string(x.model,160))&&!x.model.includes('..'),'模型标识无效。');
+  if(!Roles.dynamic(x))ensure(/^[A-Za-z0-9][a-zA-Z0-9_./:+#-]{0,158}$/.test(string(x.model,160))&&!x.model.includes('..'),'模型标识无效。');
   string(x.alias,60);string(x.provider,60);string(x.exe,1024);string(x.endpoint,300,true);
   noCredentials([x.alias,x.provider,x.endpoint,x.model]);
   if(x.channel==='codex'){
     // patch authorizes checked edits in the service's copy. The CLI itself always runs read-only.
     ensure(!x.endpoint&&x.terms==='subscription','Codex 仅允许现有 ChatGPT 登录，不可覆盖接口地址。');
+  }else if(Roles.dynamic(x)){
+    ensure(!x.endpoint,'按角色选模使用节点 OpenCode 的服务配置，不能从工作区覆盖地址。');
   }else if(x.model.startsWith('ollama/')){
     ensure(x.terms==='local','本地模型需标注为 local。');
     let url;
@@ -48,7 +55,7 @@ function resource(x){
     ensure(url.protocol==='http:'&&url.hostname==='127.0.0.1'&&url.port&&url.pathname==='/v1'&&!url.search&&!url.hash&&!url.username&&!url.password,
       '本地 OpenCode 只连接显式指定的回环 Ollama 服务。');
   }else {
-    ensure(/^opencode\/[a-z0-9.-]+-free$/.test(x.model)&&!x.endpoint&&x.terms==='free','OpenCode 只允许批准的免费模型或本机 Ollama。');
+    ensure(Roles.free(x.model)&&!x.endpoint&&x.terms==='free','旧式免费许可仅接受指定免费模型。其他模型请使用按角色选模的 OpenCode 许可。');
   }
   return {...x,exe:path.resolve(x.exe)};
 }
@@ -63,6 +70,8 @@ function validate(input,storage){
   ensure(Array.isArray(input.write)&&input.write.every(n=>files.includes(n)));
   ensure(Array.isArray(input.resources)&&input.resources.length>0&&input.resources.length<=32);
   const resources=input.resources.map(resource);
+  for(const r of resources)if(r.profileFile)ensure(!inside(root,r.profileFile)&&!inside(base,r.profileFile)&&(!storage||!inside(storage,r.profileFile)),
+    '专用账号文件不得在源代码、运行数据或已授权的工程目录内。');
   ensure(resources.every(r=>path.isAbsolute(input.resources.find(i=>i.id===r.id).exe)&&!inside(base,r.exe)&&(!storage||!inside(storage,r.exe))));
   ensure(new Set(resources.map(x=>x.id)).size===resources.length);
   ensure(!resources.some(x=>x.mode==='patch')||input.write.length,'写入资源必须指定允许修改的文件。');
@@ -97,7 +106,7 @@ function config(file,storage){
   }
 }
 function match(x,model,node,account){
-  return node.type==='local'&&node.enabled&&model.enabled&&model.channel===x.channel&&model.name===x.model&&
+  return node.type==='local'&&node.enabled&&model.enabled&&model.channel===x.channel&&(Roles.dynamic(x)||model.name===x.model)&&
     model.endpoint===x.endpoint&&normalize(account.provider)===normalize(x.provider)&&normalize(account.alias)===normalize(x.alias);
 }
 if(require.main===module){

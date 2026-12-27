@@ -2,7 +2,7 @@
 # Feed a time-bounded lab program through an inherited stdin pipe. No credential in argv, history or reports.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$ProfilePath,
-      [Parameter(Mandatory)][ValidateSet('pair','health','remote','winapp','suspend','check-suspend','free','cleanup-free','cleanup','detached','check-detached')][string]$Operation,
+      [Parameter(Mandatory)][ValidateSet('pair','health','remote','winapp','suspend','check-suspend','free','cleanup-free','cleanup','roles','detached','check-detached')][string]$Operation,
       [Parameter(Mandatory)][string]$Lab,
       [Parameter(Mandatory)][string]$ClientRoot)
 $ErrorActionPreference='Stop'

@@ -132,7 +132,7 @@ const AgentNodes=(()=>{
       note(a.active?'授权至 '+when(a.expires)+' · '+a.policy.roots.length+' 个目录，'+a.policy.adapters.length+' 项工具':'尚未开放本项目。配对完成后，仍须在设备端配置允许的目录和工具。')+
       v.roots.map(r=>row(r.label,r.modes.map(k=>k==='fixed'?'远端固定':'同步文件').join(' / ')+' · '+r.files.length+' 个允许路径',
         raw('清单',r))).join('')+
-      v.adapters.map(x=>row(x.name,(x.model||x.type)+' · '+x.version+' · '+x.timeout+' 秒',
+      v.adapters.map(x=>row(x.name,(x.terms==='role'?'按角色选择 · 目录中 '+x.catalog.length+' 个模型':x.model||x.type)+' · '+x.version+' · '+x.timeout+' 秒',
         (allow&&x.quota&&a.policy.adapters.includes(x.id)?btn('probe','重新探测',x.id):'')+raw('能力',x),
         tag(({tested:'已运行',connected:'已检查',configured:'待检查',unavailable:'不可用'})[x.status],x.status==='tested'))).join('')+
       title('远程终端 · '+(n.live?tunnel[meter.terminal]:'离线'),admin?btn('terminal','终端与文件',n.id):'')+

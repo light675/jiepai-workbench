@@ -5,7 +5,7 @@ const {open,read}=require('../../ops/oracle/tunnel.cjs');
 const {pairLocal,context}=require('../../ops/oracle/enroll.cjs');
 const [op,dir,lab,engine]=process.argv.slice(2);
 async function main(){
-  const named=op==='winapp'?'smoke-scope.json':['suspend','check-suspend','free','cleanup-free'].includes(op)?'free-scope.json':'scope.json';
+  const named=op==='roles'?'roles-scope.json':op==='winapp'?'smoke-scope.json':['suspend','check-suspend','free','cleanup-free'].includes(op)?'free-scope.json':'scope.json';
   const profile=read(dir),c=client(profile.ca),s=context(path.join(lab,named));
   const config=path.join(dir,'device/active.json');
   const nw=require(path.join(engine,'agent/node-worker.cjs'));

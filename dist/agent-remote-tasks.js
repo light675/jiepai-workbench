@@ -25,6 +25,7 @@ const AgentRemoteTasks=(()=>{
     return show('节点作业',title(r.title,btn('run','进入任务验收',r.id,'ag-primary')+btn('back','设备列表'))+
       pair([['运行状态',jobs[r.status]],['执行者',member(r.member)],['绑定',ways[p.strategy]],['设备',device?.name||'等待分配'],
         ['进程号',r.remote.pid||'无'],['已核实退出',r.remote.confirmed?'是':'尚未核实'],['设备代次',r.remote.epoch||'—'],['时限',when(p.deadline)]])+
+      (device?.roleSelected||p.options[0]?.roleSelected?note('角色选用的 OpenCode 模型 · '+(device||p.options[0]).model):'')+
       note(r.reason)+
       '<div class="co-line">'+(active(r)?btn('askJob','核对原作业')+(!r.needsStop?btn('cancelJob','停止并核对','','ag-danger'):''):'')+
       (r.retryable?btn('retryJob','核对后重派'):'')+(r.remote.receipt?btn('proof','下载已核验回执'):'')+'</div>'+
@@ -56,8 +57,11 @@ const AgentRemoteTasks=(()=>{
       return show('确认节点派工',title(snapshot.context.task.title)+
         pair([['范围',ways[p.strategy]],['截止',when(p.deadline)],['成员',member(p.member)],['候选数',p.options.length]])+
         note(p.transfer+'。'+p.returns)+note('当前判断 · '+selection.reason)+
-        p.options.map((x,i)=>row(x.name+' · '+x.node.slice(0,8),x.label+' · '+x.model+' · '+x.timeout+' 秒 · 授权至 '+when(x.expires),
+        p.options.map((x,i)=>row(x.name+' · '+x.node.slice(0,8),x.label+' · '+x.model+' · '+x.timeout+' 秒 · 授权至 '+when(x.expires)+
+          (x.terms==='paid'?' · 按量计费，单次封顶 '+x.cents+' 美分':x.terms==='included'?' · 已确认账号内含':''),
           h.tag(selection.trace[i]?.eligible?'当前可用':'需等待',selection.trace[i]?.eligible))).join('')+
+        (p.options.some(x=>x.roleSelected)?note('确认后将按角色所选模型发送任务和文件。额度不足或模型不可用时停止，不会自动换用其他模型。'):'')+
+        (selection.trace.some(x=>x.reasons?.length)?note([...new Set(selection.trace.flatMap(x=>x.reasons))].join('；')):'')+
         title('将交给设备的清单')+p.options[0].manifest.map(f=>row(f.name,f.size+' 字节 · '+f.sha256,h.tag(p.write.includes(f.name)?'修改副本':'只读'))).join('')+
         raw('委派目标、任务与计划依据',{task:snapshot.context,scope:p.context,goal:key.goal,acceptance:key.acceptance})+
         raw('调度与资源核对',selection.trace)+'<div class="co-line">'+btn('schedule','安排执行')+'</div>'+
@@ -121,14 +125,28 @@ const AgentRemoteTasks=(()=>{
         return route('nodePreview',{snapshot,request,preview,goal,acceptance,requestId:crypto.randomUUID()});
       });
     if(!form)return;
-    const f=form.elements,refreshFiles=()=>{
+    const f=form.elements;
+    function selectedModel(){
+      const tool=n.capabilities.adapters.find(x=>x.id===f.adapter.value),el=form.querySelector('#nd-role-model');
+      if(!el)return;
+      const chosen=m.roster.find(x=>x.id===f.who.value)?.effective?.models?.find(x=>
+        x.node===n.id&&x.channel==='opencode'&&x.status==='configured'&&(!n.roleQuotas?.[tool?.id]||x.quota===n.roleQuotas[tool.id]));
+      const found=chosen&&(tool?.catalog?.includes(chosen.name)||tool?.catalog?.includes(chosen.name.split('#')[0]));
+      el.textContent=tool?.terms!=='role'?'':chosen?'角色首选 · '+chosen.name+(found?'':' · 当前目录未找到，请重新探测'):
+        '请先在「团队成员」为该角色设置本工作端的 OpenCode 模型。';
+      el.hidden=!el.textContent;
+    }
+    const refreshFiles=()=>{
       const root=roots.find(x=>x.id===f.root.value),tool=n.capabilities.adapters.find(x=>x.id===f.adapter.value);
-      form.querySelector('#nd-files').innerHTML=(tool?note(tool.name+' · '+tool.version+' · '+tool.timeout+' 秒'+(tool.model?' · '+tool.model:'')):'')+
+      form.querySelector('#nd-files').innerHTML=(tool?note(tool.name+' · '+tool.version+' · '+tool.timeout+' 秒'+(tool.model&&tool.terms!=='role'?' · '+tool.model:'')):'')+
+        '<p id="nd-role-model" role="status" class="at-tip" hidden></p>'+
         (f.mode.value==='sync'?note('每份文件至多 96 KiB，总计至多 192 KiB。仅支持 UTF-8。可跳过无关文件。')+
           root.files.map((x,i)=>'<label>'+esc(x)+'<input type="file" name="file-'+i+'"></label>').join(''):
           note('固定工作区将读取设备已登记的完整清单，成功后回传所列原文。')+raw('固定清单',root.manifest,true))+
         (tool?.write?title('允许修改的副本文件')+root.write.map(n=>check('write',n,n,previous?.write.includes(n))).join(''):'');
+      selectedModel();
     };
+    f.who.onchange=selectedModel;
     const refreshRoot=()=>{
       const r=roots.find(x=>x.id===f.root.value);
       const list=n.capabilities.adapters.filter(x=>r.actions.includes(x.id)&&n.access.policy.adapters.includes(x.id));

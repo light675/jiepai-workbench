@@ -295,6 +295,14 @@ button.ag-person:hover,.ag-group.ag-btn:hover,.ag-node-job:is(button):hover{back
 #ag-team .at-wrap [data-team=avatar]{padding:3px;min-width:30px}
 .at-unit{border-top:1px solid var(--line);padding-top:13px;display:grid;gap:10px}
 .at-unit h3{font-size:13px;font-weight:600}
+.at-picker,.at-billing{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+.at-picker{padding:13px 15px;border:1px solid var(--line);border-radius:8px;background:var(--inset)}
+.at-picker h3{font-size:14px;font-weight:650}
+.at-picker :is(label,input[type=search],select),.at-billing label{min-width:0;max-width:100%}
+.at-picker :is(input,select):focus-visible,.at-billing input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.at-picker .at-tip,.at-billing .at-tip{font-size:12px}
+.at-billing:empty,#at-role-grants:empty{display:none}
+#ag-team .at-picker .ag-btn:disabled{cursor:not-allowed;opacity:.55}
 .at-tip{color:var(--muted)}
 .at-editor .at-danger{color:var(--rose)}
 .at-bottom{padding-top:12px;border-top:1px solid var(--line)}

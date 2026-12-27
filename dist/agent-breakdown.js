@@ -128,7 +128,7 @@ const AgentBreakdown=(()=>{
     }
     return show('本机资源与预检',title(info.label,btn('team','团队与资源'))+
       note('核实程序、账号和已配置模型。预检不会发送当前目标。总设计师应选只读资源，并配置相应节点和成员权限。')+
-      info.resources.map(r=>'<section class="co-entry">'+title(r.model,btn('probe','检查程序与模型',r.id))+
+      info.resources.map(r=>'<section class="co-entry">'+title(r.matches.find(x=>x.member===u.m.lead)?.name||(r.terms==='role'?'OpenCode · 按角色选择':r.model),btn('probe','检查程序与模型',r.id))+
         note(r.channel+' · '+r.id+' · '+(r.mode==='read'?'只读':'隔离改动')+' · '+(r.check?r.check.stage==='failed'?r.check.reason:'已预检 · '+u.when(r.check.at):'待检查'))+
         note(r.matches.some(x=>x.member===u.m.lead&&!x.reason)?'有匹配的总设计师':'总设计师尚未匹配，请检查团队配置')+'</section>').join('')+
       btn('lead','回到总设计师对话')+btn('revoke','撤销本机执行授权'),

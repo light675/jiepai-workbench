@@ -1,5 +1,5 @@
 'use strict';
-// Run as the worker account only. No user home, unrelated project or paid provider.
+// Run as the worker account only. A model is resolved by the hub from the saved role at dispatch.
 const fs=require('node:fs'),path=require('node:path');
 const base='/var/lib/jiepai-worker',root='/opt/jiepai';
 const draft=path.join(base,'grant.json');
@@ -9,9 +9,9 @@ const adapters=[
   {id:'contract',type:'check',name:'隔离样例核对',grade:'B',timeout:25,script:root+'/ops/contract.cjs'}
 ];
 if(model){
-  if(!/^opencode\/[a-z0-9.-]+-free$/.test(model))throw Error('Only explicit free resources');
-  adapters.push({id:'cloud-review',name:'免费模型只读核对',type:'opencode',grade:'B',timeout:150,resource:{
-    id:'cloud-review',channel:'opencode',mode:'read',exe:root+'/bin/opencode',terms:'free',model,
+  if(model!=='@role')throw Error('Use @role with the dedicated OpenCode account');
+  adapters.push({id:'cloud-review',name:'OpenCode · 角色选模',type:'opencode',grade:'B',timeout:150,resource:{
+    id:'cloud-review',channel:'opencode',mode:'read',exe:root+'/bin/opencode',terms:'role',model,
     provider:'OpenCode',alias:'甲骨文独立工作端',timeoutSec:150,endpoint:''}});
 }
 const grant={parallel:1,reconnect:true,telemetry:false,terminal:null,

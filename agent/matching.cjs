@@ -68,7 +68,7 @@ function choose(req,key,task,options,now=Date.now()){
 function fromJob(job,simulated=false){
   const {plan,resource,model}=job;
   return {model:plan.model,modelId:model.id,quota:plan.quota,node:plan.node,member:plan.member,seconds:Math.ceil(plan.timeoutMs/1000),
-    terms:resource.terms,simulated:!!simulated,tokens:null,cents:0};
+    terms:resource.terms,simulated:!!simulated,tokens:null,cents:resource.terms==='paid'?resource.cents:0};
 }
 function mock(actor,member,seconds,changes={}){
   return {model:'模拟器',modelId:'mock',node:'mock',quota:quotaId(actor,capacity.emulation),member,

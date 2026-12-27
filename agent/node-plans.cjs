@@ -8,18 +8,20 @@ const D=require('./nodes.cjs'),P=require('./node-packet.cjs'),W=require('./node-
 const matching=require('./matching.cjs'),Context=require('./context.cjs'),F=require('./workbox.cjs');
 const fields=[...R.names,'bindingId','expectedRevision','member','teamRevision','strategy','targets','mode','workspace','root','adapter','files',
   'write','difficulty','deadline','critical','previousId','priority'];
+const Roles=require('./role-models.cjs');
 const deny=()=>reject(403,'NODE_DENIED','请核对设备、账号、团队与工程授权。');
 function planOf(row){
   if(!row||hash(row.plan)!==row.proof)reject(409,'PLAN_CHANGED','节点快照已缺失或改变。');
   return JSON.parse(row.plan);
 }
 function available(req,key,id,cap,a,member,team,write){
-  const needs=['read',...a.type==='check'?['test']:[],...write.length?['write']:[],...a.terms&&a.terms!=='local'?['network']:[]];
+  const network=Roles.dynamic(a)&&member.grants.includes('inference')?'inference':'network';
+  const needs=['read',...a.type==='check'?['test']:[],...write.length?['write']:[],...a.terms&&a.terms!=='local'?[network]:[]];
   const quota=E.quotaId(req.actor,a.quota||{provider:'节点检查',alias:id});
   const base={modelId:a.id,quota,max:cap.parallel,timeout:a.timeout};
   if(!team.enabled){
     const grants=require('../dist/agent-roster.js').maximum(member.kind);
-    if(!needs.every(k=>grants.includes(k))||needs.includes('network'))deny();
+    if(!needs.every(k=>grants.includes(k))||needs.includes('network')||needs.includes('inference')||Roles.dynamic(a))deny();
     return base;
   }
   const rights=E.inspect(team.config,member,E.validate(team.config),req.actor);
@@ -29,7 +31,14 @@ function available(req,key,id,cap,a,member,team,write){
   base.timeout=Math.min(a.timeout,rights.limits.minutes*60);
   base.limit=rights.limits.tokens;
   if(a.model){
-    const model=rights.models.find(m=>m.node===id&&m.name===a.model&&m.channel===a.type&&m.quota===quota&&m.status==='configured');
+    const candidates=rights.models.filter(m=>m.node===id&&m.channel===a.type&&m.quota===quota&&m.status==='configured');
+    const model=Roles.dynamic(a)?candidates[0]:candidates.find(m=>m.name===a.model);
+    if(Roles.dynamic(a)){
+      if(!model)reject(403,'MODEL_DENIED','请先在「团队成员」为该角色指定这台设备的 OpenCode 模型。');
+      const saved=team.config.models.find(m=>m.id===model.id);
+      ensure(!saved.endpoint,'按角色选模使用执行端的 OpenCode 服务配置，请移除模型资源中的接口地址。');
+      Object.assign(base,Roles.select(saved,a.catalog,rights.limits),{roleSelected:true,quota:E.quotaId(req.actor,E.providerAccount(a.quota,saved.name))});
+    }
     if(!model)deny();
     base.modelId=model.id;base.max=Math.min(base.max,model.parallel);
   }
@@ -77,6 +86,8 @@ function build(req,key,submit){
   ensure(Array.isArray(f.files)&&(workspace==='sync'||!f.files.length));
   const sync=workspace==='sync'?P.upload(f.files):null;
   const options=targets.map(n=>target(req,key,n,f,team,member,sync)),first=options[0];
+  if(options.some(o=>o.roleSelected))ensure(options.every(o=>o.roleSelected&&o.model===first.model&&o.terms===first.terms),
+    '多个工作端的角色首选模型或计费方式不一致，请固定设备或统一配置。');
   ensure(options.every(o=>o.baseline===first.baseline&&o.type===first.type),'跨节点基准或适配器类型不一致，请缩小候选或重新同步。');
   const previous=f.previousId?R.run(db,actor,uuid(f.previousId)):null;
   if(previous){
@@ -120,7 +131,11 @@ function current(req,key,plan,item){
   const cap=JSON.parse(b.capabilities);
   if(item.policy!==cap.policy)return '本机授权已改变';
   const a=cap.adapters.find(x=>x.id===plan.adapter);
-  if(!a||!['connected','tested'].includes(a.status)||item.version!==a.version||item.model!==(a.model||a.name))return '工具已变化';
+  if(!a||!['connected','tested'].includes(a.status)||item.version!==a.version)return '工具已变化';
+  if(item.roleSelected){
+    if(!Roles.dynamic(a)||!Roles.listed(a.catalog,item.model))return '角色选择的模型已不在工作端目录';
+    if(T.state(db,key).revision!==plan.teamRevision)return '角色选择已变化，请重新预览';
+  }else if(item.model!==(a.model||a.name))return '工具已变化';
   const r=cap.roots.find(x=>x.id===plan.root);
   if(!r||!r.modes.includes(plan.workspace)||plan.workspace==='fixed'&&item.baseline!==r.digest)return '文件基准已变化';
   return '';
@@ -148,7 +163,7 @@ function select(req,key,plan,now=Date.now()){
     if(count>=item.max||m?.running?.length>=item.max)reasons.push('节点已有在途作业');
     return {model:item.model,modelId:item.modelId,node:item.node,quota:item.quota,member:plan.member,role:plan.role,terms:item.terms,
       seconds:item.timeout,local:false,grade:item.grade,load:Math.max(count,m?.running?.length||0)/item.max,simulated:false,
-      tokens:['check','inventory'].includes(item.type)?0:null,cents:0,reasons,
+      tokens:['check','inventory'].includes(item.type)?0:null,cents:item.cents??(item.terms==='paid'?null:0),reasons,
       metrics:{cpu:m?.load??null,memory:m?.freeMB??null,disk:m?.diskMB??null,power:m?.power||null}};
   });
   try{

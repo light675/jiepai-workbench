@@ -1,0 +1,100 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const Roles=require('../../agent/role-models.cjs'),CLI=require('../../agent/cli.cjs');
+const profile=require('../../agent/opencode-profile.cjs'),permit=require('../../agent/permit.cjs');
+const {tmp,service,delegation}=require('../../qa/lab.cjs'),{ready}=require('../../qa/ui-agent.cjs');
+const {configFixture,fixture}=require('../../qa/real-lab.cjs'),{wait}=require('../../qa/cli-workflow.cjs');
+const {scope}=require('../../qa/team.cjs'),{project}=require('../../qa/node-tasks.cjs');
+const R=require('../../dist/agent-roster.js');
+const one='opencode/first-free',two='openrouter/~deepseek/example:free',catalog=[one,two];
+const template=()=>({...fixture('opencode'),terms:'role',model:'@role'});
+test('角色选模 · 目录保留提供方、大小写、嵌套路径、空格和长标识，只接受一个模型参数',()=>{
+  const long='vendor/研发 模型/'+('A'.repeat(270)),list=Roles.parse([one,'',two,long,two,'invalid banner','-x/help'].join('\r\n'));
+  assert.deepEqual(list,[one,two,long]);
+  for(const s of ['@role','--model','x/../test','a/b#x#y','A//model','/root/file','opencode/test\n--help','A/abc;more','https://bad','x/model#'])assert.throws(()=>Roles.identifier(s));
+  for(const s of [one,two,long,long+'#fast']){
+    assert.equal(Roles.identifier(s),s);
+    const args=CLI.argsFor({channel:'opencode',model:s});
+    assert.equal(args[args.indexOf('--model')+1],s);
+  }
+  assert.throws(()=>permit.resource({...template(),endpoint:'https://example.invalid'}));
+  assert.throws(()=>permit.resource({...template(),model:two,terms:'free'}));
+  assert.ok(Roles.dynamic(permit.resource(template())));
+  assert.throws(()=>Roles.confirm({model:two,roleSelected:true},one),e=>e.reason==='MODEL_MISMATCH');
+});
+test('角色选模 · 目录缺失、未确认计费或预算过小均不得悄悄回退',()=>{
+  const model={name:two,channel:'opencode'};
+  assert.throws(()=>Roles.select(model,[one],{cents:100}),e=>e.code==='NO_MODEL');
+  assert.throws(()=>Roles.select(model,catalog,{cents:100}),e=>e.code==='TERMS');
+  assert.equal(Roles.select({...model,billing:{kind:'included'}},catalog,{cents:0}).terms,'included');
+  model.billing={kind:'metered',upperCents:15};
+  assert.throws(()=>Roles.select(model,catalog,{cents:10}),e=>e.code==='BUDGET');
+  assert.equal(Roles.select(model,catalog,{cents:15}).cents,15);
+  assert.equal(Roles.select({name:one},catalog,{cents:0}).terms,'free');
+  assert.equal(Roles.select({name:'opencode/big-pickle'},['opencode/big-pickle'],{cents:0}).terms,'free');
+});
+test('角色选模 · 按供应方过滤专用变量，拒绝运行参数和从工作区注入地址',()=>{
+  const env={},prefs={providers:{a:{env:{A_API_KEY:'test-only'}},b:{env:{B_API_KEY:'other-only'}}}};
+  profile.materialize(prefs,'a/model',env,{});
+  assert.deepEqual(env,{A_API_KEY:'test-only'});
+  assert.throws(()=>profile.materialize({providers:{a:{env:{NODE_OPTIONS:'-v'}}}},'a/model',{},{}));
+  assert.throws(()=>profile.materialize({providers:{a:{endpoint:'http://external.invalid',models:['x']}}},'a/x',{},{}));
+  assert.throws(()=>profile.materialize({localOnly:true,providers:{a:{endpoint:'https://external.invalid',models:['x']}}},'a/x',{},{}));
+  assert.throws(()=>profile.materialize({localOnly:true,providers:{a:{endpoint:'http://127.0.0.1:1/v1',models:['x']}}},'b/y',{},{}));
+});
+test('角色选模 · 本机两名成员共用执行许可，顺序不同，实际传入进程替身的 ID 与预览一致',async t=>{
+  const resource=template(),f=configFixture(t,'success',{resources:[resource]});
+  const item=f.config.models.find(x=>x.channel==='opencode');
+  item.name=one;
+  const other={...item,id:randomUUID(),name:two,billing:{kind:'included'}};
+  f.config.models.push(other);
+  f.writer.models=[other.id,item.id];f.lead.models=[item.id,other.id];
+  const received=[];
+  const driver=CLI.cli({fixture:(r,args)=>{
+    if(args[0]==='models')return ['-e','console.log('+JSON.stringify(catalog.join('\n'))+');console.error("ignored/provider")'];
+    if(args[0]==='run'&&args.includes('--model'))received.push(args[args.indexOf('--model')+1]);
+    return [path.join(__dirname,'../../qa/cli-fixture.cjs'),r.channel,'success',r.model,...args];
+  }});
+  const {call,origin}=await service(t,{env:f.env,driver}),s=scope();
+  await call('/teams',{...s,action:'save',config:f.config,expectedRevision:0});
+  await call('/execution/activate',{...s,code:f.code});
+  const probe=await call('/execution/probe',{...s,resource:resource.id});
+  assert.deepEqual(probe.catalog,catalog);
+  const binding=await call('/bindings',{...delegation(origin,ready()),...s,goal:'合成验证',acceptance:['核对结果']});
+  const get=async()=>(await call('/execution?'+new URLSearchParams(s))).resources[0];
+  const data=await get();
+  assert.equal(data.matches.find(x=>x.member===f.writer.id).name,two);
+  const fields={member:f.writer.id,resource:resource.id,model:other.id,bindingId:binding.bindingId,expectedRevision:binding.revision,teamRevision:1,checkId:probe.id};
+  assert.equal((await call('/execution/preview',{...fields,model:item.id},403)).error,'MODEL_DENIED');
+  const view=await call('/execution/preview',fields);
+  assert.equal(view.plan.model,two);assert.equal(view.plan.terms,'included');
+  const r=await call('/runs',{...fields,proof:view.proof,confirmed:true,mode:'stage',executor:'opencode',requestId:randomUUID()});
+  const result=await wait(call,r.id);
+  assert.equal(result.status,'succeeded',result.reason);assert.ok(result.artifact.fixture);
+  assert.deepEqual(received,[two]);assert.equal((await get()).check.id,probe.id);
+});
+test('角色选模 · 隔离主控按节点和角色首选冻结派工，旧预览与客户端改写被拒绝',async t=>{
+  const a=await project(t);
+  // Only the CLI catalogue is stubbed. No inference or real delivery is claimed here.
+  t.mock.method(CLI,'cli',()=>({probe:async()=>({version:'2.6.7',catalog})}));
+  const resource={...template(),mode:'read',binaryHash:'a'.repeat(64)};
+  const d=await a.device('隔离目录',{adapters:[{id:resource.id,name:'按角色选择',type:'opencode',grade:'B',timeout:resource.timeoutSec,resource}]});
+  const config=R.preset('lite'),member=config.members[1],grants=['read','network'];
+  const account={id:randomUUID(),provider:resource.provider,alias:resource.alias};
+  const items=catalog.map((name,i)=>({id:randomUUID(),channel:'opencode',node:d.id,name,endpoint:'',parallel:1,account:account.id,enabled:true,...i?{billing:{kind:'included'}}:{}}));
+  config.accounts.push(account);config.models.push(...items);config.nodes.push({...R.node('测试主机'),id:d.id,type:'remote',grants});
+  Object.assign(member,{nodes:[d.id],grants,models:items.map(x=>x.id)});
+  const save=revision=>a.post('/teams',{config,action:'save',expectedRevision:revision});
+  await save(0);
+  const work=await a.draft(d,{member:member.id,teamRevision:1,adapter:resource.id});
+  const p=await a.preview(work);
+  assert.equal(p.plan.options[0].model,one);assert.equal(p.selection.entry.model,one);
+  await a.preview({...work,roleModel:two},400);
+  member.models.reverse();await save(1);
+  await a.submit(work,p.proof,{},409);
+  const second=await a.preview({...work,teamRevision:2});
+  assert.equal(second.plan.options[0].model,two);assert.notEqual(second.proof,p.proof);
+  items[1].name='missing/model';await save(2);
+  assert.equal((await a.preview({...work,teamRevision:3},409)).error,'NO_MODEL');
+});

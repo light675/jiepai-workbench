@@ -5,6 +5,7 @@ const fixture=require('../coop.cjs'),P=require('../../agent/node-packet.cjs');
 const source='function sum(a,b) { return a + b; }';
 module.exports=async function job(input){
   const {op,c,s,lab,linux,until,list}=input;
+  if(op==='roles')return require('./roles.cjs')(input);
   if(op==='winapp')return require('./windows-smoke.cjs')(input);
   const post=(p,data={})=>c.api(p,{...s,...data});
   const get=(p,data={})=>c.api(p+'?'+new URLSearchParams({...s,...data}));

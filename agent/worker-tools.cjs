@@ -19,6 +19,7 @@ function resources(rule,meters,now=new Date()){
     rule.minDiskMB>0&&(meters.diskMB==null||meters.diskMB<rule.minDiskMB))reject(409,'RESOURCE','本机资源或时段不允许工作。');
 }
 const issue=reason=>Object.assign(new Error('节点操作中止'),{reason});
+const Roles=require('./role-models.cjs');
 const isModel=x=>['opencode','codex'].includes(x.type);
 function recipe(a){
   const bytes=privateFile(a.script,false,65536);
@@ -56,7 +57,7 @@ function authorized(cfg){
     ensure(modes.length&&(dir||!r.dir));
     if(dir){
       ensure(!F.inside(state,dir)&&!F.inside(dir,state)&&!F.inside(dir,path.resolve(__dirname,'..')));
-      for(const f of [cfg.keys,cfg.ca,...tools.map(a=>a.script||a.resource?.exe)].filter(Boolean))ensure(!F.inside(dir,f));
+      for(const f of [cfg.keys,cfg.ca,...tools.flatMap(a=>[a.script||a.resource?.exe,a.resource?.profileFile])].filter(Boolean))ensure(!F.inside(dir,f));
     }
     const files=W.list(r.files,F.pathName,48).sort();
     ensure(files.length);
@@ -77,7 +78,7 @@ function authorized(cfg){
       return base;
     }
     const r=a.resource,det=details.get(id);
-    return {...base,model:r.model,terms:r.terms,write:r.mode==='patch',version:det?.version||'待检查',
+    return {...base,...(Roles.dynamic(r)?{catalog:det?.catalog||[]}:{}),model:r.model,terms:r.terms,write:r.mode==='patch',version:det?.version||'待检查',
       status:det?.version?(det.tested?'tested':'connected'):det?'unavailable':'configured',
       quota:{alias:r.alias,provider:r.provider}};
   };
@@ -109,6 +110,11 @@ function authorized(cfg){
     resources(rules,meters);
     const root=roots.find(x=>x.id===r.id),program=tools.find(x=>x.id===a.id);
     const snapshot=sync||F.unchanged(root.dir,r.files,r.digest);
+    if(Roles.dynamic(a)){
+      // An authenticated hub can select only a current ID, never a provider URL or command.
+      const select={model:task.roleModel,terms:task.roleTerms,...task.upperCents?{cents:task.upperCents}:{}};
+      return {program:{...program,resource:Roles.resolve(program.resource,select)},root,snapshot,contract:{...a,model:task.roleModel}};
+    }
     return {program,root,snapshot,contract:a};
   }
   async function execute(task,id,meters,{signal,onPid,log}){
@@ -155,10 +161,11 @@ function authorized(cfg){
     const diff=F.collect(box,snapshot,output,task.write);
     verify();
     const after=F.unchanged(box.work,names,diff.digest);
-    if(isModel(program))details.get(program.id).tested=true;
+    if(isModel(program)&&!program.resource.roleSelected)details.get(program.id).tested=true;
     const simple=s=>s.files.map(({name,text})=>({name,text}));
     const result={output,diff,baseline:task.baseline,adapter:program.id,version:contract.version,run:task.id,
-      proof:P.seal([task.id,program.id,contract.version,task.baseline,output,diff]),code:0,stats:exit.stats||null,
+      ...(task.roleModel?{roleModel:task.roleModel}:{}),
+      proof:P.seal([task.id,program.id,contract.version,task.baseline,output,diff,...task.roleModel?[task.roleModel]:[]]),code:0,stats:exit.stats||null,
       reportedModel:exit.observedModel&&exit.observedModel===contract.model?exit.observedModel:null,elapsed:Date.now()-started,
       reads:simple(snapshot),after:simple(after)};
     ensure(Buffer.byteLength(stable(result))<=3000000,'回执过大。');
