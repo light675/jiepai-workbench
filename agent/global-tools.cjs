@@ -167,7 +167,9 @@ async function scan(req,data,selected,includeUpstream=false){
   const {store}=req,sources=tools(req);
   ensure(typeof includeUpstream==='boolean');
   let publicRequest;
-  const upstream=()=>publicRequest??=publicCatalog();
+  const upstream=()=>publicRequest??=(store.network&&process.platform==='linux'&&
+    process.env.JIEPAI_INTAKE_SOCKET==='/run/jiepai-intake.sock'?
+    require('./project-import.cjs').publicModels('/run/jiepai-intake.sock'):publicCatalog());
   ensure(Array.isArray(selected)&&selected.length<=64&&new Set(selected).size===selected.length&&
     selected.every(id=>sources.some(s=>s.id===id&&s.ready)||data.scans.some(s=>s.id===id)),'请重新核对 AI 工具。');
   if(busy.has(store))reject(409,'SCANNING','正在读取上游模型目录。');

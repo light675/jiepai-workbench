@@ -125,9 +125,17 @@ function publicReport(url,report){
   if(g.commits.length)ensure(g.commits[0].sha===g.head);
   return report;
 }
-async function servePublic(socket,checkout=clone){
+async function servePublic(socket,checkout=clone,models=()=>require('./global-tools.cjs').publicCatalog()){
   try{
     const request=await receive(socket,512,5000);
+    // The hub has no outbound Internet access. This operation takes no address,
+    // credentials, scope or project data. The helper uses its fixed public URL.
+    if(request?.kind==='public-models-v1'){
+      object(request,['kind']);
+      const catalog=await models();
+      socket.end(JSON.stringify({catalog})+'\n',()=>socket.destroy());
+      return;
+    }
     object(request,['url']);
     const url=github(request.url);
     ensure(request.url===url);
@@ -138,6 +146,17 @@ async function servePublic(socket,checkout=clone){
     });
     socket.end(JSON.stringify({url,report:publicReport(url,report)})+'\n',()=>socket.destroy());
   }catch{socket.end('{}\n',()=>socket.destroy());}
+}
+async function publicModels(address){
+  const socket=net.createConnection({path:address});
+  const reply=receive(socket,2*1024*1024+128,22000);
+  socket.write('{"kind":"public-models-v1"}\n');
+  const body=await reply.finally(()=>socket.destroy());
+  object(body,['catalog']);
+  ensure(Array.isArray(body.catalog)&&body.catalog.length&&body.catalog.length<=32768);
+  const catalog=require('./global-tools.cjs').clean(body.catalog,'opencode',true);
+  ensure(catalog.length===body.catalog.length);
+  return catalog;
 }
 async function publicCheckout(url,address){
   url=github(url);
@@ -304,7 +323,7 @@ function create({allowed=roots,picker=pick,checkout=clone,reader=require('./impo
     reject(404,'IMPORT_ROUTE','没有此工程操作。');
   };
 }
-module.exports={create,route:create(),github,fetchRow,clone,servePublic,publicCheckout};
+module.exports={create,route:create(),github,fetchRow,clone,servePublic,publicCheckout,publicModels};
 if(require.main===module&&process.platform==='linux'&&process.argv[2]==='--public-github'){
   servePublic(new net.Socket({fd:0,readable:true,writable:true,allowHalfOpen:true}));
 }

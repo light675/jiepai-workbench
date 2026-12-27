@@ -9,6 +9,25 @@ const S=require('../../agent/studio.cjs'),GT=require('../../agent/global-team.cj
 const I=require('../../agent/project-import.cjs');
 const net=require('node:net');
 
+test('公开模型目录 · 受限主控只发送固定操作，拒收外部指定的地址及无效模型',async t=>{
+  const a=fixture(t,{server:true});
+  const address=process.platform==='win32'?'\\\\.\\pipe\\catalog-'+randomUUID():path.join(a.mount,'catalog.sock');
+  let calls=0,items=['test/text-1'];
+  const server=net.createServer({allowHalfOpen:true},socket=>{
+    I.servePublic(socket,()=>assert.fail('不读取工程'),async()=>{calls++;return items;});
+  });
+  await new Promise((resolve,fail)=>server.once('error',fail).listen(address,resolve));
+  t.after(()=>server.close());
+  assert.deepEqual(await I.publicModels(address),items);
+  const socket=net.createConnection({path:address});
+  const end=new Promise((resolve,fail)=>socket.once('end',resolve).once('error',fail));
+  socket.resume();socket.write('{"kind":"public-models-v1","url":"https://example.invalid"}\n');
+  await end;assert.equal(calls,1);
+  items=['test/text-1','../invalid'];
+  await assert.rejects(I.publicModels(address));
+  assert.equal(calls,2);
+});
+
 test('工程来源 · 独立 GitHub 服务只收公开地址，限制收发，只返回校验过的工程摘要',{timeout:15000},async t=>{
   const a=fixture(t,{server:true});
   git(a.root,'init','-b','main');git(a.root,'add','main.py');git(a.root,'commit','-m','阶段一');
