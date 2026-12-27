@@ -10,10 +10,11 @@ const {messages}=require('./cli.cjs');
 const Roles=require('./role-models.cjs'),P=require('./permit.cjs');
 const {directory}=require('./opencode-profile.cjs');
 const busy=new WeakSet(),checks=new WeakMap();
-const title={codex:'Codex CLI',opencode:'OpenCode CLI',ollama:'Ollama'};
+const title={codex:'Codex CLI',opencode:'OpenCode CLI',ollama:'Ollama',agy:'Antigravity CLI (agy)'};
 function programs(){
   const win=process.platform==='win32';
   const dirs=(process.env.PATH||'').split(path.delimiter).map(s=>s.trim().replace(/^"|"$/g,'')).filter(s=>path.isAbsolute(s)&&!s.startsWith('\\\\'));
+  if(win&&path.isAbsolute(process.env.LOCALAPPDATA||''))dirs.push(path.join(process.env.LOCALAPPDATA,'agy','bin'));
   return Object.keys(title).filter(name=>dirs.some(dir=>{
     const bin=name+(win?'.exe':'');
     const options=[path.join(dir,bin)];
@@ -25,7 +26,8 @@ function clean(list,channel,publicList=false){
   const out=[];
   for(const v of list||[]){
     try{
-      if(channel==='codex'){if(!Roles.codexId(v))continue;}
+      if(channel==='agy'){if(!Roles.agyId(v))continue;}
+      else if(channel==='codex'){if(!Roles.codexId(v))continue;}
       else Roles.identifier(v);
       noCredentials(v);out.push(v);
     }catch{/* ignore malformed entries and CLI diagnostics */}
@@ -115,15 +117,17 @@ function tools(req){
     }catch{ready=false;why='程序或专用账号配置不可用。';}
     installed.delete(r.channel);
     if(localOnly)installed.delete('ollama');
-    const id=hash(stable(['local',cfg.policyHash,r.id]));
+    const id=toolId(cfg,r);
     result.push({id,nodeId:'local',nodeName:'本机',remote:false,adapter:r.id,channel:r.channel,
       provider:r.provider,account:r.alias,label:localOnly?'Ollama · OpenCode':title[r.channel],
-      localOnly,mode:r.mode,dynamic:Roles.dynamic(r)||Roles.codexRole(r),ready,live:ready,reason:why,
+      localOnly,mode:r.mode,dynamic:Roles.dynamic(r)||Roles.codexRole(r)||Roles.agyRole(r),ready,live:ready,reason:why,
       publicCatalog:r.id==='opencode-catalog'&&Roles.dynamic(r)&&!localOnly,
       fixed:r.model!=='@role'?r.model:''});
   }
+  if(cfg?.agyUnavailable)installed.add('agy');
   for(const name of installed)result.push({id:hash('unregistered/'+name),nodeId:'local',nodeName:'本机',
-    remote:false,channel:name,label:title[name],ready:false,live:false,account:'',reason});
+    remote:false,channel:name,label:title[name],ready:false,live:false,account:'',
+    reason:name==='agy'&&cfg?'请在本机重新核对 agy 安装位置和程序许可。':reason});
   return result;
 }
 function merged(req,data){
@@ -137,7 +141,14 @@ function merged(req,data){
   for(const old of data.scans)if(!list.some(s=>s.id===old.id))list.push({...old,available:[],selected:true,live:false,ready:false,reason:'工作端已移除或许可有变，请重新扫描。'});
   return list;
 }
-const configured=(cfg,s)=>cfg?.resources?.find(r=>r.id===s.adapter&&hash(stable(['local',cfg.policyHash,r.id]))===s.id);
+// The optional agy pin has its own lifetime. Its presence must not change any
+// of the existing source IDs or grant access to existing project directories.
+function toolId(cfg,r){
+  const key=['local',cfg.policyHash,r.id];
+  if(Roles.agyRole(r))key.push(r.exe,r.binaryHash);
+  return hash(stable(key));
+}
+const configured=(cfg,s)=>cfg?.resources?.find(r=>r.id===s.adapter&&toolId(cfg,r)===s.id);
 function details(req,source,fresh=false){
   const {local,store}=req;
   let pool=checks.get(store);
@@ -182,7 +193,8 @@ async function scan(req,data,selected,includeUpstream=false){
             outputs.set(row.id,await enrich(row,check,data.scans.find(x=>x.id===row.id),upstream));
           }catch(e){
             const prev=data.scans.find(x=>x.id===row.id);
-            const reason=e.code==='CHECK_WAIT'?'工作端正忙，请稍后刷新。':messages[e.reason]||'目录获取失败，检查程序和登录状态后重试。';
+            const reason=row.channel==='agy'&&e.reason==='CHANGE'?'agy 已更新，请在本机重新登记程序指纹后刷新目录。':
+              e.code==='CHECK_WAIT'?'工作端正忙，请稍后刷新。':messages[e.reason]||'目录获取失败，检查程序和登录状态后重试。';
             const retained=row.canPublic&&!row.publicCatalog?prev?.available||prev?.catalog:prev?.catalog;
             outputs.set(row.id,{...prev,...row,catalog:retained||[],at:prev?.at||0,version:prev?.version||'',reason});
           }
@@ -213,7 +225,7 @@ async function chat(req,key,memberId,source,team,modelId){
   if(check.fixture!==local.driver.fixture||check.stage!=='connected'||check.at<Date.now()-600000)
     reject(409,'PROBE_REQUIRED','请重新核对工具。');
   let resource=r;
-  if(Roles.dynamic(r)||Roles.codexRole(r)){
+  if(Roles.dynamic(r)||Roles.codexRole(r)||Roles.agyRole(r)){
     const pick=Roles.ordered({db:req.store.db,actor,member,account,candidates:[model],
       catalog:check.catalog,limits:rights.limits,localOnly:check.localOnly===true});
     resource=Roles.resolve(r,pick.selected);

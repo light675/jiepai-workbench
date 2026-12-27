@@ -13,7 +13,7 @@ const AgentRoster=(()=>{
   };
   const colors={gold:'金',blue:'蓝',green:'绿',purple:'紫',orange:'橙',cyan:'青',pink:'粉'};
   const rights={read:'读取',write:'写入副本',test:'运行测试',network:'联网',inference:'仅允许模型请求',coordinate:'协调派工'};
-  const channels={codex:'Codex CLI',opencode:'OpenCode CLI',openai:'OpenAI 兼容 API',anthropic:'Anthropic API',ollama:'Ollama 本地服务'};
+  const channels={codex:'Codex CLI',opencode:'OpenCode CLI',agy:'Antigravity CLI (agy)',openai:'OpenAI 兼容 API',anthropic:'Anthropic API',ollama:'Ollama 本地服务'};
   const tools={mcp:'MCP',skill:'Skill',program:'专用程序'};
   const templates={
     lite:['轻量开发','director','engineer','tester'],

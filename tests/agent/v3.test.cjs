@@ -59,13 +59,21 @@ test('V3-02 · 同账号跨节点和跨项目共用额度组，未采样不写�
 });
 test('V3-02 · 全部协议可登记，伪造可用、地址含凭据与非本地明文端点拒绝',async t=>{
   const {save,model,config}=await setup(t);
-  for(const channel of Object.keys(R.channels))config.models.push({...model,id:randomUUID(),channel,endpoint:'http://127.0.0.1:11434/v1'});
+  const baseline=config.models.length;
+  const channels=Object.keys(R.channels);
+  assert.ok(channels.includes('agy'));
+  for(const channel of channels)config.models.push({...model,id:randomUUID(),channel,endpoint:'http://127.0.0.1:11434/v1'});
+  const agy=config.models.find(m=>m.channel==='agy');
+  assert.equal((await save(config,0,422)).error,'ENDPOINT');
+  agy.endpoint='';
   for(const bad of ['http://demo.invalid','https://a:b@demo.invalid','https://demo.invalid/v1?key=demo','not a URL']){
     model.endpoint=bad;assert.equal((await save(config,0,422)).error,'ENDPOINT');
   }
   model.endpoint='';model.verified=true;await save(config,0,400);delete model.verified;
   config.members[0].persona='password=synthetic-only';await save(config,0,422);config.members[0].persona='';
-  assert.equal((await save(config)).config.models.length,7);
+  const saved=(await save(config)).config.models;
+  assert.equal(saved.length,baseline+channels.length);
+  assert.deepEqual([...new Set(saved.map(m=>m.channel))].sort(),channels.sort());
 });
 test('V3-03 · 模拟预检无真实授权，组合权限、停用工具与节点、并发和预算按小值计算',async t=>{
   const {save,call,s,config,writer,model,second,tool,other}=await setup(t);

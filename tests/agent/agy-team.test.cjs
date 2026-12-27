@@ -1,0 +1,147 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const {edge,service,storeFixture}=require('../../qa/lab.cjs'),{scope}=require('../../qa/team.cjs');
+const {isolated}=require('../../qa/global-team-lab.cjs'),{cli}=require('../../agent/cli.cjs');
+const GT=require('../../agent/global-team.cjs'),P=require('../../agent/permit.cjs');
+const {scope:keyOf}=require('../../agent/records.cjs'),{createLocal}=require('../../agent/local-runs.cjs');
+
+const models=['gemini-4-neon-high','claude-sonnet-5-5-medium'];
+test('agy · 独立登记可重复核对，更新需要重新确认，不覆盖旧许可或开放工作目录',t=>{
+  const f=workstation(t),dir=path.dirname(f.policyFile);
+  const {register}=require('../../ops/local/enable-agy.cjs');
+  const file=path.join(dir,'execution.json');
+  fs.copyFileSync(f.policyFile,file);
+  const original=fs.readFileSync(file),old=P.config(file,path.join(dir,'runtime'));
+  const run=mode=>register(file,f.exe,mode);
+  assert.equal(run('--check').registered,false);
+  assert.equal(fs.existsSync(path.join(dir,'agy.json')),false);
+  assert.equal(run('--enable').registered,true);
+  assert.equal(run('--enable').unchanged,true);
+  fs.appendFileSync(f.exe,'\n// CLI revision 2');
+  assert.equal(run('--check').registered,false);
+  assert.throws(()=>run('--enable'));
+  assert.equal(run('--renew').registered,true);
+  const next=P.config(file,path.join(dir,'runtime'));
+  assert.deepEqual(fs.readFileSync(file),original);
+  assert.deepEqual(next,old);
+  assert.equal(next.resources.some(r=>r.channel==='agy'),false);
+  assert.equal(P.agyCompanion(file,next,path.join(dir,'runtime')).mode,'read');
+  fs.writeFileSync(path.join(dir,'agy.json'),JSON.stringify({version:1,exe:f.exe,binaryHash:P.binaryHash(f.exe),mode:'patch'}));
+  assert.throws(()=>P.agyCompanion(file,next,path.join(dir,'runtime')));
+  assert.deepEqual(P.config(file,path.join(dir,'runtime')),old);
+});
+function workstation(t){
+  // Only the Node process double runs. Never reissue or amend the original permit.
+  const f=isolated(t),permit=JSON.parse(fs.readFileSync(f.policyFile,'utf8'));
+  const exe=path.join(path.dirname(f.policyFile),process.platform==='win32'?'agy.exe':'agy');
+  fs.copyFileSync(permit.resources[0].exe,exe);fs.chmodSync(exe,0o700);
+  const sidecar=path.join(path.dirname(f.policyFile),'agy.json');
+  const enable=()=>fs.writeFileSync(sidecar,JSON.stringify({version:1,exe,binaryHash:P.binaryHash(exe)}),{mode:0o600,flag:'wx'});
+  const calls=[],ids=[...models];
+  const agy=cli({fixture:(_,args)=>{
+    calls.push(args[0]);
+    if(args.includes('--version'))return ['-e','console.log("1.6.4")'];
+    if(args.includes('--help'))return ['-e','console.log("--model --input-format --output-format --settings --no-server --disable-slash-commands --sandbox --mode --print --print-timeout stream-json models")'];
+    if(args.includes('models')){
+      const text=ids.map(id=>id+'\tModel name').join('\n');
+      return ['-e','console.error("diagnostic-only\\tDebug");console.log('+JSON.stringify(text)+')'];
+    }
+    throw Error('扫描和保存不能调用模型');
+  }});
+  const probe=f.driver.probe;
+  f.driver.probe=(r,...a)=>r.channel==='agy'?agy.probe(r,...a):probe(r,...a);
+  return {...f,ids,exe,enable,revoke:()=>fs.unlinkSync(sidecar),agyCalls:calls};
+}
+test('agy · 在 AI 工具确认目录后为角色添加多个候选，保存并应用到项目，不授权工作目录',async t=>{
+  const f=workstation(t);f.enable();
+  const app=await service(t,{env:f.env,driver:f.driver}),{tab}=await edge(t,app);
+  const page=await tab(),s=scope(),ui=page.locator('dialog.gt-window');
+  const click=async selector=>{
+    await ui.locator(selector).click();
+    await ui.locator('.gt-layout:not([inert])').waitFor({state:'attached',timeout:12000});
+    assert.equal(await ui.locator('.gt-error').count(),0,await ui.locator('.gt-note').innerText());
+  };
+  await page.evaluate(()=>GlobalTeam.open());
+  const source=ui.locator('.gt-source').filter({hasText:/Antigravity/i});
+  await source.locator('input[data-source]').check();
+  assert.equal(f.agyCalls.length,0);
+  await click('[data-gt=scan]');
+  assert.equal(f.agyCalls.filter(x=>x==='models').length,1);
+  await click('.gt-source:has-text("Antigravity") [data-gt=catalog]');
+  assert.match(await ui.locator('[data-picker] option:checked').innerText(),/Antigravity/i);
+  assert.deepEqual((await ui.locator('[data-match] option').evaluateAll(os=>os.map(o=>o.value))).sort(),[...models].sort());
+  for(const id of models){
+    await ui.locator('[data-match]').selectOption(id);
+    assert.equal(await ui.locator('[data-paid]').isVisible(),false);
+    await click('[data-gt=add-model]');
+  }
+  await click('[data-gt=save]');
+  await ui.locator('[data-gt=close]').click();
+  await page.evaluate(s=>GlobalTeam.open({scope:s}),s);
+  await ui.locator('[data-gt=apply]').click();
+  await ui.waitFor({state:'detached'});
+  const data=await page.evaluate(s=>AgentClient.request('/global-team?'+new URLSearchParams(s)),s);
+  const tool=data.scans.find(x=>x.channel==='agy'&&x.selected);
+  assert.deepEqual(data.roles.find(x=>x.kind==='director').models,models.map(name=>({tool:tool.id,name})));
+  assert.equal(data.project.enabled,true);assert.equal(data.project.workspace.authorized,false);
+  assert.equal(data.chat,false);
+  assert.deepEqual(fs.readdirSync(f.folder),[]);
+});
+test('agy · 纯文本按首选模型授权，拒绝虚构 ID、旧目录与已撤销的授权，不影响原有工具',async t=>{
+  const f=workstation(t),store=storeFixture(t),local=createLocal({store,driver:f.driver,policyFile:f.policyFile,flags:{real:true}});
+  t.after(()=>local.close());
+  const actor={source:'http://127.0.0.1:1',owner:randomUUID()},s=scope(),key=keyOf(actor,s),req={store,local,actor,body:s};
+  const post=(body,path='')=>GT.route({...req,method:'POST',body},'/global-team'+path);
+  const read=()=>GT.route({...req,method:'GET',url:new URL('http://localhost/')},'/global-team');
+  const oldTools=data=>data.scans.filter(x=>x.ready&&x.channel!=='agy').map(x=>x.id);
+  const original=await read(),ids=oldTools(original);
+  assert.equal(ids.length,2);assert.ok(!original.scans.some(x=>x.ready&&x.channel==='agy'));
+  f.enable();
+  const initial=await read();
+  assert.deepEqual(oldTools(initial),ids);
+  assert.equal(P.config(f.policyFile,store.folder).resources.some(x=>x.channel==='agy'),false);
+  const selected=initial.scans.filter(x=>x.ready).map(x=>x.id);
+  const scan=(expectedRevision,confirmed=true)=>post({expectedRevision,confirmed,selected},'/scan');
+  await assert.rejects(scan(0,false),{code:'INVALID'});assert.equal(f.agyCalls.length,0);
+  const {scans,roles,teams,defaultTeam}=await scan(0),source=scans.find(x=>x.channel==='agy'&&x.selected);
+  assert.deepEqual([...source.catalog].sort(),[...models].sort());
+  assert.equal(Object.hasOwn(source,'exe'),false);
+  assert.ok(!JSON.stringify(scans).includes(JSON.stringify(f.exe)));
+  const codex=scans.find(x=>x.channel==='codex'),open=scans.find(x=>x.channel==='opencode');
+  assert.deepEqual(codex.catalog,['codex-test']);assert.ok(open.catalog.includes('opencode/fixture-free'));
+  const cfg={roles,teams,defaultTeam,chat:false},save=expectedRevision=>post({expectedRevision,config:cfg});
+  const lead=roles.find(r=>r.kind==='director');
+  lead.models=[{tool:source.id,name:'unknown-model'}];
+  await assert.rejects(save(1),{code:'INVALID'});
+  lead.models=models.map(name=>({tool:source.id,name}));
+  const engineer=roles.find(r=>r.kind==='engineer');
+  engineer.models=[{tool:codex.id,name:codex.catalog[0]}];
+  await save(1);
+  const team=await post({...s,expectedRevision:2,expectedTeam:0,team:defaultTeam},'/apply');
+  const member=team.members.find(m=>m.kind==='director');
+  assert.deepEqual(member.effective.models.map(x=>x.name),models);
+  const authorize=()=>GT.chatAuth(req,key,member.id);
+  await assert.rejects(authorize(),{code:'CHAT_DENIED'});
+  cfg.chat=true;await save(2);
+  const auth=await authorize();
+  assert.equal(auth.resource.channel,'agy');assert.equal(auth.resource.model,models[0]);
+  assert.equal(auth.resource.roleSelected,true);assert.equal(auth.textOnly,true);
+  assert.deepEqual(auth.cfg.files,[]);assert.equal(GT.recheckChat(req,key,auth),true);
+  f.revoke();
+  const after=await read();
+  assert.deepEqual(oldTools(after),ids);assert.ok(!after.scans.some(x=>x.ready&&x.channel==='agy'));
+  assert.throws(()=>GT.recheckChat(req,key,auth),{code:'CHAT_CHANGED'});
+  await assert.rejects(authorize(),{code:'TEXT_ONLY'});
+  f.enable();
+  cfg.chat=false;await save(3);
+  assert.throws(()=>GT.recheckChat(req,key,auth),{code:'CHAT_CHANGED'});
+  cfg.chat=true;await save(4);
+  f.ids.shift();
+  const updated=await scan(5);
+  assert.deepEqual(updated.roles.find(r=>r.kind==='director').models,lead.models.slice(1));
+  assert.deepEqual(updated.roles.find(r=>r.kind==='engineer').models,engineer.models);
+  await assert.rejects(authorize(),{code:'CHAT_DENIED'});
+  await assert.rejects(save(6),{code:'INVALID'});
+  assert.deepEqual(fs.readdirSync(f.folder),[]);
+});

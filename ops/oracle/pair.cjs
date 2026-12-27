@@ -7,7 +7,7 @@ async function main(){
   if(!['Pair','Check','Inspect'].includes(op)||process.stdin.isTTY)throw Error();
   const engine=path.join(app,'support/app'),config=path.join(dir,'device/active.json'),profile=read(dir);
   const pack=require(path.join(engine,'agent/integrity.cjs')).check(engine);
-  if(pack.version!=='11.0.0')throw Error();
+  if(pack.version!=='11.0.1')throw Error();
   const {cfg,keys,ca}=require(path.join(engine,'agent/node-worker.cjs')).readOptions(config);
   if(cfg.origin!==ORIGIN||cfg.roots.length||cfg.adapters.length||cfg.terminal||cfg.telemetry||
     cfg.expires<=Date.now()||!profile.ca.equals(ca))throw Error();

@@ -2,6 +2,23 @@
 
 团队与资源在当前工作区统一维护。角色选择模型、工作端和工具，项目选择团队。获取模型目录无需创建项目，也无需授权读取项目文件。纯文本对话、工作目录访问和外部模型计费分别确认。
 
+## Antigravity CLI
+
+11.0.1 在已有本机独立工作区上支持 agy。先用同一个 Windows 账户安装并登录 Antigravity CLI，确认 `agy models` 能列出账号的模型。在源码根目录运行下列命令，将 `$config` 换成实际本机执行配置的绝对路径。已登记的机器直接从界面刷新即可。
+
+```powershell
+$config = 'D:\JiepaiPrivate\local\execution.json'
+$agy = (Get-Command agy.exe -CommandType Application | Select-Object -First 1).Source
+node ops/local/enable-agy.cjs --check $config $agy
+node ops/local/enable-agy.cjs --enable $config $agy
+```
+
+只在原配置旁登记 `agy.json`，包含版本号、程序绝对路径和 SHA-256。原执行许可、到期时间、已有工具 ID 和项目工作区授权不变。请不要把本机配置放入仓库。升级程序后先核对新程序来源，用 `--renew` 代替 `--enable` 重新登记，刷新后核对角色选择。要撤销可在停止任务后将 `agy.json` 移到私有备份目录。
+
+进入本地工作区，在「团队与资源 → AI 工具」保留已有勾选项，勾选 **Antigravity CLI (agy)**，确认并刷新目录。点击模型数量即可按角色选择，保存后应用到项目。账号额度与可用模型以上游为准。已测试 agy 1.6.4。未安装该工具的服务器不会显示本机通道。
+
+模型目录、角色分配和允许对话是不同操作。只在允许对话后使用首选模型，通过独立目录、严格权限和标准输入处理文本。对话内容会发送给所选服务，登录和历史记录由 agy 管理。此接入不授权 agy 直接操作项目文件或执行项目命令。
+
 ## 1. 准备程序和模型
 
 在源码根目录打开 PowerShell 7.2 或更高版本，使用日常运行节拍的 Windows 账户。准备 Node.js 24、OpenCode CLI 和 Ollama。OpenCode 2.6.7 已通过目录核验。需要 Codex 时再安装其命令行程序，并用当前 Windows 账户完成 ChatGPT 登录。

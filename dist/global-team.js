@@ -78,12 +78,13 @@ window.GlobalTeam=(()=>{
       return '<section class="gt-body"><div class="gt-headline"><h3>工作区工具</h3>'+btn('reload','重新检测')+'</div>'+
         '<p>选择工作端上的工具，一次确认后直接获取模型目录。此操作不发送项目内容，也不发起推理。</p>'+
         (rows||'<p class="gt-empty">还没有可用的工具。请检查当前工作端的 CLI 安装和登录状态，然后重新检测。</p>')+
+        (lib.scans.some(x=>x.channel==='agy'&&x.ready)?'<p>agy 使用本机 Antigravity 账号的额度，历史会话由 Antigravity 管理。</p>':'')+
         (lib.scans.some(s=>s.canPublic)?'<label class="gt-check"><input type="checkbox" data-upstream'+checked(lib.scans.some(s=>s.canPublic&&s.publicCatalog))+
           '>同时获取 models.dev 公开目录（由主控读取，仅用于已选择的 OpenCode 工作端）</label>':'')+
         '<div class="gt-actions">'+btn('scan',lib.scans.some(s=>s.selected)?'确认并刷新目录':'确认并获取模型','','gt-solid',!lib.scans.length)+
           btn('tab','为角色选模型','roles')+'</div>'+
         '<div class="gt-sub"><label class="gt-check"><input type="checkbox" data-chat'+checked(lib.chat)+'><b>允许角色使用所选模型对话</b></label>'+
-        '<p>适用于此工作区中已应用团队的项目。对话和相关上下文可自动发送给角色所选的服务，可能消耗订阅或产生已确认的费用。此项不授权访问项目目录。</p></div></section>';
+        '<p>本工作区已应用团队的项目会将对话和上下文发送给所选服务，可能消耗额度或产生已确认的费用。此项不授权访问项目目录。</p></div></section>';
     }
     function renderRoles(){
       const r=role(),sources=catalogues(),actions=Object.entries(lib.actions[kind]||{});

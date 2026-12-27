@@ -48,6 +48,7 @@ function providerAccount(account,name){
 function endpoint(x){
   string(x.endpoint,500,true);
   if(!x.endpoint)return;
+  if(x.channel==='agy')reject(422,'ENDPOINT','agy 使用本机登录，不接受自定义接口地址。');
   let url;
   try{url=new URL(x.endpoint);}catch{reject(422,'ENDPOINT','请填写完整服务地址。');}
   const local=['127.0.0.1','[::1]','localhost'].includes(url.hostname);

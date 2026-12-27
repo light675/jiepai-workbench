@@ -4,10 +4,12 @@ const {reject,ensure}=require('./contracts.cts');
 const {launch,alive}=require('./managed-process.cjs');
 const {executable}=require('./permit.cjs');
 const Roles=require('./role-models.cjs');
+const Agy=require('./agy.cjs');
 const {safeText}=require('./workbox.cjs');
 const {hash}=require('./database.cjs');
 const {stable}=require('../dist/project-access.js');
 const info={
+  agy:{name:'Antigravity CLI · agy',modes:['read'],session:'新建只读对话，由 Antigravity 管理历史',network:'已登录的 Antigravity 账号',pause:false,cancel:true,stream:'JSONL 事件'},
   codex:{name:'Codex CLI',modes:['read','patch'],session:'只读临时会话，需另授权才可由节拍修改副本',network:'已授权 ChatGPT 登录',pause:false,cancel:true,stream:'JSONL 事件'},
   opencode:{name:'OpenCode CLI',modes:['read','patch'],session:'独立归档会话，新开运行',network:'角色选择的 OpenCode 模型，按账号授权和预算运行',pause:false,cancel:true,stream:'JSONL 事件'}
 };
@@ -17,7 +19,7 @@ const messages={
   PROFILE:'请核对工作端 OpenCode 专用账号配置与文件权限。',LOGIN:'未登录或当前登录失效。请在节点使用 CLI 完成登录。',NO_MODEL:'所选模型不可用，请核对节点模型清单。',
   CAPABILITY:'当前版本缺少必要参数，已拒绝运行。',EXIT:'命令行程序异常退出。请检查节点状态。',
   INVALID_OUTPUT:'输出不符合约定或有未授权工具调用，没有生成可信产物。',UNCONFIRMED:'无法确认进程停止。请在节点核对，不要重复派发。',
-  QUOTA:'服务商限制了这次调用。请核对所选账号的额度和速率限制，未自动换模型。',MODEL_MISMATCH:'OpenCode 回报的模型与角色指定的模型不符，结果未采纳。',OFFLINE:'服务暂时无法连接。',TERMS:'本次受权范围不允许该类模型。',
+  QUOTA:'服务商限制了这次调用。请核对所选账号的额度和速率限制，未自动换模型。',MODEL_MISMATCH:'CLI 回报的模型与角色指定的模型不符，结果未采纳。',OFFLINE:'服务暂时无法连接。',TERMS:'本次受权范围不允许该类模型。',
   PERSIST_FAILED:'无法保存进程标识，已请求停止。',CHANGE:'CLI 已更新，须重新检查版本。'
 };
 function failure(code){return Object.assign(Error(messages[code]||messages.EXIT),{reason:code});}
@@ -32,14 +34,15 @@ function minimal(resource,privateDir,meta={}){
   const keep=/^(PATH|systemroot|windir|pathext|comspec|programfiles|programfiles\(x86\)|allusersprofile|programdata|processor_architecture|systemdrive|lang|LC_ALL|https?_proxy|no_proxy)$/i;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
   env.NO_COLOR='1';
-  const codex=resource.channel==='codex';
+  const codex=resource.channel==='codex',agy=resource.channel==='agy';
   for(const k of ['HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_STATE_HOME']){
-    if(codex&&['HOME','USERPROFILE','LOCALAPPDATA','APPDATA'].includes(k)){
+    if((codex||agy)&&['HOME','USERPROFILE','LOCALAPPDATA','APPDATA'].includes(k)){
       if(process.env[k])env[k]=process.env[k];
     }else{
       env[k]=path.join(privateDir,k);fs.mkdirSync(env[k],{recursive:true,mode:0o700});
     }
   }
+  if(agy)return env;
   if(codex){
     if(process.env.CODEX_HOME)env.CODEX_HOME=process.env.CODEX_HOME;
   }else{
@@ -64,7 +67,7 @@ function minimal(resource,privateDir,meta={}){
 const codexOptions=['exec','--ignore-user-config','--ignore-rules','--sandbox','read-only','--ephemeral','--skip-git-repo-check',
   '--web-search','disabled','--no-read-memories','--no-subagents','--reasoning-summary','none','--json','--color','never',
   ...['shell_tool','shell_snapshot','apps','plugins','hooks','memories','multi_agent','multi_agent_v2'].flatMap(k=>['--disable',k])];
-const argsFor=x=>x.channel==='codex'?[...codexOptions,'--model',x.model,'-']:
+const argsFor=x=>x.channel==='agy'?Agy.argsFor(x.model):x.channel==='codex'?[...codexOptions,'--model',x.model,'-']:
   ['run','--standalone','--archived','--format','json','--model',x.model,'--title','Jiepai isolated task'];
 function prompt(input,snapshot,write){
   const rule=write.length?
@@ -107,7 +110,8 @@ function metrics(x){
   return {input:n(x.input_tokens??x.input),output:n(x.output_tokens??x.output),
     cached:n(x.cached_input_tokens??x.cache?.read),reasoning:n(x.reasoning)};
 }
-function observer(channel,emit){
+function observer(channel,emit,expectedModel){
+  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse,classify,failure});
   let status='',end=false,stats=null,error='',observedModel=null,sessionRef=null,doneText='',count=0;
   function event(name,note){if(count++<140)emit({name,note});}
   function observe(line){
@@ -186,18 +190,22 @@ function cli({fixture=null}={}){
   }
   const mapped=(r,args)=>fake?fixture(r,args):args;
   async function probe(resource,dir,signal){
-    const x=spec(resource,dir),codex=resource.channel==='codex';
+    const x=spec(resource,dir),codex=resource.channel==='codex',agy=resource.channel==='agy';
     let catalog;
     const ask=(args,stdoutOnly=false)=>capture(x,mapped(resource,args),signal,stdoutOnly);
     const out=await ask(['--version']);
-    const version=(codex?/codex-cli\s+(\d+\.\d+\.\d+)/i:/opencode\s+v?(\d+\.\d+\.\d+)/i).exec(out)?.[1];
+    const version=(agy?/^(\d+\.\d+\.\d+)\s*$/m:codex?/codex-cli\s+(\d+\.\d+\.\d+)/i:/opencode\s+v?(\d+\.\d+\.\d+)/i).exec(out)?.[1];
     if(!version)throw failure('CAPABILITY');
-    const help=await ask([codex?'exec':'run','--help']);
-    const need=codex?['--json','--sandbox','read-only','--ephemeral','--ignore-user-config','--ignore-rules',
+    const help=await ask(agy?['--help']:[codex?'exec':'run','--help']);
+    const need=agy?Agy.features:codex?['--json','--sandbox','read-only','--ephemeral','--ignore-user-config','--ignore-rules',
       '--no-subagents','--no-read-memories','--web-search','--disable','--model','--reasoning-summary']:
       ['--standalone','--format','--model','--archived'];
     if(!need.every(k=>help.includes(k)))throw failure('CAPABILITY');
-    if(codex){
+    if(agy){
+      if(!Roles.agyRole(resource)||resource.mode!=='read'||resource.endpoint)throw failure('TERMS');
+      catalog=Agy.models(await ask(['models'],true));
+      if(!catalog.length||catalog.length>8192||Buffer.byteLength(JSON.stringify(catalog))>512*1024)throw failure('NO_MODEL');
+    }else if(codex){
       const login=await ask(['login','status']);
       if(!/Logged in using ChatGPT/i.test(login))throw failure('LOGIN');
       const raw=await ask(['debug','models'],true);
@@ -224,19 +232,23 @@ function cli({fixture=null}={}){
       }else if(!list.split(/\s+/).includes(resource.model))throw failure('NO_MODEL');
     }
     const st=fs.statSync(x.exe);
-    return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])),auth:codex?'ChatGPT':resource.terms==='local'?'本机服务':catalog?'OpenCode · 按角色选择':'免费资源',
+    return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])),auth:agy?'Antigravity':codex?'ChatGPT':resource.terms==='local'?'本机服务':catalog?'OpenCode · 按角色选择':'免费资源',
       ...(catalog?{catalog}:{}),...(catalog&&x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&!x.freeOnly&&x.env.OPENCODE_CONFIG_CONTENT?{localOnly:true}:{}),
       verified:false,fixture:fake};
   }
   function start({resource,version,dir,signal,input,onPid,emit,timeoutMs}){
-    if(Roles.dynamic(resource)||Roles.codexRole(resource)||resource.roleSelected&&
+    const agy=resource.channel==='agy';
+    if(agy){
+      if(resource.mode!=='read'||resource.terms!=='subscription'||resource.endpoint||!resource.roleSelected)throw failure('TERMS');
+      if(!Roles.agyId(resource.model)||!version.catalog?.includes(resource.model))throw failure('NO_MODEL');
+    }else if(Roles.dynamic(resource)||Roles.codexRole(resource)||resource.roleSelected&&
        (resource.channel==='codex'?(!Roles.codexId(resource.model)||!version.catalog?.includes(resource.model)):
         !Roles.listed(version.catalog,Roles.identifier(resource.model))))throw failure('NO_MODEL');
     const x=spec(resource,dir);
     const st=fs.statSync(x.exe);
     if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])))throw failure('CHANGE');
-    const reader=observer(resource.channel,emit);
-    const handle=launch({...x,args:mapped(resource,argsFor(resource)),stdin:input+'\n',signal,onPid,timeoutMs,onLine:reader.observe});
+    const reader=observer(resource.channel,emit,resource.model);
+    const handle=launch({...x,args:mapped(resource,argsFor(resource)),stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,onLine:reader.observe});
     return {cancel:handle.cancel,pid:handle.pid,done:handle.done.then(reader.result).then(exit=>{
       if(!exit.error&&resource.roleSelected){
         try{Roles.confirm(resource,exit.observedModel);}catch(e){return {...exit,error:e.reason};}

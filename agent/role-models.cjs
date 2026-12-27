@@ -4,6 +4,8 @@ const {object,string,choice,integer,ensure,reject,noCredentials}=require('./cont
 const marker='@role';
 const codexRole=r=>r.channel==='codex'&&r.terms==='subscription'&&r.model===marker;
 const codexId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(s)&&!s.includes('..');
+const agyRole=r=>r?.channel==='agy'&&r.terms==='subscription'&&r.model===marker;
+const agyId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(s)&&!s.includes('..');
 const dynamic=r=>r?.terms==='role'&&(r.type||r.channel)==='opencode'&&r.model===marker;
 const pattern=/^[A-Za-z0-9][A-Za-z0-9_.+-]*\/[\p{L}\p{N}_.+:@~ -]+(?:\/[\p{L}\p{N}_.+:@~ -]+)*(?:#[A-Za-z0-9_.+:@-]+)?$/u;
 function identifier(s){
@@ -65,6 +67,12 @@ function ordered({db,actor,member,account,candidates,catalog,limits,localOnly=fa
     return {item:m,selected,quota:quotaId(actor,providerAccount(account,m.name))};
   }
   if(!candidates.length)reject(403,'MODEL_DENIED','请先在团队中配置当前角色的模型。');
+  if(candidates[0].channel==='agy'){
+    const item=candidates[0];
+    if(!agyId(item.name)||!catalog.includes(item.name))reject(409,'NO_MODEL','当前 agy 账号未列出该模型，请刷新目录后重新选择。');
+    ensure(!item.endpoint&&!item.billing,'agy 使用工作端登录，不能覆盖接口或计费方式。');
+    return {item,quota:quotaId(actor,account),selected:{model:item.name,terms:'subscription'}};
+  }
   if(candidates[0].channel==='codex'){
     const item=candidates[0];
     if(!codexId(item.name)||!catalog.includes(item.name))reject(409,'NO_MODEL','本机 Codex 账号未列出该模型，请重新核对目录。');
@@ -89,13 +97,14 @@ function ordered({db,actor,member,account,candidates,catalog,limits,localOnly=fa
   return preferred;
 }
 function resolve(resource,selected){
-  ensure((dynamic(resource)||codexRole(resource))&&selected.model!==marker);
+  ensure((dynamic(resource)||codexRole(resource)||agyRole(resource))&&selected.model!==marker);
+  if(agyRole(resource))ensure(agyId(selected.model)&&selected.terms==='subscription'&&resource.mode==='read');
   return {...resource,...selected,roleSelected:true};
 }
 function confirm(resource,report){
   if(!resource.roleSelected||!report)return;
   const target=base(resource.model),short=target.slice(target.indexOf('/')+1);
   if(report!==resource.model&&report!==target&&report!==short&&report!==resource.model.slice(resource.model.indexOf('/')+1))
-    throw Object.assign(Error('OpenCode 回报的模型与角色选择不一致。'),{reason:'MODEL_MISMATCH'});
+    throw Object.assign(Error('工作端回报的模型与角色选择不一致。'),{reason:'MODEL_MISMATCH'});
 }
-module.exports={marker,dynamic,codexRole,codexId,identifier,free,listed,parse,declaration,select,ordered,resolve,confirm};
+module.exports={marker,dynamic,codexRole,codexId,agyRole,agyId,identifier,free,listed,parse,declaration,select,ordered,resolve,confirm};

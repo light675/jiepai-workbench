@@ -305,8 +305,10 @@ async function chatAuth(req,key,id){
 }
 function recheckChat(req,key,auth){
   const pick=selected(req,key,auth.m.id);
+  const cfg=req.local.policy.inventory();
   if(!pick||pick.source.id!==auth.tool||stable(pick.model)!==stable(auth.model)||
-    stable(auth.m)!==stable(pick.m)||auth.cfg.policyHash!==req.local.policy.inventory().policyHash||
+    stable(auth.m)!==stable(pick.m)||auth.cfg.policyHash!==cfg.policyHash||
+    pick.source.channel==='agy'&&!Tools.configured(cfg,pick.source)||
     auth.check.hostId&&!req.local.policy.liveHost(auth.check.hostId))
     reject(409,'CHAT_CHANGED','团队模型或文本对话权限已更新，请重新发送。');
   return true;

@@ -64,7 +64,8 @@ dialog.gt-window{
   display:grid;align-items:center;gap:12px;grid-template-columns:96px minmax(0,1fr) auto;
   padding:10px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;
 }
-.gt-window .gt-source{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 110px}
+.gt-window .gt-source{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 110px;padding:6px 0}
+.gt-window .gt-source label.gt-check{margin:1px 0}
 .gt-window .gt-choice{grid-template-columns:26px minmax(0,1fr) auto}
 .gt-window .gt-order{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:var(--tint);color:var(--accent);font-weight:600}
 .gt-window .gt-empty{padding:24px;background:var(--inset);border-radius:8px}

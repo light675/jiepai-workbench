@@ -8,7 +8,7 @@ const {state}=require('./teams.cjs');
 const {validate,inspect:effective}=require('./resource-policy.cjs');
 const Spaces=require('./local-spaces.cjs');
 const {directory}=require('./opencode-profile.cjs');
-const {config,match}=require('./permit.cjs');
+const {config,match,agyCompanion}=require('./permit.cjs');
 const Roles=require('./role-models.cjs');
 const {info,prompt,messages}=require('./cli.cjs');
 const files=require('./workbox.cjs');
@@ -253,6 +253,13 @@ function setup(store,flags,policyFile,driver){
     if(!flags.real)reject(403,'REAL_OFF','尚未配置工作端程序许可。');
     const cfg=config(policyFile,store.folder);
     if(!cfg.spaces)reject(403,'SPACE_SCOPE','全局扫描需要独立工作区程序许可。');
+    try{
+      const agy=agyCompanion(policyFile,cfg,store.folder);
+      if(agy)cfg.resources.push(agy);
+    }catch{
+      // A moved, malformed or expired optional installation never disables the other tools.
+      cfg.agyUnavailable=true;
+    }
     return cfg;
   }
   async function inspectTool(id,policyHash){
@@ -269,7 +276,9 @@ function setup(store,flags,policyFile,driver){
         if(!localHost.live(local.id))throw Object.assign(Error(),{reason:'OFFLINE'});
         Object.assign(details,{hostId:local.id,installedLocal:local.models});
       }
-      if(signal.signal.aborted||inventory().policyHash!==policyHash)deny();
+      const current=inventory();
+      if(signal.signal.aborted||current.policyHash!==policyHash||
+        !current.resources.some(r=>r.id===id&&fingerprint(r)===fingerprint(resource)))deny();
       return {...details,id:randomUUID(),at:Date.now(),stage:'connected'};
     }finally{
       clearTimeout(timer);probing.delete(p);

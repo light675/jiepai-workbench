@@ -21,7 +21,7 @@ function binaryHash(file){
 }
 function executable(file,channel,pin){
   if(!path.isAbsolute(string(file,1024))||/^\\\\/.test(file)||path.basename(file).toLowerCase()!==channel+(process.platform==='win32'?'.exe':''))
-    reject(422,'PROGRAM','只支持本机安装的 Codex 或 OpenCode 可执行文件。');
+    reject(422,'PROGRAM','请使用工作端已核对的 Codex、OpenCode 或 agy 可执行文件。');
   const abs=path.resolve(file);
   if(inside(root,abs)||!fs.existsSync(abs))reject(422,'NO_CLI','找不到批准的本机命令行程序。');
   const st=fs.lstatSync(abs);
@@ -113,8 +113,22 @@ function config(file,storage){
     reject(403,'BAD_PERMIT','本机授权文件无法读取，请核对后再启用。');
   }
 }
+// The optional Antigravity companion is consumed only by V11 text chat.
+// Never append it to config(), which also authorizes project workspaces.
+function agyCompanion(file,cfg,storage){
+  const pin=path.join(path.dirname(file),'agy.json');
+  if(!cfg.spaces||!fs.existsSync(pin))return null;
+  ensure(!cfg.resources.some(r=>r.id==='agy-read')&&regular(pin).size<=8192);
+  const value=JSON.parse(fs.readFileSync(pin,'utf8').replace(/^\uFEFF/,''));
+  object(value,['version','exe','binaryHash']);
+  ensure(value.version===1&&typeof value.binaryHash==='string'&&/^[0-9a-f]{64}$/.test(value.binaryHash));
+  const exe=executable(value.exe,'agy');
+  ensure(!inside(cfg.root,exe)&&!inside(storage,exe));
+  return {id:'agy-read',channel:'agy',provider:'Antigravity',alias:'本机 Antigravity',mode:'read',
+    terms:'subscription',model:'@role',timeoutSec:240,endpoint:'',exe,binaryHash:value.binaryHash};
+}
 function match(x,model,node,account){
-  return node.type==='local'&&node.enabled&&model.enabled&&model.channel===x.channel&&(Roles.dynamic(x)||Roles.codexRole(x)||model.name===x.model)&&
+  return node.type==='local'&&node.enabled&&model.enabled&&model.channel===x.channel&&(Roles.dynamic(x)||Roles.codexRole(x)||Roles.agyRole(x)||model.name===x.model)&&
     model.endpoint===x.endpoint&&normalize(account.provider)===normalize(x.provider)&&normalize(account.alias)===normalize(x.alias);
 }
 if(require.main===module){
@@ -134,4 +148,4 @@ if(require.main===module){
     process.exitCode=1;
   }
 }
-module.exports={executable,resource,validate,issue,config,match,binaryHash};
+module.exports={executable,resource,validate,issue,config,match,binaryHash,agyCompanion};
