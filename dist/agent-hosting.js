@@ -289,7 +289,7 @@ const AgentHosting=(()=>{
     if(hub){
       repaintLocation();
       const {kind,host}=locationState();
-      if(host)$('#save-status').textContent='托管主本 · r'+host.revision;
+      if(host)$('#save-status').textContent='已保存到甲骨文 · r'+host.revision;
       else if(!storageWarning)$('#save-status').textContent=kind==='example'?'本地示例 · 未保存':
         kind==='personal'?'已保存到本机':'托管待核对 · 只读';
       return;

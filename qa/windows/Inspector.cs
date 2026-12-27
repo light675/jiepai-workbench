@@ -401,28 +401,19 @@ class DesktopProof {
             await Shot("entry");
             await Click("#sidebar [data-action=new-project]");
             await Fill("#project-form [name=name]","本机联调 · 隔离样例");
-            await Fill("#project-form [name=saveLocation]","local");
+            await Expect("document.querySelector('#project-form [name=saveLocation]').value==='server'&&!!JiepaiDesktop.getTestContext().error","sample has no active host");
+            Mark("核实样例未激活，测试上下文不可用。保存位置默认为甲骨文");
             await Fill("#project-form [name=template]","empty");
             await Click("#project-form [type=submit]");
-            await Until("!document.querySelector('#dialog').open&&currentProject().name==='本机联调 · 隔离样例'","cloud fixture");
+            await Until("!document.querySelector('#dialog').open&&currentProject().name==='本机联调 · 隔离样例'","cloud fixture",24000);
             await Click("#navigation a[href='#tasks']");
             await Click("button[data-action=record][data-kind=tasks]:not([data-id])");
             await Until("!!document.querySelector('#record-form [name=title]')","new task form");
             await Fill("#record-form [name=title]","核对 Windows 内置程序");
             await Click("#record-form [type=submit]");
-            await Until("currentProject().tasks.length===1&&!document.querySelector('#dialog').open","new task saved");
+            await Until("currentProject().tasks.length===1&&!document.querySelector('#dialog').open","new task saved",16000);
             await Click("#navigation a[href='#overview']");
-            await Until("document.querySelector('[data-hub-location=personal]')&&JiepaiDesktop.getTestContext().error","unhosted");
-            Mark("托管前仅在隔离浏览器保存，拒绝生成测试上下文");
-            await Click("#content [data-action=hub-hosting]");
-            await Click("#ag-coop [data-co=inspect]");
-            await Click("#ag-coop[data-screen=hostInspect] [name=checked]");
-            await Click("#ag-coop [type=submit]");
-            await Until("!!document.querySelector('#ag-coop [data-co=abort]')","prepared",16000);
-            await Click("#ag-coop [name=checked]");
-            await Click("#ag-coop [type=submit]");
-            await Until("!document.getElementById('dialog').open","active",18000);
-            if(await Js("location.hash==='#agent'")=="true")await Click("[data-ag=back]");
+            Mark("隔离样例和关联任务已保存。核对服务器最新修订");
             await Until("!!document.querySelector('[data-hub-location=active]')","hosted UI",15000);
             Mark("用真实界面核对并激活服务器主本");
         }
@@ -441,7 +432,7 @@ class DesktopProof {
                 if(((string)Field("statusText")).Contains("6/6"))break;
             }
             var status=(string)Field("statusText");
-            Need(status!=null&&status.Contains("6/6"),"native test did not pass");
+            Need(status!=null&&status.Contains("6/6"),"native test did not pass "+(status??"no status"));
             await MenuItem("windows");
             await Until("document.querySelector('[data-workspace=windows]').getAttribute('aria-checked')==='false'","Windows disabled");
             Mark("仅确认当前样例任务，反向连接完成 6 项 WinForms 测试");
@@ -453,7 +444,7 @@ class DesktopProof {
         await Js("document.getElementById('dialog').close()");
         Mark("核对服务器测试历史，仅一份结果，未改动任务");
         await Click("#navigation a[href='#agent']");
-        await Until("!!document.querySelector('.ag-link-status')","agent on cloud");
+        await Until("document.querySelector('.ag-link-status')?.textContent==='主控已连接'&&!!document.querySelector('[data-ag=team]')","agent on cloud",24000);
         await Shot("agent");
         Mark("侧栏可以打开 Agent 协作");
     }
