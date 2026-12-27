@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>节拍 · 桌面版使用说明</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1b302e;--secondary:#526563;--border:#dce6e2;--mark:#08775d}
+body{margin:0 auto;padding:44px 28px 80px;background:var(--bg);color:var(--fg);max-width:820px;font:16px/1.9 "Segoe UI","Microsoft YaHei UI",sans-serif}
+header{display:flex;align-items:center;font-size:24px;gap:12px;font-weight:700}
+header i{background:#087963;border-radius:8px;display:flex;gap:4px;height:34px;width:34px;justify-content:center;align-items:center}
+i:before,i:after,i b{content:"";width:4px;height:10px;background:white;border-radius:4px;margin-top:6px}i b{height:19px;margin:0}i:after{height:12px;margin-top:0}
+header span{font-size:13px;color:var(--secondary);font-weight:500;margin-left:auto}
+h1{margin:36px 0 12px;font-size:clamp(26px,4vw,34px);letter-spacing:-.02em;line-height:1.4}
+h2{margin:38px 0 14px;font-size:21px;padding-top:20px;border-top:1px solid var(--border)}
+p{margin:10px 0}ol,ul{padding-inline-start:1.6em}li{margin:7px 0}
+code{font:15px/1.65 Consolas,monospace;overflow-wrap:anywhere}a{color:var(--mark);text-underline-offset:4px}
+footer,small{color:var(--secondary);font-size:14px}footer{border-top:1px solid var(--border);margin-top:36px;padding-top:18px}
+@media(prefers-color-scheme:dark){:root{--fg:#e5eeea;--secondary:#b7c7c2;--mark:#85dec0;--bg:#15211f;--border:#374943}}
+</style></head>
+<body>
+<header><i aria-hidden="true"><b></b></i>节拍<span>Windows 桌面版　10.1</span></header>
+<h1>双击节拍，直接进入工作空间</h1>
+<p>打开 <strong>节拍.exe</strong>，或双击桌面的「节拍」。左上角的「返回项目」可以回到项目概览和个人任务。再次双击会找回已打开的窗口。使用期间不需要保留命令行。</p>
+<p>在窗口标题栏上点右键，或在任务栏右侧的通知区域右键点击节拍图标，可以开始模拟演练、打开旧版工作区或查看本说明。图标也可能收在通知区域的上箭头里。</p>
+<h2>我要看之前的项目</h2>
+<p>桌面版使用单独的数据目录。第一次只看到 Atlas 示例是正常的。浏览器里的原项目仍保留在原来的端口和配置中。</p>
+<ol>
+<li><strong>原个人版</strong>仍用桌面的「节拍项目工作台（Edge）」进入，端口为 17641。</li>
+<li><strong>V10 协作版</strong>从桌面版标题栏右键选「使用旧版 Edge 数据」，用原来的 Edge 默认配置进入。系统托盘菜单也可选择 V10 演练版。若旧版服务已在运行，先正常退出旧服务。兼容入口不会接管其他程序。</li>
+<li>要将已有个人项目复制到桌面版，请先在原版「数据管理」里导出备份。若项目已托管，应从「协作」的「项目托管」中另行导出最新版本。右键桌面版标题栏，选择「导入与备份… → 导入备份」，核对项目名称后选<strong>添加为副本</strong>。也可从「返回项目 → 数据管理」进入。</li>
+</ol>
+<p>副本使用新标识，不会继承原有执行权限、模型会话或运行记录。原版和副本之后分别保存。请选择一个版本继续正式工作，保留原始备份。</p>
+<h2>关闭窗口和退出</h2>
+<ul>
+<li>空闲时点右上角 × 即退出，程序会自行关闭本机服务。若表单有未保存的修改，会提示核对。</li>
+<li>执行中或有待处理排程时，关闭窗口会保留后台工作。双击托盘图标返回。需要主动收起时点「收起到托盘」，或在托盘菜单勾选「关窗后保持后台运行」。</li>
+<li>要结束后台工作，先在运行监控中核对任务，等执行结束后在托盘图标上点右键，选择「退出节拍」。启用排程时请确认退出对下次执行的影响。</li>
+<li>旧版兼容入口关闭所有对应 Edge 工作区页面后，空闲服务稍后自动退出。若仍有其他同端口页面或执行任务，先回到托盘查看。</li>
+</ul>
+<h2>数据储存和权限</h2>
+<p>桌面正式版仅监听本机 17644，演练版使用 17645。分别在 <code>%LOCALAPPDATA%\Jiepai\Desktop\Main</code> 和 <code>%LOCALAPPDATA%\Jiepai\Desktop\Demo</code> 保存数据。<code>WebView</code> 保存个人工作区与设置，<code>Service</code> 保存运行库和托管记录。旧版 Edge 兼容入口沿用原端口 17642、17643 和原 V10 数据目录。</p>
+<p>默认不开启真实模型、工程写入或 QQ 通知。若已按<a href="support/app/开始使用.md">V10 使用说明</a>签发独立许可，可以在专用快捷方式的目标末尾按需添加 <code>--execution</code>、<code>--engineering</code> 或 <code>--oracle</code> 以及带双引号的许可文件绝对路径。不要写入密钥。演练模式拒绝真实许可。</p>
+<p>更换电脑或升级前备份个人项目、托管主本、服务数据库和工程文件。更新时退出节拍，完整解压到新目录。请勿把备份、密钥或修改后的文件放进程序目录。只删除程序目录和快捷方式会保留用户数据。</p>
+<h2>打不开时</h2>
+<p>请确认完整解压，保留 <code>support</code> 文件夹。需要 Windows 10 或 11 x64、.NET Framework 4.8 和微软 <a href="https://developer.microsoft.com/microsoft-edge/webview2/">WebView2 Evergreen 运行时</a>。端口冲突时不要强行结束其他进程。先检查是否已启动其他窗口或后台工作。</p>
+<footer>引擎采用已验收的节拍 V10　·　<a href="support/app/LICENSE">MIT</a>　·　<a href="support/WebView2-LICENSE.txt">WebView2 SDK 许可</a>　·　<a href="support/app/docs/第三方声明与评测.md">其他组件</a></footer>
+</body></html>

@@ -1,0 +1,226 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Jiepai {
+    internal sealed partial class DesktopWindow {
+        WebView2 view;
+        bool loaded,recovering,initializing,loaderConfigured,readingTheme;
+        Timer themeTimer;
+        int appliedTheme=-1;
+        uint inputStamp;
+        int downloads;
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
+        [StructLayout(LayoutKind.Sequential)]
+        struct LastInput { public uint size,time; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput input);
+        void RestoreContent(){
+            if(!opt.Legacy&&!loaded&&!initializing&&!recovering)InitializeBrowser();
+        }
+        void FocusContent(){if(view!=null&&loaded&&!view.IsDisposed)view.Focus();}
+        async void OpenDataManager(){
+            if(ended||closing||requesting||opt.Legacy)return;
+            ActivateExisting();
+            if(!loaded||!Alive(view))return;
+            try{
+                var core=view.CoreWebView2;
+                if(!SafePage(core.Source))return;
+                // Reuse the ordinary workspace review dialog and all its import safeguards.
+                // A native menu must never replace an open dialog or choose files silently.
+                await core.ExecuteScriptAsync("(()=>{if(document.querySelector('dialog[open]'))return;"+
+                    "if(location.hash==='#agent')document.querySelector('[data-ag=back]')?.click();"+
+                    "if(!document.querySelector('dialog[open]'))document.querySelector('#sidebar [data-action=settings]')?.click()})()");
+            }catch{
+                if(!ended&&!closing)Program.Error("请在「返回项目」后打开左侧「数据管理」。");
+            }
+        }
+        internal bool SafePage(string uri){
+            Uri u;
+            return Uri.TryCreate(uri,UriKind.Absolute,out u) && u.Scheme=="http" && u.Host=="127.0.0.1" &&
+                u.Port==opt.Port && u.AbsolutePath=="/" && u.Query.Length==0 && u.UserInfo.Length==0;
+        }
+        bool Alive(WebView2 current){
+            return !closing&&!ended&&view==current&&current!=null&&!current.IsDisposed;
+        }
+        async void InitializeBrowser(){
+            if(ended||closing||initializing)return;
+            initializing=true;
+            loaded=false;
+            if(view!=null){var old=view;view=null;Controls.Remove(old);old.Dispose();}
+            cover.Visible=true;cover.BringToFront();
+            WebView2 current=null;
+            try{
+                string folder=Path.Combine(opt.Data,"WebView");
+                Directory.CreateDirectory(folder);
+                if(!loaderConfigured){
+                    CoreWebView2Environment.SetLoaderDllFolderPath(Program.Bin);
+                    loaderConfigured=true;
+                }
+                var settings=new CoreWebView2EnvironmentOptions(null,"zh-CN",null,false);
+                settings.ExclusiveUserDataFolderAccess=true;
+                var environment=await CoreWebView2Environment.CreateAsync(null,folder,settings);
+                if(ended||closing)return;
+                if(!Path.GetFullPath(environment.UserDataFolder).TrimEnd('\\').Equals(Path.GetFullPath(folder).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Unexpected profile");
+                current=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=cover.BackColor,TabStop=true};
+                view=current;Controls.Add(current);cover.BringToFront();
+                await current.EnsureCoreWebView2Async(environment);
+                if(!Alive(current))return;
+                current.AllowExternalDrop=false;
+                var core=current.CoreWebView2;
+                var s=core.Settings;
+                s.IsStatusBarEnabled=false;
+                s.AreDevToolsEnabled=false;
+                s.AreHostObjectsAllowed=false;
+                s.IsWebMessageEnabled=false;
+                s.IsBuiltInErrorPageEnabled=false;
+                s.AreBrowserAcceleratorKeysEnabled=false;
+                s.IsSwipeNavigationEnabled=false;
+                s.IsPasswordAutosaveEnabled=false;
+                s.IsGeneralAutofillEnabled=false;
+                core.NavigationStarting+=(sender,e)=>{
+                    if(!SafePage(e.Uri)||!Alive(current))e.Cancel=true;
+                };
+                core.FrameNavigationStarting+=(sender,e)=>e.Cancel=true;
+                core.NewWindowRequested+=(sender,e)=>e.Handled=true;
+                core.PermissionRequested+=(sender,e)=>e.State=CoreWebView2PermissionState.Deny;
+                core.WindowCloseRequested+=(sender,e)=>Queue(()=>RequestExit(false,false));
+                core.DownloadStarting+=SaveDownload;
+                core.ProcessFailed+=(sender,e)=>{
+                    if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited||
+                       e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)
+                        Queue(()=>{if(Alive(current))BrowserError();});
+                };
+                core.NavigationCompleted+=async(sender,e)=>{
+                    if(!Alive(current))return;
+                    if(!e.IsSuccess){
+                        if(e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)Queue(BrowserError);
+                        return;
+                    }
+                    if(!SafePage(core.Source))return;
+                    try{
+                        var result=await core.ExecuteScriptAsync("!!(document.getElementById('content') && typeof syncRoute==='function' && typeof hasEdits==='function')");
+                        if(!Alive(current))return;
+                        if(result!="true"){Queue(BrowserError);return;}
+                        loaded=true;
+                        cover.Visible=false;
+                        FocusContent();
+                        WatchTheme();
+                        await SetTitleColor(core);
+                    }catch{
+                        if(Alive(current)&&!loaded)Queue(BrowserError);
+                    }
+                };
+                core.Navigate(opt.Address);
+            }catch(WebView2RuntimeNotFoundException){
+                if(!ended&&!closing)Abort("未检测到 Microsoft Edge WebView2 运行时。请按桌面版使用说明安装微软官方运行时，再重新打开节拍。");
+            }catch(Exception e){
+                if(ended||closing)return;
+                string code=e.HResult.ToString("X8");
+                Abort("无法打开桌面视图（"+code+"）。请检查 WebView2 运行时和本机数据目录。已有工作区会保留。");
+            }finally{initializing=false;}
+        }
+        void WatchTheme(){
+            if(themeTimer!=null)return;
+            // Keep the title bar in step with in-app appearance changes without a native web bridge.
+            // Do not query the page when the user is idle, working elsewhere or in tray mode.
+            themeTimer=new Timer {Interval=850};
+            themeTimer.Tick+=async(sender,e)=>{
+                if(ActiveForm!=this||WindowState==FormWindowState.Minimized||!Visible||!loaded||!Alive(view)||readingTheme)return;
+                var last=new LastInput {size=8};
+                if(!GetLastInputInfo(ref last)||last.time==inputStamp)return;
+                inputStamp=last.time;
+                try{await SetTitleColor(view.CoreWebView2);}catch(InvalidOperationException){}
+            };
+            themeTimer.Start();
+        }
+        async Task SetTitleColor(CoreWebView2 core){
+            if(readingTheme)return;
+            readingTheme=true;
+            try{
+                if(!loaded||!SafePage(core.Source))return;
+                int dark=(await core.ExecuteScriptAsync("document.documentElement.dataset.theme==='dark'"))=="true"?1:0;
+                if(!IsDisposed&&!closing&&dark!=appliedTheme){
+                    DwmSetWindowAttribute(Handle,20,ref dark,4);
+                    appliedTheme=dark;
+                }
+            }catch{ /* The system title bar still works without dark-theme support. */ }
+            finally{readingTheme=false;}
+        }
+        void BrowserError(){
+            if(recovering||closing||ended)return;
+            recovering=true;loaded=false;
+            bool retry=MessageBox.Show(this,"界面与本机服务的连接中断。已保存内容仍会保留。是否重新打开界面？",
+                opt.Title,MessageBoxButtons.RetryCancel,MessageBoxIcon.Warning)==DialogResult.Retry;
+            recovering=false;
+            if(retry)InitializeBrowser();
+            else{
+                if(view!=null){var failed=view;view=null;Controls.Remove(failed);failed.Dispose();}
+                RequestExit(false,false);
+            }
+        }
+        async Task<bool> MayLeave(){
+            if(downloads>0){
+                Program.Error("正在导出文件，请等保存完成后再退出。");return false;
+            }
+            if(!loaded||view==null||view.IsDisposed)return true;
+            try{
+                var core=view.CoreWebView2;
+                if(!SafePage(core.Source))return false;
+                var state=await core.ExecuteScriptAsync("typeof hasEdits==='function' && hasEdits()");
+                if(state=="false")return true;
+                if(!Visible)ActivateExisting();
+                return Confirm("表单仍有未保存的修改。要放弃修改并退出吗？");
+            }catch{
+                return ended||closing||Confirm("暂时无法核对未保存的表单。仍要退出吗？");
+            }
+        }
+
+        void SaveDownload(object sender,CoreWebView2DownloadStartingEventArgs e) {
+            var core=sender as CoreWebView2;
+            if(core==null||!SafePage(core.Source)||closing||requesting||
+                !e.DownloadOperation.Uri.StartsWith("blob:"+opt.Origin+"/",StringComparison.Ordinal)){
+                e.Handled=true;e.Cancel=true;return;
+            }
+            var deferral=e.GetDeferral();
+            downloads++;
+            Queue(()=>{
+                bool accepted=false;
+                try{
+                    e.Handled=true;
+                    string file=Path.GetFileName(e.ResultFilePath);
+                    using(var save=new SaveFileDialog()){
+                        save.Title="保存到电脑";
+                        save.FileName=file;
+                        save.CheckPathExists=true;save.OverwritePrompt=true;save.RestoreDirectory=true;
+                        save.Filter="所有文件 (*.*)|*.*";
+                        if(save.ShowDialog(this)!=DialogResult.OK)return;
+                        if(Program.IsUnder(Program.Root,save.FileName)||Program.IsUnder(opt.Data,save.FileName)){
+                            Program.Error("请把导出文件保存到文档或其他个人目录，避免放在应用和运行数据目录中。");return;
+                        }
+                        e.ResultFilePath=save.FileName;
+                        var job=e.DownloadOperation;
+                        bool done=false;
+                        job.StateChanged+=(src,ev)=>{
+                            if(done||job.State==CoreWebView2DownloadState.InProgress)return;
+                            done=true;downloads--;
+                            if(job.State!=CoreWebView2DownloadState.Completed&&!ended)
+                                Queue(()=>Program.Error("文件保存未完成。请检查磁盘空间和保存位置，再试一次。"));
+                        };
+                        accepted=true;
+                    }
+                }catch{Program.Error("无法创建导出文件。请检查文件名和目标目录。");}
+                finally{
+                    if(!accepted){e.Cancel=true;downloads--;}
+                    deferral.Complete();
+                }
+            });
+        }
+    }
+}

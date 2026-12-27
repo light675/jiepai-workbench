@@ -1,0 +1,79 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const {DatabaseSync}=require('node:sqlite');
+const {activity,config}=require('../../windows/host.cjs');
+const engine=require('../../agent/desktop.cjs');
+const dir=path.resolve(__dirname,'../../agent/migrations');
+const home=path.resolve(__dirname,'../../never-write-an-account');
+const probe=(mode,grants=[])=>config(mode,grants,home,engine);
+
+test('四个入口各用独立端口和存储位置，默认无模型、工程和外发许可',()=>{
+  for(const [mode,port,sub] of [['app',17644,'Desktop/Main/Service'],['demo',17645,'Desktop/Demo/Service'],['edge',17642,'Agent-17642'],['edge-demo',17643,'Demo-17643']]){
+    const {options,demo,edge}=probe(mode);
+    assert.equal(options.port,port);
+    assert.equal(!!options.demo,demo);
+    assert.equal(edge,mode.startsWith('edge'));
+    assert.equal(options.web,true);
+    if(process.platform==='win32'||!edge)assert.equal(options.dir,path.join(home,'Jiepai',sub));
+    const env=engine.environment(options);
+    assert.equal(env.JIEPAI_REAL,'0');
+    assert.equal(env.JIEPAI_SIMULATE,demo?'1':'0');
+    for(const key of ['JIEPAI_EXEC_CONFIG','JIEPAI_ENGINE_CONFIG','JIEPAI_ORACLE_CONFIG'])assert.equal(env[key],undefined);
+  }
+  assert.equal(fs.existsSync(home),false);
+});
+test('拒绝混用演练与许可、替换端口或数据根目录和重复许可',()=>{
+  for(const mode of [null,'__proto__','constructor','edge-live','web','', ['app']])assert.throws(()=>probe(mode));
+  for(const grant of ['--execution','--engineering','--oracle']){
+    for(const mode of ['demo','edge-demo'])assert.throws(()=>probe(mode,[grant,home]));
+    assert.throws(()=>probe('app',[grant,home,grant,home]));
+    assert.throws(()=>probe('app',[grant,'relative']));
+  }
+  for(const grants of [undefined,null,{},['--port','17641'],['--data-dir',home],['--demo'],['--execution',123],['--web','']])
+    assert.throws(()=>config('app',grants,home,engine));
+});
+test('关闭检查的查询适配 V10 十次迁移后的实际数据库',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const files=fs.readdirSync(dir).filter(name=>name.endsWith('.sql')).sort();
+  assert.equal(files.length,10);
+  for(const file of files)db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
+  const store={db},runtime={health:()=>({ready:true}),monitor:()=>require('../../agent/supervision.cjs').summary(store)};
+  assert.equal(activity({runtime},store,new Set()),'IDLE');
+  assert.equal(activity({runtime},store,new Set([1])),'SAVING');
+  for(const monitor of [{pending:1},{processes:[{alive:true}]},{processes:[{state:'stopping'}]}]){
+    assert.equal(activity({runtime:{...runtime,monitor:()=>monitor}},store,new Set()),'ACTIVE');
+  }
+});
+test('关闭规则分清正在执行、待调度、已暂停和已结束的记录',t=>{
+  // Narrow, in-memory state matrix for the shutdown predicate. No persistent fixtures.
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const runtime={health:()=>({ready:true}),monitor:()=>({pending:0})};
+  const status=()=>activity({runtime},{db},new Set());
+  const rows=[
+    ['runs','status',['running','pausing','stopping'],['queued'],['succeeded','paused','cancelled']],
+    ['notice_outbox','status',['sending'],['queued','retry'],['frozen','unknown','accepted']],
+    ['conversation_calls','state',['running','stopping'],[],['interrupted','failed']],
+    ['rules','state',[],['enabled'],['disabled','revoked','finished']],
+    ['rule_fires','state',[],['queued','waiting','running'],['skipped','done']],
+    ['project_cycles','state',[],['running'],['paused','ready']],
+    ['work_orders','state',[],['queued','waiting','claimable','assigned','blocked','running'],['proposed','decision']]
+  ];
+  for(const [table,column] of rows)db.exec('CREATE TABLE '+table+' ('+column+' TEXT,held INTEGER DEFAULT 0)');
+  for(const [table,column,live,later,done] of rows){
+    for(const [expected,values] of [['ACTIVE',live],['SCHEDULED',later],['IDLE',done]]){
+      for(const state of values){
+        db.prepare('INSERT INTO '+table+' ('+column+') VALUES (?)').run(state);
+        assert.equal(status(),expected,table+' '+state);
+        if(table==='work_orders'){
+          db.exec('UPDATE work_orders SET held=1');
+          assert.equal(status(),'IDLE');
+        }
+        db.exec('DELETE FROM '+table);
+      }
+    }
+  }
+});
