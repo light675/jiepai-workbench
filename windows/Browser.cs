@@ -42,7 +42,8 @@ namespace Jiepai {
         }
         internal bool SafePage(string uri){
             Uri u;
-            return Uri.TryCreate(uri,UriKind.Absolute,out u) && u.Scheme=="http" && u.Host=="127.0.0.1" &&
+            return (!opt.Cloud||CloudOriginOnly(uri)) && Uri.TryCreate(uri,UriKind.Absolute,out u) &&
+                u.Scheme==(opt.Cloud?"https":"http") && u.Host=="127.0.0.1" &&
                 u.Port==opt.Port && u.AbsolutePath=="/" && u.Query.Length==0 && u.UserInfo.Length==0;
         }
         bool Alive(WebView2 current){
@@ -50,6 +51,7 @@ namespace Jiepai {
         }
         async void InitializeBrowser(){
             if(ended||closing||initializing)return;
+            int epoch=serviceEpoch;
             initializing=true;
             loaded=false;
             if(view!=null){var old=view;view=null;Controls.Remove(old);old.Dispose();}
@@ -65,13 +67,14 @@ namespace Jiepai {
                 var settings=new CoreWebView2EnvironmentOptions(null,"zh-CN",null,false);
                 settings.ExclusiveUserDataFolderAccess=true;
                 var environment=await CoreWebView2Environment.CreateAsync(null,folder,settings);
-                if(ended||closing)return;
+                if(ended||closing||epoch!=serviceEpoch)return;
                 if(!Path.GetFullPath(environment.UserDataFolder).TrimEnd('\\').Equals(Path.GetFullPath(folder).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Unexpected profile");
                 current=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=cover.BackColor,TabStop=true};
                 view=current;Controls.Add(current);cover.BringToFront();
+                if(workspaceBar!=null)workspaceBar.SendToBack();
                 await current.EnsureCoreWebView2Async(environment);
-                if(!Alive(current))return;
+                if(!Alive(current)||epoch!=serviceEpoch)return;
                 current.AllowExternalDrop=false;
                 var core=current.CoreWebView2;
                 var s=core.Settings;
@@ -84,8 +87,12 @@ namespace Jiepai {
                 s.IsSwipeNavigationEnabled=false;
                 s.IsPasswordAutosaveEnabled=false;
                 s.IsGeneralAutofillEnabled=false;
+                if(opt.Cloud){
+                    await ConfigureCloudBrowser(core,epoch);
+                    if(!Alive(current)||epoch!=serviceEpoch)return;
+                }
                 core.NavigationStarting+=(sender,e)=>{
-                    if(!SafePage(e.Uri)||!Alive(current))e.Cancel=true;
+                    if(!SafePage(e.Uri)||!Alive(current)||epoch!=serviceEpoch)e.Cancel=true;
                 };
                 core.FrameNavigationStarting+=(sender,e)=>e.Cancel=true;
                 core.NewWindowRequested+=(sender,e)=>e.Handled=true;
@@ -95,33 +102,40 @@ namespace Jiepai {
                 core.ProcessFailed+=(sender,e)=>{
                     if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited||
                        e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)
-                        Queue(()=>{if(Alive(current))BrowserError();});
+                        Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});
                 };
                 core.NavigationCompleted+=async(sender,e)=>{
-                    if(!Alive(current))return;
+                    if(!Alive(current)||epoch!=serviceEpoch)return;
                     if(!e.IsSuccess){
-                        if(e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)Queue(BrowserError);
+                        if(e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)
+                            Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});
                         return;
                     }
                     if(!SafePage(core.Source))return;
+                    // A hash-only route change has no new HTTP response.
+                    if(opt.Cloud&&e.HttpStatusCode!=200&&!(loaded&&e.HttpStatusCode==0)){
+                        Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});return;
+                    }
                     try{
                         var result=await core.ExecuteScriptAsync("!!(document.getElementById('content') && typeof syncRoute==='function' && typeof hasEdits==='function')");
-                        if(!Alive(current))return;
-                        if(result!="true"){Queue(BrowserError);return;}
+                        if(!Alive(current)||epoch!=serviceEpoch)return;
+                        if(result!="true"){Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});return;}
                         loaded=true;
                         cover.Visible=false;
+                        WorkspaceLoaded();
                         FocusContent();
                         WatchTheme();
                         await SetTitleColor(core);
                     }catch{
-                        if(Alive(current)&&!loaded)Queue(BrowserError);
+                        if(!loaded)Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});
                     }
                 };
                 core.Navigate(opt.Address);
             }catch(WebView2RuntimeNotFoundException){
                 if(!ended&&!closing)Abort("未检测到 Microsoft Edge WebView2 运行时。请按桌面版使用说明安装微软官方运行时，再重新打开节拍。");
             }catch(Exception e){
-                if(ended||closing)return;
+                if(ended||closing||epoch!=serviceEpoch)return;
+                if(opt.Cloud){CloudOffline("无法验证甲骨文安全连接或打开桌面视图。");return;}
                 string code=e.HResult.ToString("X8");
                 Abort("无法打开桌面视图（"+code+"）。请检查 WebView2 运行时和本机数据目录。已有工作区会保留。");
             }finally{initializing=false;}
@@ -148,6 +162,7 @@ namespace Jiepai {
                 int dark=(await core.ExecuteScriptAsync("document.documentElement.dataset.theme==='dark'"))=="true"?1:0;
                 if(!IsDisposed&&!closing&&dark!=appliedTheme){
                     DwmSetWindowAttribute(Handle,20,ref dark,4);
+                    ApplyWorkspaceTheme(dark!=0);
                     appliedTheme=dark;
                 }
             }catch{ /* The system title bar still works without dark-theme support. */ }
@@ -155,6 +170,7 @@ namespace Jiepai {
         }
         void BrowserError(){
             if(recovering||closing||ended)return;
+            if(opt.Cloud){CloudOffline("无法载入甲骨文界面，请检查连接后重试。");return;}
             recovering=true;loaded=false;
             bool retry=MessageBox.Show(this,"界面与本机服务的连接中断。已保存内容仍会保留。是否重新打开界面？",
                 opt.Title,MessageBoxButtons.RetryCancel,MessageBoxIcon.Warning)==DialogResult.Retry;
@@ -165,20 +181,20 @@ namespace Jiepai {
                 RequestExit(false,false);
             }
         }
-        async Task<bool> MayLeave(){
+        async Task<bool> MayLeave(bool reconnect=false){
             if(downloads>0){
                 Program.Error("正在导出文件，请等保存完成后再退出。");return false;
             }
             if(!loaded||view==null||view.IsDisposed)return true;
             try{
                 var core=view.CoreWebView2;
-                if(!SafePage(core.Source))return false;
+                if(!SafePage(core.Source))throw new InvalidOperationException();
                 var state=await core.ExecuteScriptAsync("typeof hasEdits==='function' && hasEdits()");
                 if(state=="false")return true;
                 if(!Visible)ActivateExisting();
-                return Confirm("表单仍有未保存的修改。要放弃修改并退出吗？");
+                return Confirm(reconnect?"表单仍有未保存的修改。要放弃修改并重新连接吗？":"表单仍有未保存的修改。要放弃修改并退出吗？");
             }catch{
-                return ended||closing||Confirm("暂时无法核对未保存的表单。仍要退出吗？");
+                return ended||closing||Confirm(reconnect?"暂时无法核对未保存的表单。仍要重新连接吗？":"暂时无法核对未保存的表单。仍要退出吗？");
             }
         }
 
@@ -201,7 +217,8 @@ namespace Jiepai {
                         save.CheckPathExists=true;save.OverwritePrompt=true;save.RestoreDirectory=true;
                         save.Filter="所有文件 (*.*)|*.*";
                         if(save.ShowDialog(this)!=DialogResult.OK)return;
-                        if(Program.IsUnder(Program.Root,save.FileName)||Program.IsUnder(opt.Data,save.FileName)){
+                        if(Program.IsUnder(Program.Root,save.FileName)||Program.IsUnder(opt.Data,save.FileName)||
+                           (opt.Profile!=null&&Program.IsUnder(opt.Profile,save.FileName))){
                             Program.Error("请把导出文件保存到文档或其他个人目录，避免放在应用和运行数据目录中。");return;
                         }
                         e.ResultFilePath=save.FileName;

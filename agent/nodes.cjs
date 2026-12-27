@@ -282,6 +282,7 @@ function createNetwork(store,settings){
     const {actor,body:b,method}=req,{key}=project(req);owner(actor);
     if(actor.owner!==admin.owner||actor.source!==origin)refuse();
     if(method==='GET'&&path==='/nodes')return listing(key);
+    if(path==='/nodes/windows-test')return require('./windows-checks.cjs').route(req,key,settings,{clients,assertCurrent,audit,lifetime});
     if(method==='POST'&&path==='/nodes/probe'){
       if(settings.dispatch!==true)reject(409,'DISPATCH_OFF','主控已停发作业和探测。');
       return store.remoteProbes.probe(req,key);

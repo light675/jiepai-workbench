@@ -29,6 +29,19 @@ const AgentSpace=(()=>{
     store('jiepai-agent-sample',false);
     route('agent');
   }
+  function openHosting(){
+    if(!AgentClient.hub||!AgentClient.enabled||view!=='overview'||dialog.open)return;
+    if(protectedExample||storageWarning||!storedValue)return toast('请先保存或恢复当前项目，再进入项目托管。');
+    const id=state.selected;
+    // Use the existing cooperation screen, including its source checks and both confirmations.
+    enter();
+    queueMicrotask(()=>{
+      if(current&&!current.sample&&current.project.id===id&&view==='agent'&&!dialog.open){
+        current.fromHosting=true;
+        handle(current,'coop','hosting');
+      }
+    });
+  }
   function back(){
     const target=prior||read(returnKey);
     const valid=target.project===state.selected && Object.hasOwn(VIEWS,target.view) && target.view!=='agent';
@@ -136,7 +149,8 @@ const AgentSpace=(()=>{
       const [team,topics,orders,cycle]=await Promise.all([api('/teams/roster?'+query),api('/topics?'+query),api('/orders?'+query),api('/cycles/status?'+query)]);
       if(!valid())return;
       m.topics=topics.items;m.cooperation=orders;m.cycle=cycle;
-      if(orders.orders.some(o=>o.state==='waiting'&&o.reason.includes('前置快照')))
+      // Merely opening hosting from the overview must not forward a personal task snapshot.
+      if(!m.fromHosting&&orders.orders.some(o=>o.state==='waiting'&&o.reason.includes('前置快照')))
         AgentQueue.refreshPrerequisites(scope,orders,m.project).catch(()=>{});
       AgentTeam.apply(m,team);
       const channel=m.channel;
@@ -531,5 +545,5 @@ const AgentSpace=(()=>{
     if(!AgentClient.enabled)return '';
     return button('交给 Agent','delegate','agent','ghost ag-delegate','data-id="'+esc(task.id)+'" aria-label="交给 Agent · '+esc(task.title)+'"');
   }
-  return Object.freeze({landing,enter,capture,detach,link});
+  return Object.freeze({landing,enter,capture,detach,link,openHosting,isReplay:()=>!!current?.sample});
 })();

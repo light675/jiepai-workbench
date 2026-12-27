@@ -1,0 +1,11 @@
+[Unit]
+Description=Jiepai loopback-only Windows test relay
+
+[Socket]
+ListenStream=127.0.0.1:17647
+Accept=yes
+MaxConnections=3
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

@@ -30,7 +30,7 @@ const manifest=['开始使用.md','docs/自动化与通知.md','docs/验收与�
     'automation-policy.cjs','device-power.cjs','project-signals.cjs','rule-language.cjs','rule-evidence.cjs','rule-model.cjs','rule-scheduler.cjs',
     'recovery-fence.cjs','notice-content.cjs','notice-contract.cts','notice-simulator.cjs','notice-routes.cjs','notice-outbox.cjs','notice-delivery.cjs','notifications.cjs',
     'evaluation.cjs',
-    'desktop.cjs','integrity.cjs',
+    'desktop.cjs','integrity.cjs','windows-checks.cjs','hub-assets.cjs',
     'breakdowns.cjs',
     'delivery-proof.cjs',
     'oracle-remote.cjs','oracle-ssh.cjs','oracle-bot.cjs',

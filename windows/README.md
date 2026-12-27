@@ -1,60 +1,99 @@
-# 节拍 Windows 桌面客户端 10.1
+# 节拍 Windows 桌面客户端 10.2.0
 
-双击 `节拍.exe` 直接进入 V10 的 Agent 工作空间。使用「返回项目」切回个人工作台。程序为 x64 Windows GUI，普通账户可运行。Windows 目录版不安装服务，不设置登录启动，不改原 Edge 快捷方式。给使用者的说明见 [使用说明.html](使用说明.html)。
+完整解压后双击 `节拍.exe`，默认打开**本机项目概览**。从左侧「Agent 视图」进入协作。请保留同目录的 `support` 文件夹。[使用说明](使用说明.html)介绍项目迁移、备份和退出操作。
 
-## 版本与依赖
+桌面版支持 Windows 10/11 x64，需 .NET Framework 4.8 和 [WebView2 Evergreen 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。普通账户可直接使用，包内有 Node.js。甲骨文连接另需 Windows OpenSSH 客户端和已配对的私有配置目录，参见[甲骨文部署与配对](../ops/oracle/README.md)。
 
-客户端文件版本 `10.1.0.0`，协作引擎采用本地标签 `agent-v10` 的已验收 Windows x64 便携包，提交 `8f2ca124ae4a5c270bc4f3ef713228599e131554`。目录内的 `support/app` 保持该包的 216 项应用清单。开发分支只增加 `windows` 与 `qa/windows`。后续更新引擎要一并审核清单、数据库、常驻工作状态、接口、版本、校验值和迁移回归。
+## 启动与数据位置
 
-客户端使用 Windows 10/11 x64、.NET Framework 4.8、[Microsoft Edge WebView2 Evergreen 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。运行时由系统提供，便携包内含 Node 和三项 WebView2 SDK 二进制，不要求用户安装 Node、npm、.NET SDK 或 PowerShell 7。客户端自身采用 [MIT](../LICENSE)。压缩包另附 `support/WebView2-LICENSE.txt`、`support/app/LICENSE`、`support/app/docs/第三方声明与评测.md` 和引擎原有的依赖声明。发布校验用于发现文件变化，应用程序未使用发行者证书签名。
+| 启动参数 | 回环端口 | 打开的工作区 |
+| --- | --- | --- |
+| 无参数或 `--project` | 17644 | 本机项目概览，使用 `Desktop\Main` |
+| `--agent` | 17644 | 同一本机工作区，直接进入 Agent 视图 |
+| `--profile "C:\Jiepai\Connection"` | 17644 | 本机工作区，显示「本机 / 甲骨文」切换栏 |
+| `--cloud "C:\Jiepai\Connection"` | 17646 | 通过 SSH 隧道连接甲骨文，使用独立的 `Desktop\Oracle-<目录标识>` |
+| `--demo` | 17645 | 本机模拟演练，使用 `Desktop\Demo` |
+| `--edge` 或 `--edge --demo` | 17642 或 17643 | 旧版 Edge 默认配置，对应 `Agent-17642` 或 `Demo-17643` |
 
-## 构建
+表内数据目录相对 `%LOCALAPPDATA%\Jiepai`。本机正式与演练模式分别保存 `WebView` 和 `Service`。每种模式只开一个实例，再次启动会激活原窗口。无参数与 `--profile` 共用同一实例，变更启动参数前请先从托盘退出对应模式。
 
-在 Windows x64 通过 PowerShell 7.2 以上构建，使用系统 .NET Framework 的 C# 编译器。输入是已有的 `节拍-V10-Windows-x64.zip` 和 [NuGet Microsoft.Web.WebView2 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50)。引擎 SHA-256 为 `734D2DEC6CA64A09798E58185F2045C2767FF35B1326836C4D928AEE912B0DD8`。SDK SHA-512 和编译参数见 [Build.ps1](Build.ps1)。脚本验证输入文件、三个 DLL 的签名、生成程序的 PE 子系统和 V10 内容清单。只允许输出到新目录。重新编译的 Windows 文件指纹可能随编译时间和程序集标识改变。
+- `--cloud` 和 `--profile` 各接一个本机绝对目录路径，两者互斥，均不能搭配 `--edge` 或 `--demo`。`--project` 与 `--agent` 互斥。切换工作位置会打开或激活另一个窗口。
+- 甲骨文窗口校验 `https://127.0.0.1:17646` 的证书指纹，使用当前 Windows 用户的 DPAPI 解密登录信息。连接目录应单独保管，切勿随应用分发。断线后先复制尚未保存的内容，再点「重试甲骨文」。
+- 两个窗口分别保存项目列表。甲骨文窗口中新建的项目需经「项目托管」确认，看到「服务器 · 已托管」后，后续修改才会写入服务器。本机和甲骨文之间不会自动同步。迁移时先从原工作区或托管主本导出最新备份，再选择「添加为副本」。副本不继承执行权限和运行记录。
+- 默认不加载真实模型、工程写入或通知许可。本机正式模式可按需用 `--execution`、`--engineering`、`--oracle` 分别指定许可文件的绝对路径。`--oracle` 仅用于通知。请勿把密钥写入命令行。演练和甲骨文模式均拒绝这些本机许可。
 
-以下命令示例从源码根目录运行，示例路径按实际位置设置。
+## Windows 测试授权
+
+在甲骨文窗口中打开已托管项目，点「Windows 测试」，核对项目、选择任务，再点「确认测试」。需要有效的设备配对、测试许可和获准的样例指纹。测试权限缺失或过期时仍可使用项目界面。
+
+每次确认只允许在本机运行包内固定的 `WindowsSmoke.exe` 隔离样例，整次测试限时 40 秒，可中途取消。测试结束后关闭反向连接，结果回传到所选任务的「Windows 测试记录」。通过表示样例的六项检查通过，不代表实际应用已通过验收，也不会自动完成任务。实现见 [Cloud.cs](Cloud.cs) 和 [windows-test.cjs](../ops/oracle/windows-test.cjs)。
+
+## 从源码构建
+
+在 Windows x64 上准备 Git、PowerShell 7.2 或更高版本、Node.js 24 与 npm，以及系统 .NET Framework 的 x64 C# 编译器。从 Git 工作树根目录运行以下命令。示例将输入文件放在仓库同级的 `jiepai-build\inputs`，构建输出须使用仓库外尚不存在的目录。
+
+1. 下载 [V10 Windows x64 原始包](https://github.com/light675/jiepai-workbench/releases/download/agent-v10/Jiepai-V10-Windows-x64.zip)，保存为 `Jiepai-V10-Windows-x64.zip`。默认 SHA-256 为 `734D2DEC6CA64A09798E58185F2045C2767FF35B1326836C4D928AEE912B0DD8`。脚本只提取其中的 Node.js 24.16.0 和许可证，并分别核对指纹。
+2. 下载 [Microsoft.Web.WebView2 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50)，保存为 `microsoft.web.webview2.1.0.4402.50.nupkg`。[Build.ps1](Build.ps1) 会核对包的 SHA-512 与三个 DLL 的微软签名。
+3. 审核 [WindowsSmoke.cs](Smoke/WindowsSmoke.cs) 后，在新目录编译并运行样例自检。若已有获准的样例，直接使用该文件及事先核准的 SHA-256。重新编译可能改变指纹，构建、服务器授权和客户端应使用同一份样例。
 
 ```powershell
-$Engine = '../交付/节拍-V10-Windows-x64.zip'
-$Sdk = '../桌面版开发/依赖/microsoft.web.webview2.1.0.4402.50.nupkg'
-$App = '../桌面版开发/构建/节拍桌面版'
-./windows/Build.ps1 -EngineZip $Engine -WebViewPackage $Sdk -OutputDirectory $App
+$ErrorActionPreference = 'Stop'
+npm.cmd ci --ignore-scripts
+if ($LASTEXITCODE) { throw '依赖安装失败' }
+$base = Join-Path (Split-Path -Parent $PWD.Path) 'jiepai-build'
+$inputs = Join-Path $base 'inputs'
+$sample = (New-Item -ItemType Directory -Path (Join-Path $base 'smoke')).FullName
+$check = ./windows/Smoke/Build-Smoke.ps1 -Destination $sample
+if (!$check.passed) { throw '样例自检失败' }
+
+$build = @{
+    EngineZip      = Join-Path $inputs 'Jiepai-V10-Windows-x64.zip'
+    WebViewPackage = Join-Path $inputs 'microsoft.web.webview2.1.0.4402.50.nupkg'
+    SmokeExe       = Join-Path $sample 'WindowsSmoke.exe'
+    SmokeSha256    = $check.sha256
+}
 ```
 
-## 运行与维护
+正式发布需要干净的 Git 工作树。`-Commit` 必须与当前 `HEAD` 的完整 40 位提交号一致，构建所用源码须由 Git 跟踪。
 
-| 入口 | 本机端口 | 个人工作区与服务目录 |
-| --- | --- | --- |
-| 无参数 | 17644 | `Desktop\Main\WebView` 和 `Desktop\Main\Service` |
-| `--demo` | 17645 | `Desktop\Demo\WebView` 和 `Desktop\Demo\Service` |
-| `--edge` | 17642 | Edge Default，`Agent-17642` |
-| `--edge --demo` | 17643 | Edge Default，`Demo-17643` |
-| 原个人版 | 17641 | 保留原入口与浏览器配置，不由桌面服务启动 |
+```powershell
+$app = Join-Path $base 'release'
+./windows/Build.ps1 @build -OutputDirectory $app -Commit (git rev-parse HEAD)
+```
 
-目录均相对 `%LOCALAPPDATA%\Jiepai`。各模式独立互斥和激活，端口仅绑定 `127.0.0.1`。`--project` 首次启动进入项目概览。再次启动同模式会恢复已有窗口，不覆盖当前页面的编辑内容。应用不自动读取旧浏览器目录。跨来源应从原工作区或托管主本显式导出，再用「导入与备份…」预览、添加为副本，并核对名称与项目字段。原项目、权限、运行记录和备份请另外保管。副本不会同步后续编辑。
+提交前可改用以下命令验证工作树。快照记录当前 `HEAD` 作为基线，并在清单中标注 `snapshot` 为 `true`，仅用于隔离测试。
 
-- [Program.cs](Program.cs) 校验、单实例、参数和入口。默认不载入执行、工程、通知许可。仅正式模式支持显式的 `--execution`、`--engineering`、`--oracle` 加本机许可文件绝对路径。使用引擎既有审批流程，禁止把凭据写在命令行。
-- [LocalService.cs](LocalService.cs) 用 Windows [CreateProcess 的分离模式](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags) 启动随包 Node，继承句柄限于三个匿名管道端点。没有控制台或脚本启动器。只接收固定状态行，诊断流不显示在界面。
-- [host.cjs](host.cjs) 先验收应用清单，再调用引擎原有许可解析和本机服务。服务状态、退出和授权不对网页提供新的控制接口。仅兼容模式增加同源页面连接跟踪，最后一页离开约 5 秒且工作空闲时请求退出。主管道异常断开会等待正在执行和保存的操作收尾。计划工作和后台执行依赖节拍和电脑持续运行。
-- [DesktopWindow.cs](DesktopWindow.cs) 管理标题栏菜单、托盘、还原、关窗和意外退出。空闲退出，操作在途时保留在托盘，排程中的强制退出需要再次确认。窗口位置单独保存。系统关机、结束进程等可能中断工作，重开时需要核对运行监控。
-- [Browser.cs](Browser.cs) 在 [独立用户数据目录](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder) 里建立 WebView2。限制主页面导航，关闭原生对象、网页消息、调试入口和外部弹窗。导出由文件另存为窗口处理。只通过应用已有的数据管理界面导入。参见微软的 [WebView2 应用安全指南](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)。
-- 升级时先停止任务、备份历史数据并退出程序。使用全新目录，核对文件指纹后再切换快捷方式。回退可继续使用原 Edge 入口与原数据。卸载只需退出并移除所选应用目录和对应快捷方式，另存的数据目录保留。请勿用旧版数据库直接覆盖桌面库。
+```powershell
+$app = Join-Path $base 'snapshot'
+./windows/Build.ps1 @build -OutputDirectory $app -Snapshot
+```
+
+[打包脚本](../qa/pack-desktop.cjs) 按[发布清单](../qa/release.cjs)从当前源码组装 10.2.0 引擎，校验运行依赖并生成 `support/app/release-manifest.json`。可用 `-ManifestSha256` 核对这份新清单的预期指纹。`-EngineSha256` 用于指定另行核准的输入 ZIP 指纹，Node.js 和许可证的固定校验仍生效。
+
+构建结果以 JSON 输出，包含桌面程序版本 `10.2.0.0`、提交号及 `sha256`、`manifestSha256`、`smokeSha256`。发包时保留整个输出目录。程序内嵌组件清单，覆盖 WebView2、宿主、引擎校验入口、甲骨文辅助脚本和样例。启动时还会核对引擎文件清单。程序未用发行者证书签名，分发时请另行提供可信的校验值。
 
 ## 隔离验收
 
-先确认测试端口无人使用。脚本只接受 `桌面版开发\临时` 下的新目录，报告放在同级 `证据`。先在源码目录执行 `npm ci --ignore-scripts`，需要 Node.js 24 和本机 Edge。下面的名字每次复验须更换。所有测试使用专用账号目录或隔离浏览器，不读真实工作区，不调用真实模型或外发接口。
+以下命令沿用上面的 `$base` 和 `$app`，需要本机 Edge 和可交互的 Windows 桌面。先确认对应端口空闲。脚本要求测试路径包含 `桌面版开发\临时\`，报告前缀位于 `桌面版开发\证据\` 下。每次运行使用新目录和报告名。
 
 ```powershell
-$Base = (Resolve-Path '../桌面版开发').Path
-$env:JIEPAI_QA_ROOT = Join-Path $Base '临时'
+$qa = Join-Path $base '桌面版开发'
+$lab = Join-Path $qa '临时'
+$out = Join-Path $qa '证据'
+$null = New-Item -ItemType Directory -Force -Path $lab,$out
+$env:JIEPAI_QA_ROOT = $lab
+$run = [guid]::NewGuid().ToString('N')
 node --test qa/windows/host.test.cjs
 npm.cmd test
 foreach ($mode in 'app','demo','conflict','early','invalid') {
-    ./qa/windows/Window.ps1 -Folder $App -Lab "$Base/临时/run-$mode" -Mode $mode
+    ./qa/windows/Window.ps1 -Folder $app -Lab "$lab/$run-$mode" -Mode $mode
 }
-node qa/windows/legacy.cjs $App "$Base/临时/run-edge"
-./qa/windows/Inspect.ps1 -Folder $App -Lab "$Base/临时/run-ui" -Out "$Base/证据/run-ui" -LegacyFile "$Base/临时/run-edge/旧版普通-验收.json"
-./qa/windows/Inspect.ps1 -Folder $App -Lab "$Base/临时/run-busy" -Out "$Base/证据/run-busy" -Busy
+node qa/windows/legacy.cjs $app "$lab/$run-edge"
+./qa/windows/Inspect.ps1 -Folder $app -Lab "$lab/$run-ui" -Out "$out/$run-ui" -LegacyFile "$lab/$run-edge/旧版普通-验收.json"
+./qa/windows/Inspect.ps1 -Folder $app -Lab "$lab/$run-busy" -Out "$out/$run-busy" -Busy
 ```
 
-`Window.ps1` 检查原始 exe 的窗口、服务、进程、重复启动和关窗。可用 `-Link` 校验并解析成品快捷方式，再以临时账户环境启动目标。`tampered` 仅用于故意缺失或改动文件的额外副本。`Inspect.ps1` 在隔离包副本加载同一桌面程序集，自动操作真实界面及另存为对话框，并把备份字节交给文件输入控件。`-Busy` 只运行内置的 30 秒模拟委派。验证程序和报告均不打入桌面发布包。
+- [Window.ps1](../qa/windows/Window.ps1) 验证窗口、服务、重复启动和退出。`-Mode profile` 或 `-Mode cloud` 需另传 `-ProfilePath` 指向测试配置目录。`app`、`profile`、`cloud` 可加 `-Link` 核对快捷方式。`tampered` 仅用于验证刻意改动过的独立副本。
+- [Inspect.ps1](../qa/windows/Inspect.ps1) 在隔离副本中验收创建、导入与重开。`-Busy` 用于模拟委派。云端联调会实际创建并托管样例、确认测试并写入回执，**仅在获得明确授权后**使用专用测试环境，同时提供 `-CloudProfile` 和 `-ApproveIsolatedSample`，不得与 `-Busy` 或 `-LegacyFile` 混用。
+
+客户端采用 [MIT](../LICENSE) 许可。随包第三方声明见 `support/WebView2-LICENSE.txt`、`support/app/runtime/LICENSE` 和 `support/app/docs/第三方声明与评测.md`。

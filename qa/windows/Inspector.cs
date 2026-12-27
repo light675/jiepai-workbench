@@ -39,6 +39,23 @@ class DesktopProof {
         return b.ToString();
     }
     static void CheckModals(){
+        if(dialog=="winapp"){
+            Form own=null;
+            foreach(Form form in Application.OpenForms)if(form.Text=="Windows 测试"&&form.Visible){own=form;break;}
+            if(own!=null){
+                bool fixture=false,task=false,sample=false;
+                Button ok=null;
+                foreach(Control c in own.Controls){
+                    if(c.Text.Contains("本机联调 · 隔离样例"))fixture=true;
+                    if(c.Text.Contains("WindowsSmoke")&&c.Text.Contains("隔离样例"))sample=true;
+                    if(c is ComboBox&&((ComboBox)c).Items.Count==1&&c.Text.Contains("核对 Windows 内置程序"))task=true;
+                    if(c is Button&&c.Text=="确认测试")ok=(Button)c;
+                }
+                dialog="none";
+                if(fixture&&task&&sample&&ok!=null){approvedDialogs++;ok.PerformClick();}
+                else{failure=new Exception("不是隔离样例，拒绝测试");own.Close();}
+            }
+        }
         EnumThreadWindows(GetCurrentThreadId(),(h,data)=>{
             if(!IsWindowVisible(h)||Text(h,true)!="#32770")return true;
             string heading=Text(h);
@@ -126,11 +143,16 @@ class DesktopProof {
     }
     static async Task Body(){
         dynamic view=Field("view");core=view.CoreWebView2;
-        bool demo=stage=="busy";
+        bool demo=stage=="busy",cloud=stage.StartsWith("cloud");
         int port=demo?17645:17644;
-        Need(((string)core.Source)=="http://127.0.0.1:"+port+"/#agent","unexpected entry");
+        Need(((string)core.Source)==(cloud?"https://127.0.0.1:17646/#overview":"http://127.0.0.1:"+port+"/#overview"),"unexpected entry");
         Need(((string)core.Environment.UserDataFolder).StartsWith(user,StringComparison.OrdinalIgnoreCase),"profile is not isolated");
         Need(!core.Settings.IsWebMessageEnabled&&!core.Settings.AreHostObjectsAllowed&&!core.Settings.AreDevToolsEnabled,"host bridge must be disabled");
+        await Until("location.hash==='#overview'&&!!document.querySelector('#content .overview-grid')&&document.querySelector('#content h1')?.textContent===currentProject().name&&document.querySelector('#navigation a[href=\"#overview\"]')?.innerText.includes('项目概览')","overview");
+        if(stage=="create")await Shot("overview");
+        Mark("启动直接显示项目概览");
+        if(cloud){await Cloud();return;}
+        await Click("#navigation a[href='#agent']");
         await Until("document.querySelector('.ag-link-status')?.textContent==='"+(demo?"本机已连接":"本机执行关闭")+"'","ready");
         Mark("真实桌面版 WebView2 就绪 "+core.Environment.BrowserVersionString);
         if(stage=="reopen"){
@@ -196,6 +218,66 @@ class DesktopProof {
         Need(((string)core.Source).StartsWith("http://127.0.0.1:"+port+"/"),"unexpected navigation");
         Mark("阻止工作台切换到非应用页面");
     }
+    static async Task Cloud(){
+        Need(win.Text.Contains("甲骨文"),"workspace title");
+        await Expect("AgentClient.hub&&!!document.querySelector('meta[name=jiepai-hub]')&&!document.cookie.includes('__Host-jp-')","trusted login");
+        await Until("!!document.querySelector('[data-hub-location]')","hosting status");
+        Need(((ToolStripButton)Field("testButton")).Enabled,"test entry");
+        Mark("独立 HTTPS 主控登录，项目概览和辅助设备入口可用");
+        if(stage=="cloud"){
+            await Expect("localStorage.getItem(STORAGE_KEY)===null","not an isolated WebView");
+            await Shot("entry");
+            await Click("#sidebar [data-action=new-project]");
+            await Fill("#project-form [name=name]","本机联调 · 隔离样例");
+            await Fill("#project-form [name=template]","empty");
+            await Click("#project-form [type=submit]");
+            await Until("!document.querySelector('#dialog').open&&currentProject().name==='本机联调 · 隔离样例'","cloud fixture");
+            await Click("#navigation a[href='#tasks']");
+            await Click("button[data-action=record][data-kind=tasks]:not([data-id])");
+            await Until("!!document.querySelector('#record-form [name=title]')","new task form");
+            await Fill("#record-form [name=title]","核对 Windows 内置程序");
+            await Click("#record-form [type=submit]");
+            await Until("currentProject().tasks.length===1&&!document.querySelector('#dialog').open","new task saved");
+            await Click("#navigation a[href='#overview']");
+            await Until("document.querySelector('[data-hub-location=personal]')&&JiepaiDesktop.getTestContext().error","unhosted");
+            Mark("托管前仅在隔离浏览器保存，拒绝生成测试上下文");
+            await Click("#content [data-action=hub-hosting]");
+            await Click("#ag-coop [data-co=inspect]");
+            await Click("#ag-coop[data-screen=hostInspect] [name=checked]");
+            await Click("#ag-coop [type=submit]");
+            await Until("!!document.querySelector('#ag-coop [data-co=abort]')","prepared",16000);
+            await Click("#ag-coop [name=checked]");
+            await Click("#ag-coop [type=submit]");
+            await Until("!document.getElementById('dialog').open","active",18000);
+            if(await Js("location.hash==='#agent'")=="true")await Click("[data-ag=back]");
+            await Until("!!document.querySelector('[data-hub-location=active]')","hosted UI",15000);
+            Mark("用真实界面核对并激活服务器主本");
+        }
+        await Until("JiepaiDesktop.getTestContext()?.tasks?.length===1&&currentProject().name==='本机联调 · 隔离样例'&&currentProject().tasks[0].title==='核对 Windows 内置程序'","cloud host",15000);
+        if(stage=="cloud"){
+            await Shot("hosted");
+            dialog="winapp";
+            ((ToolStripButton)Field("testButton")).PerformClick();
+            for(int n=0;n<530;n++){
+                await Task.Delay(95);
+                if(failure!=null)throw failure;
+                if(approvedDialogs==1&&!(bool)Field("testing")&&!(bool)Field("choosing"))break;
+            }
+            var status=(ToolStripLabel)Field("workspaceStatus");
+            Need(approvedDialogs==1&&status.Text.Contains("6/6"),"native test "+status.Text);
+            Mark("仅确认当前样例任务，反向连接完成 6 项 WinForms 测试");
+        }
+        await Click("#content [data-action=windows-history]");
+        await Until("!!document.querySelector('#dialog .hs-history .hs-ok')","test receipt",14000);
+        await Expect("document.querySelectorAll('.hs-history li').length===1&&document.querySelector('.hs-history').innerText.includes('核对 Windows 内置程序')","history");
+        await Shot("receipt");
+        await Js("document.getElementById('dialog').close()");
+        Mark("核对服务器测试历史，仅一份结果，未改动任务");
+        await Click("#navigation a[href='#agent']");
+        await Until("!!document.querySelector('.ag-link-status')","agent on cloud");
+        await Shot("agent");
+        Mark("侧栏可以打开 Agent 协作");
+    }
     static async Task Demo(){
         // This fixture is the unmodified, bundled training example and has no real grants.
         string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"support","app","docs","ZTransfer-示例.json");
@@ -240,7 +322,11 @@ class DesktopProof {
     }
     static void Watch(object sender,EventArgs e){
         CheckModals();
-        if(clock.ElapsedMilliseconds>75000){
+        if(stage.StartsWith("cloud")&&win!=null&&!started&&(bool)Field("offline")){
+            failure=new Exception("cloud offline "+((ToolStripLabel)Field("workspaceStatus")).Text);
+            Application.ExitThread();return;
+        }
+        if(clock.ElapsedMilliseconds>(stage.StartsWith("cloud")?118000:75000)){
             if(failure==null)failure=new Exception("lab timed out");
             Application.ExitThread();return;
         }
@@ -255,7 +341,7 @@ class DesktopProof {
     static int Main(string[] args){
         stage=args[0];output=args[1];user=Environment.GetEnvironmentVariable("LOCALAPPDATA");
         Need(user.Contains(@"\桌面版开发\临时\")&&File.Exists(Path.Combine(user,"qa-scope")),"test profile missing");
-        Need(stage=="create"||stage=="reopen"||stage=="busy","unknown step");
+        Need(stage=="create"||stage=="reopen"||stage=="busy"||stage=="cloud"||stage=="cloud-reopen","unknown step");
         var app=Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"节拍.exe"));
         var entry=app.GetType("Jiepai.Program").GetMethod("Main",BindingFlags.Static|BindingFlags.NonPublic);
         tick=new System.Windows.Forms.Timer {Interval=85};
@@ -263,7 +349,7 @@ class DesktopProof {
         Application.Idle+=(s,e)=>{if(!tick.Enabled)tick.Start();};
         int result=-1;
         try{
-            result=(int)entry.Invoke(null,new object[]{stage=="busy"?new[]{"--demo"}:new string[0]});
+            result=(int)entry.Invoke(null,new object[]{stage.StartsWith("cloud")?new[]{"--cloud",args[2]}:stage=="busy"?new[]{"--demo"}:new string[0]});
         }catch(Exception e){failure=e.GetBaseException();}
         tick.Stop();tick.Dispose();
         var final=new {stage=stage,passed=passed&&failure==null&&result==0,events=events,elapsedMs=clock.ElapsedMilliseconds,

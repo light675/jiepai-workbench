@@ -205,6 +205,16 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
     ['切换前','核对当前项目的原始内容和未完成作业。原件留在本机，其他项目仍由原浏览器保存。'],
     ['托管中','个人界面与 Agent 共用一份主本。关闭标签页不影响服务。离线、修订不一致或来源待核对时，保留草稿并刷新。'],
     ['退回','先导出最新项目并重新选择该文件核对。附加依赖、任务运行和授权信息需单独保留。']];
+  if(AgentClient.hub){
+    SECTION_GUIDES['hub-project']=['项目数据位置','登录主控后，尚未托管的项目仍保存在这台电脑的当前浏览器中。',
+      ['开始托管','进入「项目托管」后，点「检查当前项目」才会把该项目内容发给服务器核对。请事先移除密码和密钥。'],
+      ['确认切换','核对项目和任务，备份并预备，再确认启用。服务器随后保存修改，本机仍保留切换前的原件。'],
+      ['待核对','切换中、断线或修订不一致时，请在原浏览器重新核对主本。其他项目不会一起迁移。']];
+    SECTION_GUIDES['windows-history']=['Windows 测试记录','这里仅展示当前托管项目的 Windows 隔离样例记录。',
+      ['发起测试','请在桌面工具栏选择当前任务，核对程序和授权后单独发起。查看记录不会发起测试。'],
+      ['如何解读','每次请求只显示最新状态。记录中的修订号对应发起时的项目，任务名称取自当前修订。'],
+      ['验收范围','通过只说明隔离样例的检查通过，不代表业务验收，也不会改变任务状态。']];
+  }
   SECTION_GUIDES['agent-coop']=['项目协作','只管理当前项目。独立运行数据与个人项目分开保存。',
     ['派工与依赖','先核对项目目录。附加前置须全部通过，母任务仍需在原项目手动确认。租约失联须先核对旧作业。'],
     ['指令与通知','抄送的有效要求会让旧结果待复核。只有指定的接收人能读取本会话附件。'],
@@ -249,6 +259,7 @@ function showSectionHelp(trigger) {
   help.scrollTop = 0;
 }
 function editorGuide(title) {
+  if (title==='Windows 测试记录') return 'windows-history';
   if (title==='项目进度记录') return 'journal';
   if (title.endsWith(' · 交付明细')) return 'progress';
   if (title==='定位任务' || title==='待排期任务') return 'gantt';
@@ -862,7 +873,8 @@ function overview(project,alerts,trend=trendModel(project,leafTasks(project))) {
     const items = project[kind];
     return '<div class="related-row"><button class="related-link" data-action="drill" data-kind="' + kind + '" data-filter="todo">' + icon(KINDS[kind].icon) + '未完成' + KINDS[kind].single + '<b>' + items.filter(t=>t.status!=='done').length + '</b>' + icon('chevron-right') + '</button>' + helpButton(kind) + '</div>';
   }).join('');
-  return heading + '<div class="overview-grid">' + summary + monthPanel(project) + focusList(project) +
+  const hosting = typeof AgentHosting!=='undefined' && AgentClient.hub ? AgentHosting.overview() : '';
+  return heading + hosting + '<div class="overview-grid">' + summary + monthPanel(project) + focusList(project) +
     '<div class="side-stack">' + rolePreview(project) + '<section class="panel related">' + summaryLinks +
     '<div class="related-row"><button class="related-link" data-action="alerts">' + icon('bell') + '风险提醒<b>' + alerts.length + '</b>' + icon('chevron-right') + '</button>' + helpButton('alerts') + '</div></section></div></div>';
 }
@@ -1960,6 +1972,8 @@ const actions = {
   roles: showRoles,
   'choose-role': ({role}) => chooseRole(role),
   delegate: ({id}) => AgentSpace.enter(id),
+  'hub-hosting': () => AgentSpace.openHosting(),
+  'windows-history': () => AgentHosting.history(),
   goto: ({view}) => route(view),
   focus: ({key}) => { filters.focus = key; render(); },
   month: ({offset}) => { calendarOffset = offset==='0' ? 0 : calendarOffset+Number(offset); render(); },

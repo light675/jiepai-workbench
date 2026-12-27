@@ -42,9 +42,11 @@ namespace Jiepai {
         [DllImport("kernel32.dll")]
         static extern bool CloseHandle(IntPtr handle);
 
-        static SafeWaitHandle Spawn(IntPtr input,IntPtr output,IntPtr error){
+        static SafeWaitHandle Spawn(Options opt,IntPtr input,IntPtr output,IntPtr error){
             string file=Path.Combine(Program.Bin,"app","runtime","node.exe");
-            var cmd=new StringBuilder("\""+file+"\" \""+Path.Combine(Program.Bin,"host.cjs")+"\"");
+            string entry=opt.Cloud ? Path.Combine(Program.Bin,"oracle","desktop-main.cjs") : Path.Combine(Program.Bin,"host.cjs");
+            var cmd=new StringBuilder("\""+file+"\" \""+entry+"\"");
+            if(opt.Cloud)cmd.Append(" \"").Append(opt.Profile).Append("\"");
             var info=new StartupInfoEx {size=Marshal.SizeOf(typeof(StartupInfoEx)),flags=UseStdHandles|UseShowWindow,
                 input=input,output=output,error=error,show=0};
             IntPtr bytes=IntPtr.Zero,handles=IntPtr.Zero;
@@ -71,19 +73,20 @@ namespace Jiepai {
             }
         }
 
-        public static StreamWriter Start(Action<string> signal,Action closed){
+        public static StreamWriter Start(Options opt,Action<string> signal,Action closed){
             AnonymousPipeServerStream input=null,output=null,error=null;
             SafeWaitHandle process=null;
             try{
                 input=new AnonymousPipeServerStream(PipeDirection.Out,HandleInheritability.Inheritable);
                 output=new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
                 error=new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
-                process=Spawn(input.ClientSafePipeHandle.DangerousGetHandle(),
+                process=Spawn(opt,input.ClientSafePipeHandle.DangerousGetHandle(),
                     output.ClientSafePipeHandle.DangerousGetHandle(),error.ClientSafePipeHandle.DangerousGetHandle());
                 input.DisposeLocalCopyOfClientHandle();
                 output.DisposeLocalCopyOfClientHandle();
                 error.DisposeLocalCopyOfClientHandle();
                 var writer=new StreamWriter(input,new UTF8Encoding(false)){AutoFlush=true};
+                if(opt.Cloud)writer.NewLine="\n";
                 Task.Run(()=>{
                     using(error)try{error.CopyTo(Stream.Null);}catch(IOException){}
                 });

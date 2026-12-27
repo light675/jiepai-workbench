@@ -48,13 +48,19 @@ function inventory(cfg){
   return W.capabilities({name:cfg.name,version:process.versions.node,arch:process.arch,os:process.platform,parallel:cfg.parallel,roots:[],adapters:[],
     expires:cfg.expires,policy:W.digest(stable([cfg.name,cfg.expires,cfg.parallel,status])),terminal:status});
 }
-function meters(dir){
-  let cpu;
+function meters(dir,{processors=os.cpus,now=()=>performance.now()}={}){
+  const readCpu=()=>processors().reduce((a,cpu)=>[a[0]+cpu.times.idle,a[1]+Object.values(cpu.times).reduce((s,x)=>s+x,0)],[0,0]);
   const since=Date.now();
+  let cpu=readCpu(),stamp=now(),load=null;
   return function(){
-    const sum=os.cpus().reduce((a,cpu)=>[a[0]+cpu.times.idle,a[1]+Object.values(cpu.times).reduce((s,x)=>s+x,0)],[0,0]);
-    const load=cpu&&sum[1]>cpu[1]?Math.max(0,Math.min(100,Math.round(100*(1-(sum[0]-cpu[0])/(sum[1]-cpu[1]))))):null;
-    cpu=sum;
+    // Offers and execution checks can occur within one CPU tick. Keep the last complete
+    // interval, while treating missing or inconsistent counters as unknown, never idle.
+    const at=now();
+    if(at-stamp>=250){
+      const sum=readCpu(),total=sum[1]-cpu[1],idle=sum[0]-cpu[0];
+      load=total>0&&idle>=0&&idle<=total?Math.round(100*(1-idle/total)):null;
+      cpu=sum;stamp=at;
+    }
     let diskMB=null;
     try{const fsinfo=fs.statfsSync(dir);diskMB=Math.floor(fsinfo.bavail*fsinfo.bsize/1048576);}catch{}
     return {load,freeMB:Math.floor(os.freemem()/1048576),diskMB,running:[],terminal:'disabled',since};
@@ -174,6 +180,7 @@ async function start(file,code='',log=()=>{}){
   ensure(stable(JSON.parse(privateFile(path.resolve(file),true)))===stable(cfg));
   const terminalDriver=require('./ssh-bridge.cjs').bridge(cfg,log);
   const driver=require('./worker-jobs.cjs').createWorker({...options,tools,check,terminalDriver});
+  if(cfg.limits?.maxLoad<100)await new Promise(done=>setTimeout(done,280));
   const peer=connect({...options,code,log,driver});
   const changed=setInterval(()=>{
     let valid=false;

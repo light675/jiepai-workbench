@@ -95,6 +95,15 @@ function presence(server,port,notify){
   };
 }
 
+// Program.CheckComponents pins the exact manifest, integrity checker and runtime in the EXE.
+// The checker reads the entire engine tree before the service or its database is opened.
+function verifyEngine(app){
+  const proof=require(path.join(app,'agent/integrity.cjs')).check(app);
+  if(proof.version!=='10.2.0'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
+     typeof proof.commit!=='string'||!(/^[a-f0-9]{40}$/.test(proof.commit))||/^0+$/.test(proof.commit))throw Error('PACKAGE');
+  return proof;
+}
+
 function main(){
   const app=path.resolve(__dirname,'app'),lib=s=>require(path.join(app,s));
   let pipeClosed=false,closing=false,server,store,edge,orphanTimer,booted=false,ready=false;
@@ -134,8 +143,7 @@ function main(){
     booted=true;
     let cfg,options,env;
     try{
-      const manifest=lib('agent/integrity.cjs').check(app);
-      if(manifest.version!=='V10'||manifest.commit!=='8f2ca124ae4a5c270bc4f3ef713228599e131554')throw Error();
+      verifyEngine(app);
     }catch{return fail('PACKAGE');}
     try{
       const args=JSON.parse(line);
@@ -186,5 +194,5 @@ function main(){
   process.stdin.on('error',parentGone);
   process.stdout.on('error',parentGone);
 }
-module.exports={modes,config,activity,presence};
+module.exports={modes,config,activity,presence,verifyEngine};
 if(require.main===module)main();

@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Folder,
     [Parameter(Mandatory)][string]$Lab,
-    [ValidateSet('app','demo','conflict','tampered','early','invalid')][string]$Mode='app',
+    [ValidateSet('app','demo','conflict','tampered','early','invalid','cloud','profile')][string]$Mode='app',
+    [string]$ProfilePath,
     [string]$Link
 )
 Set-StrictMode -Version Latest
@@ -13,9 +14,14 @@ $Exe=Join-Path $App '节拍.exe'
 $TestHome=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Lab)
 if((Test-Path -LiteralPath $TestHome) -or !$TestHome.Contains('桌面版开发\临时\')){throw '需要独立的新测试目录'}
 $null=New-Item -ItemType Directory -Path $TestHome
+$expectedArgs=''
+if($Mode -in @('cloud','profile')){
+    $ProfilePath=(Resolve-Path -LiteralPath $ProfilePath).Path
+    $expectedArgs='--'+$Mode+' "'+$ProfilePath+'"'
+}
 if($Link){
     $Shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut((Resolve-Path -LiteralPath $Link).Path)
-    if($Mode -cne 'app' -or $Shortcut.TargetPath -ine $Exe -or $Shortcut.WorkingDirectory -ine $App -or $Shortcut.Arguments -ne '' -or
+    if($Mode -notin @('app','profile','cloud') -or $Shortcut.TargetPath -ine $Exe -or $Shortcut.WorkingDirectory -ine $App -or $Shortcut.Arguments -cne $expectedArgs -or
        $Shortcut.WindowStyle -ne 1 -or $Shortcut.IconLocation -notmatch ('^"?'+[regex]::Escape($Exe)+'"?,\s*0$')){throw '快捷方式目标、图标或参数不符'}
     $Exe=$Shortcut.TargetPath
     $App=$Shortcut.WorkingDirectory
@@ -32,6 +38,13 @@ $Origin='http://127.0.0.1:'+$Port
 $work=if($Mode -eq 'demo'){'Demo'}else{'Main'}
 $Data=Join-Path $TestHome "Jiepai/Desktop/$work"
 $ModeName=if($Mode -eq 'demo'){'节拍 · 模拟演练'}else{'节拍'}
+if($Mode -eq 'profile'){$ModeName='节拍 · 本机'}
+if($Mode -eq 'cloud'){
+    $ModeName='节拍 · 甲骨文'
+    $Port=17646
+    $suffix=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($ProfilePath.ToUpperInvariant()))).Substring(0,24)
+    $Data=Join-Path $TestHome "Jiepai/Desktop/Oracle-$suffix"
+}
 $Result=[ordered]@{mode=$Mode;time=(Get-Date -Format o);file=(Get-FileHash -LiteralPath $Exe).Hash;subsystem='Windows GUI';port=$Port;steps=@();passed=$false}
 if($Link){$Result.steps+='读取桌面快捷方式的目标、参数、图标和起始目录'}
 Add-Type -TypeDefinition @'
@@ -76,6 +89,7 @@ function Start-IsolatedJiepai {
     $pi=[Diagnostics.ProcessStartInfo]::new()
     $pi.FileName=$Exe
     $pi.WorkingDirectory=$App
+    if($expectedArgs){$pi.Arguments=$expectedArgs}
     if($Mode -eq 'demo'){$pi.ArgumentList.Add('--demo')}
     if($Mode -eq 'invalid'){
         $pi.ArgumentList.Add('--demo')
@@ -96,6 +110,12 @@ function Test-SandboxFree {
     !([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object {$_.Port -eq $Port})
 }
 function Read-OwnHealth {
+    if($Mode -eq 'cloud'){
+        $listeners=@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()|Where-Object Port -eq $Port)
+        Assert-DesktopTest ($listeners.Count -eq 1 -and $listeners[0].Address.ToString() -eq '127.0.0.1') '云端映射端口有误'
+        Assert-DesktopTest (!(Test-Path -LiteralPath "$Data/Service")) '云端模式不应另启本机主控'
+        return
+    }
     $page=Invoke-WebRequest -UseBasicParsing -Uri ($Origin+'/') -NoProxy -TimeoutSec 3
     $marker=[regex]::Match($page.Content,'name="jiepai-runtime" content="([a-f0-9]{64})"')
     Assert-DesktopTest $marker.Success '缺少运行标识'
@@ -168,7 +188,7 @@ try{
         $Result.steps+='独立图形窗口和嵌入视图'
         Read-OwnHealth
         $Result.steps+='权限与模式'
-        Assert-DesktopTest (Test-Path -LiteralPath "$Data/Service/runtime.sqlite") '目录未隔离'
+        if($Mode -ne 'cloud'){Assert-DesktopTest (Test-Path -LiteralPath "$Data/Service/runtime.sqlite") '目录未隔离'}
         Assert-DesktopTest (Test-Path -LiteralPath "$Data/WebView") '独立浏览器目录错误'
         Assert-DesktopTest (!(Test-Path -LiteralPath "$TestHome/never-inherit") -and !(Test-Path -LiteralPath "$TestHome/never-use")) '不应读取启动环境中的选项'
         $node=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$Program.Id+" AND Name='node.exe'"))
@@ -176,6 +196,12 @@ try{
         $child=$node[0].ProcessId
         $Result.childWindows=[OwnedWindows]::Owned($child).Length
         Assert-DesktopTest ($Result.childWindows -eq 0) '服务带有可见窗口'
+        if($Mode -eq 'cloud'){
+            $tunnels=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$child+" AND Name='ssh.exe'"))
+            Assert-DesktopTest ($tunnels.Count -eq 1 -and $tunnels[0].CommandLine -match '127.0.0.1:17646:127.0.0.1:17646' -and $tunnels[0].CommandLine -cnotmatch '\s-R\s') '空闲状态只允许主控映射'
+            Assert-DesktopTest ([OwnedWindows]::Owned($tunnels[0].ProcessId).Length -eq 0) 'SSH 有可见窗口'
+            $Result.steps+='主控映射仅回环可用，无反向监听或可见 SSH 窗口'
+        }
         Assert-DesktopTest ($node[0].ExecutablePath -eq (Join-Path $App 'support/app/runtime/node.exe')) '未用内置 Node'
         $terminals=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$Program.Id+" OR ParentProcessId="+$child) |
             Where-Object {$_.Name -match '^(cmd|pwsh|powershell|conhost|OpenConsole|WindowsTerminal|cscript|wscript)\.exe$'})

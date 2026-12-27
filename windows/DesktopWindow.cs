@@ -15,6 +15,7 @@ namespace Jiepai {
         readonly Label splash;
         readonly Timer startup;
         StreamWriter control;
+        int serviceEpoch;
         bool ready,bootCancel,requesting,explicitQuit,closing,ended,reported,shuttingDown,edgeOpen;
         string failure;
         public int Result {get;private set;}
@@ -44,6 +45,7 @@ namespace Jiepai {
                 splash.Location=new Point((cover.Width-splash.Width)/2,cover.Height/2+11);
             };
             Controls.Add(cover);
+            if(opt.Profile!=null)BuildWorkspaceBar();
             menu=new ContextMenuStrip {Font=Font,ShowImageMargin=true};
             menu.Items.Add("打开"+opt.Title,null,(s,e)=>ActivateExisting());
             pin=new ToolStripMenuItem("关窗后保持后台运行"){CheckOnClick=true};
@@ -66,7 +68,12 @@ namespace Jiepai {
             tray.DoubleClick+=(s,e)=>ActivateExisting();
             tray.BalloonTipClicked+=(s,e)=>ActivateExisting();
             startup=new Timer {Interval=30000};
-            startup.Tick+=(s,e)=>{startup.Stop();if(!ready&&!ended)Abort("服务启动超时。请稍后再试，或检查工作目录是否可写。");};
+            startup.Tick+=(s,e)=>{
+                startup.Stop();
+                if(ended)return;
+                if(opt.Cloud&&!loaded)CloudOffline("甲骨文连接超时，请检查网络。");
+                else if(!ready)Abort("服务启动超时。请稍后再试，或检查工作目录是否可写。");
+            };
         }
 
         void RestoreBoundsFromFile(){
@@ -171,18 +178,29 @@ namespace Jiepai {
         public void StartAsync(){
             if(ended)return;
             startup.Start();
+            int epoch=++serviceEpoch;
             try{
-                control=LocalService.Start(text=>Queue(()=>Signal(text)),()=>Queue(ServiceClosed));
-                control.WriteLine(opt.Message());
-            }catch{Abort("无法启动节拍本机服务。请确认程序已完整解压，并且允许本机运行。");}
+                if(opt.Cloud)ReadCloudProfile();
+                control=LocalService.Start(opt,text=>Queue(()=>{if(epoch==serviceEpoch)Signal(text);}),
+                    ()=>Queue(()=>{if(epoch==serviceEpoch)ServiceClosed();}));
+                if(opt.Cloud)LoginCloud();
+                else control.WriteLine(opt.Message());
+            }catch{
+                if(opt.Cloud)CloudOffline("无法读取甲骨文配置或启动连接，请核对配置与当前 Windows 用户。");
+                else Abort("无法启动节拍本机服务。请确认程序已完整解压，并且允许本机运行。");
+            }
         }
         void Send(string command){
             if(ended||closing)return;
             try{control.WriteLine(command);}
-            catch{Abort("本机服务连接已中断。请退出后重新打开节拍。");}
+            catch{
+                if(opt.Cloud)CloudOffline("甲骨文连接已断开。");
+                else Abort("本机服务连接已中断。请退出后重新打开节拍。");
+            }
         }
         void Signal(string line){
             if(ended)return;
+            if(opt.Cloud&&CloudSignal(line))return;
             if(line.StartsWith("ERROR ")){
                 switch(line.Substring(6)){
                     case "PORT":failure="本机端口 "+opt.Port+" 已被占用。请先退出同一版本的旧窗口，再打开节拍。没有接管或停止其他程序。";break;
@@ -193,7 +211,7 @@ namespace Jiepai {
                 }
                 return;
             }
-            if(line=="READY "+opt.Port+" ONLINE"||line=="READY "+opt.Port+" PERSONAL"){
+            if(!opt.Cloud&&(line=="READY "+opt.Port+" ONLINE"||line=="READY "+opt.Port+" PERSONAL")){
                 ready=true;startup.Stop();
                 if(bootCancel){RequestExit(false,false);return;}
                 if(opt.Legacy)OpenEdge();else InitializeBrowser();
@@ -209,7 +227,7 @@ namespace Jiepai {
                 closing=true;startup.Stop();SaveBoundsToFile();Hide();return;
             }
             if(line.StartsWith("KEEP ")){
-                requesting=false;
+                requesting=exitApproved=false;
                 // A task may already be running when the user closes the splash screen.
                 // Initialize the content on the next activation after a refused close.
                 if(bootCancel){
@@ -238,6 +256,14 @@ namespace Jiepai {
         }
         async void RequestExit(bool fromMenu,bool detached){
             if(requesting||closing||ended)return;
+            if(opt.Cloud&&!ready){
+                requesting=true;
+                if(!await MayLeave()){requesting=false;return;}
+                SaveBoundsToFile();
+                EndCloudConnection();
+                Finish();
+                return;
+            }
             if(!ready){bootCancel=true;Hide();return;}
             if(!fromMenu&&pin.Checked){HideForWork(false);return;}
             requesting=true;explicitQuit=fromMenu;
@@ -247,6 +273,10 @@ namespace Jiepai {
             if(!opt.Legacy&&!bootCancel){
                 bool ok=await MayLeave();
                 if(!ok){requesting=false;return;}
+            }
+            if(opt.Cloud){
+                exitApproved=true;
+                if(offline){Finish();return;}
             }
             if(!ended&&!closing)Send(detached?"DETACH":"CLOSE");
         }
@@ -272,6 +302,9 @@ namespace Jiepai {
         }
         void ServiceClosed(){
             if(ended)return;
+            if(opt.Cloud&&!closing&&!shuttingDown){
+                CloudOffline("与甲骨文的连接已断开。");return;
+            }
             if(!closing&&!shuttingDown)Abort(failure??"本机服务已停止。请重新打开节拍，并核对上一次操作。");
             else Finish();
         }
@@ -293,6 +326,7 @@ namespace Jiepai {
         protected override void Dispose(bool disposing){
             if(disposing){
                 if(themeTimer!=null)themeTimer.Dispose();
+                if(testTimer!=null)testTimer.Dispose();
                 if(startup!=null)startup.Dispose();
                 if(tray!=null){tray.Visible=false;tray.Dispose();}
                 if(menu!=null)menu.Dispose();

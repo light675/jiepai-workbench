@@ -46,7 +46,7 @@ async function exercise(ctx,bin,home,mode){
   const demo=mode==='edge-demo',port=demo?17643:17642;
   const origin='http://127.0.0.1:'+port;
   const data=path.join(home,'Jiepai',(demo?'Demo-':'Agent-')+port,'runtime.sqlite');
-  const url=origin+'/#agent';
+  const url=origin+'/#overview';
   const steps=[];
   await isFree(port);
   const child=start(bin,home,mode);
@@ -57,6 +57,8 @@ async function exercise(ctx,bin,home,mode){
     child.send('OPEN');
     first=await ctx.newPage();
     await first.goto(url);
+    await first.locator('.overview-grid').waitFor({timeout:5000});
+    await first.locator('#navigation a[href="#agent"]').click();
     await child.wait('EDGE_OPEN');
     const injected=await first.locator('script[src^="/desktop-presence/"]').getAttribute('src');
     assert.match(injected,/^\/desktop-presence\/[a-f0-9]{48}\.js$/);
@@ -74,6 +76,8 @@ async function exercise(ctx,bin,home,mode){
     steps.push('临时 Edge 示例实际写入');
     second=await ctx.newPage();
     await second.goto(url);
+    await second.locator('.overview-grid').waitFor({timeout:5000});
+    await second.locator('#navigation a[href="#agent"]').click();
     await second.waitForFunction(()=>document.querySelector('.ag-link-status')?.textContent.includes('本机'),null,{timeout:4500});
     assert.equal(await second.evaluate(()=>localStorage.getItem('jiepai-workspace-v1')),raw);
     await first.close();

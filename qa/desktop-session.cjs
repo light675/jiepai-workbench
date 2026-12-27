@@ -36,8 +36,8 @@ async function desktop(t,dir,options={}){
     assert.equal(p.exitCode,0);
   }
   t.after(stop);
-  for(let i=0;i<250&&!closed&&!failed&&!output.includes(origin+'/#agent');i++)await pause(60);
-  assert.ok(!closed&&!failed&&output.includes(origin+'/#agent'),'桌面入口启动失败');
+  for(let i=0;i<250&&!closed&&!failed&&!output.includes(origin+'/#overview');i++)await pause(60);
+  assert.ok(!closed&&!failed&&output.includes(origin+'/#overview'),'桌面入口启动失败');
   assert.ok(fs.existsSync(path.join(dir,'runtime.sqlite')));
   const html=await (await fetch(origin+'/',{headers:{connection:'close'}})).text();
   const marker=html.match(/name="jiepai-runtime" content="([a-f0-9]{64})"/)?.[1];

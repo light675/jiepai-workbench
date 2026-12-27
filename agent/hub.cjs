@@ -82,6 +82,7 @@ async function payload(req){
 }
 function createHub(input,options={}){
   const cfg=validate(input),active=new WeakMap();
+  const assets=require('./hub-assets.cjs').prepare(webAssets);
   let store;
   function audit(kind,entry){
     if(store?.db.isOpen)store.write(()=>require('./nodes.cjs').audit(store.db,store.network.admin,null,null,kind,entry,'session'));
@@ -90,6 +91,7 @@ function createHub(input,options={}){
   const auth=authenticate(cfg,audit);
   const hub={origin:cfg.origin,ownerId:cfg.ownerId,dispatch:cfg.dispatch===true,attach(s){store=s;options.onStore?.(s);},
     accessHash:cfg.accessHash,terminalConfig:cfg.terminalConfig,active:auth.active,
+    windowsPolicy:options.windowsPolicy||(options.env||process.env).JIEPAI_WINDOWS_POLICY,
     verify:req=>auth.assertSession(active.get(req)),session:req=>active.get(req)?.id};
   const env={...(options.env||process.env),JIEPAI_AGENT:'1'};
   const runtime=createRuntime({...options,dir:cfg.data,env,hub});
@@ -121,6 +123,7 @@ function createHub(input,options={}){
       if(url.startsWith('/api/agent/'))return await runtime.handle(req,res,cfg.origin);
       if(!read)reject(405,'METHOD','该接口未在远程主控开放。');
       if(url==='/health')return respond(res,200,runtime.health());
+      if(assets.serve(req,res))return;
       if(url==='/hub/console'||url==='/hub/console.js'||url==='/hub/terminal.js'||url==='/hub/terminal.css'){
         const js=require.resolve('@xterm/xterm');
         const [file,type]={
@@ -138,7 +141,7 @@ function createHub(input,options={}){
       const name=url.split('?')[0];
       const asset=webAssets.get(name);
       if(!asset)reject(404,'ASSET','未找到页面。');
-      let bytes=await fs.promises.readFile(path.join(__dirname,'..','dist',asset[0]));
+      let bytes=name==='/'?assets.html:await fs.promises.readFile(path.join(__dirname,'..','dist',asset[0]));
       if(name==='/')bytes=Buffer.from(runtime.html(bytes).toString('utf8').replace('<head>','<head><meta name="jiepai-hub" content="authenticated">'));
       res.writeHead(200,{'Content-Type':asset[1]+'; charset=utf-8','Content-Length':bytes.length}).end(req.method==='HEAD'?undefined:bytes);
     }catch(e){respond(res,e.expose?e.status:500,{error:e.expose?e.code:'HUB',message:e.expose?e.message:'主控处理失败。'});}

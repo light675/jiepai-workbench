@@ -4,6 +4,11 @@
 const AgentHosting=(()=>{
   const P=ProjectAccess,api=AgentClient.request,stable=P.stable;
   const marker='jiepai-hosts-v1',pulse='jiepai-host-revision',cache=new Map();
+  const hub=AgentClient.hub===true&&AgentClient.enabled;
+  // A synchronous desktop read can only report a previously validated snapshot.
+  // The controller still verifies host, revision, device, task and user on every request.
+  const verified=new Map();
+  let checkedLedger=false;
   const equal=(a,b)=>stable(a)===stable(b);
   const clone=x=>JSON.parse(JSON.stringify(x));
   const stop=message=>{throw Object.assign(Error(message),{hosting:true});};
@@ -26,6 +31,110 @@ const AgentHosting=(()=>{
     return items;
   }
   const here=id=>list().find(x=>x.scope.projectId===id);
+  function markVerified(h){
+    if(hub)verified.set(h.project.id,{host:h,at:Date.now(),owner:P.identity()?.owner});
+  }
+  function locationState(){
+    const unsure={kind:'pending',error:'项目数据位置待核对，请重新读取项目托管状态。'};
+    try{
+      if(!hub)return {kind:'pending',error:'请先登录自托管主控。'};
+      if(storageWarning||protectedExample||pendingSync||localStorage.getItem(STORAGE_KEY)!==storedValue)return unsure;
+      if(!storedValue)return {kind:'example',error:'当前为未保存的示例，请先新建或保存项目。'};
+      const id=state.selected,item=here(id),h=cache.get(id),v=verified.get(id);
+      if(!item)return h||!checkedLedger?unsure:{kind:'personal',error:'当前项目还在这台电脑，请先确认启用项目托管。'};
+      if(!P.coordinated()||!item.id||!h||h.id!==item.id||h.rawDigest!==item.rawDigest||
+        !equal(item.scope,scope(id))||!equal(h.project,currentProject())||v?.host!==h||
+        v.owner!==P.identity()?.owner||navigator.onLine===false||Date.now()-v.at>30000)return unsure;
+      if(h.status==='prepared')return {kind:'prepared',error:'已预备托管，等待确认启用。'};
+      if(h.status==='draining')return {kind:'draining',error:'服务器主本已冻结，等待核对退回。'};
+      if(h.status!=='active'||!Number.isSafeInteger(h.revision)||h.revision<1)return unsure;
+      return {kind:'active',host:h};
+    }catch{return unsure;}
+  }
+  function getTestContext(){
+    if(typeof AgentSpace!=='undefined'&&AgentSpace.isReplay())return {error:'正在回放示例，请返回实际项目后再测试。'};
+    const result=locationState();
+    if(!result.host)return {error:result.error};
+    try{
+      const {instance,generation,projectId}=scope(),h=result.host;
+      return {instance,generation,projectId,...ref(h),name:h.project.name,
+        tasks:h.project.tasks.map(({id,title})=>({id,title}))};
+    }catch{return {error:'当前项目无法核对，请刷新后重试。'};}
+  }
+  function overview(){
+    if(!AgentClient.hub)return '';
+    const {kind,host}=locationState();
+    const [label,note]={
+      active:['服务器 · 已托管','当前主本 r'+host?.revision+'，本机保留切换前的原件。'],
+      personal:['这台电脑 · 未托管','当前项目保存在本机浏览器。'],
+      example:['未保存的示例','新建或保存项目后可选择托管。'],
+      prepared:['托管待确认','已预备服务器主本，尚未启用。'],
+      draining:['服务器 · 退回中','主本已冻结，请完成退回核对。'],
+      pending:['数据位置待核对','请检查登录、网络和项目托管状态。']
+    }[kind];
+    const control=kind==='example'?button('新建项目','new-project','plus'):
+      hub&&!protectedExample&&!storageWarning?button('项目托管','hub-hosting','chevron-right','','aria-haspopup="dialog"'):'';
+    return '<section class="hs-location" data-hub-location="'+kind+'" aria-label="项目数据位置">'+
+      '<div class="hs-place">'+icon('database')+'<strong>'+label+'</strong>'+helpButton('hub-project')+'<span>'+note+'</span></div>'+
+      '<div class="hs-links">'+(host?button('Windows 测试记录','windows-history','','ghost','aria-haspopup="dialog"')+helpButton('windows-history'):'')+control+'</div></section>';
+  }
+  function repaintLocation(){
+    if(!hub)return;
+    const bar=document.querySelector('#content [data-hub-location]');
+    if(!bar)return;
+    const html=overview();
+    const temp=document.createElement('template');
+    temp.innerHTML=html;
+    const next=temp.content.firstElementChild;
+    if(next.dataset.hubLocation===bar.dataset.hubLocation&&next.textContent===bar.textContent)return;
+    hydrate(next);bar.replaceWith(next);
+  }
+  const dateText=at=>Number.isSafeInteger(at)&&at>0&&Number.isFinite(new Date(at).getTime())?
+    new Date(at).toLocaleString('zh-CN',{hour12:false}):'时间待核对';
+  function historyList(data,ctx){
+    if(!Array.isArray(data?.history))return '<p>当前主控版本不支持 Windows 测试记录。</p>';
+    const tasks=new Map(ctx.tasks.map(t=>[t.id,t.title])),seen=new Set(),rows=[];
+    // The controller orders audit events newest first. Only display a small allow-list
+    // of derived fields, never raw audit data, credentials or upstream error text.
+    for(const row of data.history){
+      if(!['windows-result','windows-request','windows-failed'].includes(row?.kind)||
+        typeof row.requestId!=='string'||!row.requestId||seen.has(row.requestId))continue;
+      seen.add(row.requestId);
+      const result=row.kind==='windows-result',ok=result&&row.passed===true;
+      const label=row.kind==='windows-request'?'已请求 · 等待回执':ok?'样例通过':
+        result&&row.passed===false?'样例未通过':'回执未能验证';
+      const details=[dateText(row.at)];
+      if(Number.isSafeInteger(row.revision)&&row.revision>0)details.push('r'+row.revision);
+      if(result&&Number.isSafeInteger(row.checks)&&row.checks>=0)details.push(row.checks+' 项检查');
+      if(result&&Number.isSafeInteger(row.elapsed)&&row.elapsed>=0)details.push(row.elapsed+' 毫秒');
+      rows.push('<li><div><strong>'+esc(tasks.get(row.taskId)||'原任务已移除')+'</strong><small>'+
+        esc(details.join(' · '))+'</small></div><b class="'+(ok?'hs-ok':'')+'">'+label+'</b></li>');
+    }
+    const enabled=data.enabled===true&&Number.isSafeInteger(data.expires)&&data.expires>Date.now();
+    return '<p>'+(enabled?'测试许可有效至 '+dateText(data.expires):'当前未启用测试或许可已过期')+'</p>'+
+      (rows.length?'<ol class="hs-history">'+rows.join('')+'</ol>':'<p>当前项目暂无 Windows 测试记录。</p>');
+  }
+  async function history(){
+    if(!hub)return;
+    const ctx=getTestContext();
+    if(ctx.error)return toast(ctx.error);
+    modal('Windows 测试记录','<div class="dialog-body"><p><strong>隔离样例</strong> · 仅供核对测试环境，不代表业务验收，不会修改任务。</p>'+
+      '<div class="hs-results" role="status">正在读取当前项目的记录…</div></div>'+
+      '<div class="dialog-actions">'+button('刷新','windows-history')+button('关闭','close','','primary')+'</div>');
+    const box=dialog.querySelector('.hs-results');
+    try{
+      const data=await api('/nodes/windows-test?'+new URLSearchParams(scope()));
+      if(!box.isConnected||!dialog.open)return;
+      if(!equal(ctx,getTestContext())){box.textContent='项目或托管修订已变化，请关闭后重新核对。';return;}
+      box.innerHTML=historyList(data,ctx);
+    }catch(error){
+      if(error.status===401||error.status===403){verified.clear();status();}
+      if(box.isConnected&&dialog.open)box.textContent=[404,405,501].includes(error.status)?
+        '当前主控版本不支持 Windows 测试记录，请更新主控后重试。':
+        '无法读取测试记录，请核对登录权限和主控连接。';
+    }
+  }
+  if(typeof window!=='undefined')window.JiepaiDesktop=Object.freeze({getTestContext});
   function openLedger(key='active',value,backup){
     return new Promise((resolve,reject)=>{
       const req=indexedDB.open('jiepai-hosting-ledger',1);
@@ -62,6 +171,7 @@ const AgentHosting=(()=>{
       if(!repair)stale();
       mirror(values);
     }
+    checkedLedger=true;
     if(!values.length)return values;
     if(!raw||localStorage.getItem(STORAGE_KEY)!==raw||storageWarning||protectedExample)stale();
     const w=validateWorkspace(JSON.parse(raw));
@@ -116,6 +226,7 @@ const AgentHosting=(()=>{
     const old=cache.get(id);
     if(old?.id===h.id&&old.revision>h.revision)stale();
     cache.set(id,h);
+    markVerified(h);
     state=project(validateWorkspace(JSON.parse(storedValue)));
     if(alert)announce(id);
     status();
@@ -128,6 +239,7 @@ const AgentHosting=(()=>{
       await accept(data.host||data,item);
       return data;
     }catch(error){
+      if(hub){verified.delete(id);repaintLocation();}
       if(!error.status)$('#save-status').textContent='托管离线 · 待核对';
       if(error.code==='HOST_REVISION')$('#save-status').textContent='主本已更新 · 待核对';
       error.hosting=true;throw error;
@@ -155,6 +267,14 @@ const AgentHosting=(()=>{
     return true;
   }
   function status(){
+    if(hub){
+      repaintLocation();
+      const {kind,host}=locationState();
+      if(host)$('#save-status').textContent='托管主本 · r'+host.revision;
+      else if(!storageWarning)$('#save-status').textContent=kind==='example'?'本地示例 · 未保存':
+        kind==='personal'?'已保存到本机':'托管待核对 · 只读';
+      return;
+    }
     if(!has())return;
     try{
       const id=state.selected,item=here(id),h=cache.get(id);
@@ -173,7 +293,7 @@ const AgentHosting=(()=>{
         if(storageWarning||!storedValue||storedValue!==localStorage.getItem(STORAGE_KEY))return;
         const items=await check(storedValue,true),selected=state.selected;
         let changed=false;
-        for(const [id] of cache)if(!items.some(x=>x.scope.projectId===id)){cache.delete(id);changed=true;}
+        for(const [id] of cache)if(!items.some(x=>x.scope.projectId===id)){cache.delete(id);verified.delete(id);changed=true;}
         for(const item of items){
           const id=item.scope.projectId;
           if(!item.id||!AgentClient.enabled)continue;
@@ -182,6 +302,9 @@ const AgentHosting=(()=>{
           if(h.id!==item.id||!['active','draining','prepared'].includes(h.status))stale();
           if(!old||old.id!==h.id||old.revision!==h.revision||old.status!==h.status){
             await accept(h,item,false);changed=true;
+          }else if(hub){
+            if(h.digest!==old.digest||h.rawDigest!==old.rawDigest||!equal(h.project,old.project))stale();
+            markVerified(old);
           }
         }
         if(changed&&!dialog.open&&state.selected===selected){
@@ -190,12 +313,19 @@ const AgentHosting=(()=>{
         status();
       });
     }catch(error){
+      if(hub){verified.clear();repaintLocation();}
       $('#save-status').textContent='托管离线 · 待核对';
       if(force)toast(error.message);
     }finally{refreshing=false;}
   }
   function start(){
+    if(hub){
+      window.addEventListener('offline',()=>{verified.clear();status();});
+      window.addEventListener('online',()=>refresh(true));
+      window.addEventListener('jiepai-session-expired',()=>{verified.clear();status();});
+    }
     window.addEventListener('storage',e=>{
+      if(hub&&[marker,pulse,P.sourceKey,null].includes(e.key)){verified.clear();status();}
       if(e.key!==marker&&e.key!==pulse)return;
       if(dialog.open&&dialog.querySelector('form')){
         dirty=true;showSyncWarning();pendingSync=true;
@@ -259,6 +389,7 @@ const AgentHosting=(()=>{
       if(!backup||backup.preview.proof!==item.proof||!equal(item.scope,s))stale();
       if(!item.id&&h.status==='personal'){
         // Retry the exact, confirmed request, never infer that a lost response means failure.
+        if(hub&&!confirm('上次托管预备的回执未确认。是否重新发送本项目以核对该次预备？'))stale();
         const b=await capture(s);
         if(b.rawDigest!==item.rawDigest)stale();
         let prepared;
@@ -277,7 +408,7 @@ const AgentHosting=(()=>{
       if(['returned','aborted'].includes(h.status)){
         const digest=await checksum(find(validateWorkspace(JSON.parse(storedValue)),id));
         if(digest!==(h.status==='returned'?h.digest:item.base))stale();
-        await update(item,true);cache.delete(id);
+        await update(item,true);cache.delete(id);verified.delete(id);
         state=project(validateWorkspace(JSON.parse(storedValue)));
         return {status:'personal'};
       }
@@ -296,7 +427,7 @@ const AgentHosting=(()=>{
         await accept(v,item);
       }else{
         if(v.status!=='aborted')stale();
-        await update(item,true);cache.delete(s.projectId);
+        await update(item,true);cache.delete(s.projectId);verified.delete(s.projectId);
         state=project(validateWorkspace(JSON.parse(storedValue)));
       }
     });
@@ -344,7 +475,7 @@ const AgentHosting=(()=>{
       const done=await send(s,'finish',{...ref(frozen),confirmed:true,exportDigest:out.digest});
       if(done.status!=='returned'||done.digest!==h.digest)stale();
       await update(item,true);
-      cache.delete(s.projectId);announce(s.projectId);
+      cache.delete(s.projectId);verified.delete(s.projectId);announce(s.projectId);
       state=project(validateWorkspace(JSON.parse(storedValue)));
     });
   }
@@ -406,7 +537,8 @@ const AgentHosting=(()=>{
       return show('项目托管',title('个人项目',btn('log','历次修订'))+locationNote+
         note('业务记录保存在浏览器。关闭窗口后，已委派的运行仍可交付，待你回来确认。')+
         title('切换为服务端主本')+note('仅当前项目切换。先检查记录和未完成作业，在本机保留只读原件，再单独确认启用。其他项目保留原有保存方式。')+
-        note('需要本机服务持续在线。请先检查项目中没有密码、密钥或不宜交给运行服务的资料。')+
+        note(hub?'点击「检查当前项目」会把当前项目内容发送到服务器核对。请先移除密码、密钥等私密资料。':
+          '需要本机服务持续在线。请先检查项目中没有密码、密钥或不宜交给运行服务的资料。')+
         btn('inspect','检查当前项目','','ag-primary'),{inspect:()=>route('hostInspect'),log:()=>route('hostLog')});
     }
     const summary=panelInfo(h)+locationNote+raw('主本与内容摘要',{id:h.id,revision:h.revision,digest:h.digest,original:h.rawDigest});
@@ -442,5 +574,5 @@ const AgentHosting=(()=>{
       '<div class="co-line">'+btn('original','下载切换前单项目')+btn('return','导出并退回')+btn('use','使用最新修订','','ag-primary')+'</div>',
       {original:()=>backupFile(s),log:()=>route('hostLog'),return:()=>route('hostExport'),use:()=>done('已读取主本 r'+h.revision)});
   }
-  return Object.freeze({start,status,project,personal,check,has,here,persist,operation,preventRestore,exportNow,settings,render:renderPanel,refresh});
+  return Object.freeze({start,status,project,personal,check,has,here,persist,operation,preventRestore,exportNow,settings,render:renderPanel,refresh,overview,history});
 })();

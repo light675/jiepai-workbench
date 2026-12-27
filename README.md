@@ -1,4 +1,10 @@
-# 节拍项目工作台
+# 节拍 · 项目工作台
+
+**[下载 Windows 桌面版](https://github.com/light675/jiepai-workbench/releases/latest) · [桌面使用与构建](windows/README.md) · [甲骨文主控与 Windows 测试指南](ops/oracle/README.md) · [MIT 许可证](LICENSE)**
+
+完整解压 Windows x64 桌面包后，双击 `节拍.exe` 进入**项目概览**。从左侧「Agent 视图」进入协作。程序使用独立窗口，无需保留终端。公开包不包含任何个人账号或服务器连接，首次使用默认在本机工作。
+
+10.2 支持将主控与执行端放在 Ubuntu 服务器上。配置专用入口后，可在「甲骨文」和「本机」两个窗口间切换。小项目和大数据可留在本机。只有在项目概览里确认托管的项目才切换主本，工程文件和执行权限另行授权。关闭窗口后，已授权给服务器的工作可继续。按需反向 SSH 仅用于本机确认的内置 Windows 隔离样例，当前不支持任意应用或远程桌面。
 
 节拍是一款在本机运行的个人项目管理工具。用**进度树**安排任务的先后顺序，在**任务清单**里拆分细节，再到**时间图**拖动排期。项目概览把计划交付、实际完成和今天的待办放在一起。
 
@@ -25,7 +31,7 @@ V10 提供 [Windows x64 启动与备份指南](开始使用.md)、[自动化与�
 
 ## 快速启动
 
-Windows x64 启动包解压后双击 `Start-Jiepai-Agent.cmd`。源码版在新副本运行 `npm.cmd ci --ignore-scripts --omit=dev` 后，执行 `node agent/desktop.cjs --web`。协作端口默认为 17642，演练专用入口 `Start-Jiepai-Demo.cmd` 使用 17643。它们和原个人版分别保存项目。以下 `npm start` 保留原个人版行为。
+Windows x64 桌面包使用 `节拍.exe`。已有 V10 浏览器入口仍可使用 `Start-Jiepai-Agent.cmd`。源码版在新副本运行 `npm.cmd ci --ignore-scripts --omit=dev` 后，执行 `node agent/desktop.cjs --web`。协作端口默认为 17642，演练专用入口 `Start-Jiepai-Demo.cmd` 使用 17643。它们和原个人版分别保存项目。以下 `npm start` 保留原个人版行为。
 
 建议使用 Node.js 24。下载或克隆仓库后，在仓库根目录运行以下命令。个人模式只用 Node.js 内置模块，无需构建前端。
 

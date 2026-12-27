@@ -1,0 +1,18 @@
+[Unit]
+Description=Jiepai single-use Windows test connection
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/sshd -i -e -f /etc/jiepai/relay/sshd-test.conf
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+RuntimeMaxSec=55
+TimeoutStopSec=4
+KillMode=control-group
+TasksMax=16
+LimitCORE=0

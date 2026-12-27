@@ -172,6 +172,7 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   }
   function monitor(){
     const now=Date.now();
+    if(cfg.limits?.maxLoad<100)meters();
     const ok=can();
     for(const row of busy()){
       if(row.state==='uncertain'){

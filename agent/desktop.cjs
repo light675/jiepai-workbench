@@ -87,7 +87,7 @@ function main(argv){
   process.env.JIEPAI_PORT=String(options.port);
   const env=environment(options);
   const {createServer}=require('../edge-server.cjs'),server=createServer({dir:options.dir,env});
-  const url='http://'+host+':'+options.port+'/#agent';
+  const url='http://'+host+':'+options.port+'/#overview';
   let lines,closing=false;
   function stop(){
     if(closing)return;

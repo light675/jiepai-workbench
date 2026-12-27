@@ -1,5 +1,5 @@
 'use strict';
-// Use an unpacked source archive with lockfile-verified dependencies. Does not traverse the development workspace.
+// Only copy the release allowlist and pinned runtime files. Build.ps1 checks the Git revision.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {verify}=require('./release.cjs'),{inventory,check}=require('../agent/integrity.cjs');
@@ -26,8 +26,9 @@ function collect(){
   }
   return list.map(f=>({...f,from:path.join(root,f.name)}));
 }
-function pack(target,license,commit){
-  assert.ok(path.isAbsolute(target)&&path.isAbsolute(license)&&/^[a-f0-9]{40}$/.test(commit));
+function pack(target,license,commit,mode='--release'){
+  assert.ok(mode==='--snapshot'||mode==='--release');
+  assert.ok(path.isAbsolute(target)&&path.isAbsolute(license)&&/^[a-f0-9]{40}$/.test(commit)&&!/^0+$/.test(commit));
   target=path.resolve(target);
   const parent=fs.realpathSync.native(path.dirname(target));
   assert.equal(path.relative(parent,path.dirname(target)),'');
@@ -52,7 +53,7 @@ function pack(target,license,commit){
   }
   const files=inventory(target);
   assert.equal(files.length,sources.length);
-  const report={format:1,version:'V10',system:'win32-x64',commit,dependencies:metadata,files};
+  const report={format:1,version:'10.2.0',system:'win32-x64',commit,snapshot:mode==='--snapshot',dependencies:metadata,files};
   fs.writeFileSync(path.join(target,'release-manifest.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
   return check(target);
 }

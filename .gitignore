@@ -40,3 +40,11 @@ backups/
 *.sqlite-*
 *.sqlite.sha256
 runtime-data/
+*.dpapi
+*.pem
+*.pfx
+*.known_hosts
+test-forward
+test-forward.pub
+*.tar.gz
+*.lnk

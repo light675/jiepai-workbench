@@ -3,11 +3,30 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
-const {activity,config}=require('../../windows/host.cjs');
+const {activity,config,verifyEngine}=require('../../windows/host.cjs');
 const engine=require('../../agent/desktop.cjs');
 const dir=path.resolve(__dirname,'../../agent/migrations');
 const home=path.resolve(__dirname,'../../never-write-an-account');
 const probe=(mode,grants=[])=>config(mode,grants,home,engine);
+
+test('桌面端校验运行清单，版本与架构固定，提交和文件数随构建变化',t=>{
+  const root=path.resolve(__dirname,'../..');
+  const proof={version:'10.2.0',system:'win32-x64',commit:'1'.repeat(40),files:217};
+  const stub=t.mock.method(require('../../agent/integrity.cjs'),'check',app=>{
+    assert.equal(app,root);
+    return proof;
+  });
+  assert.deepEqual(verifyEngine(root),proof);
+  const next={...proof,commit:'a'.repeat(40),files:218};
+  stub.mock.mockImplementationOnce(()=>next);
+  assert.deepEqual(verifyEngine(root),next);
+  for(const override of [{version:'V10'},{system:'linux-x64'},{commit:'0'.repeat(40)},{commit:'short'},{files:0},{files:1.5}]){
+    stub.mock.mockImplementationOnce(()=>({...proof,...override}));
+    assert.throws(()=>verifyEngine(root),/PACKAGE/);
+  }
+  stub.mock.mockImplementationOnce(()=>{throw Error('INTEGRITY');});
+  assert.throws(()=>verifyEngine(root),/INTEGRITY/);
+});
 
 test('四个入口各用独立端口和存储位置，默认无模型、工程和外发许可',()=>{
   for(const [mode,port,sub] of [['app',17644,'Desktop/Main/Service'],['demo',17645,'Desktop/Demo/Service'],['edge',17642,'Agent-17642'],['edge-demo',17643,'Demo-17643']]){
