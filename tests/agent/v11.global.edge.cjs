@@ -8,7 +8,10 @@ test('V11 Edge · 未建项目时发现 CLI、选模、调整 ROLE.md、保存�
   const fetch=globalThis.fetch;
   let catalogs=0;
   t.mock.method(globalThis,'fetch',async(url,options)=>{
-    if(url!=='https://models.dev/api.json')return fetch(url,options);
+    if(url!=='https://models.dev/api.json'){
+      assert.ok(!String(url).endsWith('/models'),'隔离测试不得请求实际供应商目录');
+      return fetch(url,options);
+    }
     catalogs++;
     return Response.json({public:{models:Object.fromEntries(Array.from({length:10050},(_,n)=>['example-'+n,{}]))}});
   });

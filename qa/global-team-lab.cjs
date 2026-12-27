@@ -5,6 +5,14 @@ const {tmp,env}=require('./lab.cjs');
 const {issue}=require('../agent/permit.cjs'),{cli}=require('../agent/cli.cjs');
 function isolated(t,{full=false}={}){
   const root=tmp(t),folder=path.join(root,'workspaces'),profileFile=path.join(root,'profile.json');
+  // The catalog adapter reads the parent process's OpenCode account before
+  // spawning the isolated CLI. Isolate that source even without qa/isolated.
+  const paths={XDG_CONFIG_HOME:path.join(root,'config'),XDG_DATA_HOME:path.join(root,'data'),OPENCODE_CONFIG:''};
+  for(const [name,current] of Object.entries(paths)){
+    const prior=process.env[name];
+    process.env[name]=current;
+    t.after(()=>{if(prior===undefined)delete process.env[name];else process.env[name]=prior;});
+  }
   const script=path.resolve(__dirname,'cli-fixture.cjs'),policyFile=path.join(root,'permit.json');
   fs.mkdirSync(folder,{mode:0o700});
   const write=(f,v)=>fs.writeFileSync(f,JSON.stringify(v),{mode:0o600});
