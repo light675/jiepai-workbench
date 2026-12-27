@@ -296,7 +296,7 @@ const ProjectStudio=(()=>{
     if(!hasService()||storageWarning||!storedValue)return;
     try{
       const s=AgentWorkflow.scope();
-      if(linked(s))setTimeout(()=>run(s,false),0);
+      if(linked(s)&&!(AgentHosting.here(s.projectId)&&AgentHosting.watching?.()))setTimeout(()=>run(s,false),0);
     }catch{ /* Existing recovery controls retain ownership of damaged sources. */ }
   }
   function init(){

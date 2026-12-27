@@ -35,13 +35,14 @@ function readiness(req,key,{gt,flags,allowed,memberMode,mode,remote}){
   const projectMode=mode(key),{team,ids}=T.roster(db,key);
   const library=team.enabled&&gt.library?.(req);
   const isStudio=team.enabled&&T.studio(db,key);
+  const ready=library&&isStudio&&gt===require('./global-team.cjs')?gt.readyMembers(req,key,library,team):null;
   const byId=new Map(team.config?.members.map(m=>[m.id,m])||[]);
   function check(id){
     const member=byId.get(id),status=memberMode(key,id);
     if(!member||!isStudio)return issue('TEAM','请在「团队与资源」中给本项目应用团队。');
     if(projectMode==='stopped'||status==='stopped')return issue('STOPPED',status==='stopped'?'该成员已停止，请重新启用。':'项目已停止，请先恢复项目。');
     if(flags.simulate||(!remote&&!flags.real))return issue('DISABLED','这个工作区未开启真实模型调用，消息只会保存。');
-    if(!allowed(req,key,id)){
+    if(!(ready?ready.has(id):allowed(req,key,id))){
       const assigned=library?.roles.find(r=>r.kind===member.kind)?.models;
       if(!assigned?.length){
         const suffix=library&&!library.chat?'，并在「AI 工具」开启角色对话':'';

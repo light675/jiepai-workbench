@@ -133,6 +133,8 @@ class DesktopProof {
         foreach(var type in new[]{"mouseMoved","mousePressed","mouseReleased"}){
             string message=json.Serialize(new {type=type,x=point["x"],y=point["y"],button=type=="mouseMoved"?"none":"left",
                 buttons=type=="mousePressed"?1:0,clickCount=type=="mouseMoved"?0:1});
+            if(workspace&&type=="mouseReleased"&&selector.StartsWith("#workspace-menu [data-workspace="))
+                Mark("选择工作区 "+selector.Substring(selector.IndexOf('=')+1).TrimEnd(']'));
             Task done=core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",message);
             await done;
         }
@@ -200,6 +202,7 @@ class DesktopProof {
                     await Until("document.querySelector('#workspace-switch')?.dataset.cloud==='"+(cloud?"true":"false")+"'","menu workspace label");
                     Need(!((Control)prior).Visible,"previous pane still visible");
                     Need(Listening(17644)&&Listening(17646),"workspace services not both running");
+                    Mark(cloud?"甲骨文界面可用":"本机界面可用");
                     AuditWindow();return;
                 }
             }

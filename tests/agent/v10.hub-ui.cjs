@@ -122,11 +122,11 @@ test('项目概览 · 登录后只读核对，迁移本机副本，隔离样例�
   await place(p,'personal');await noContext(p);
   await p.locator('#sidebar [data-action=switch-project][data-id=p]').click();
   await place(p,'active');
-  await p.route('**/api/agent/hosting?*',r=>r.abort());
+  await p.route('**/api/agent/host-snapshot',r=>r.abort());
   await p.evaluate(()=>AgentHosting.refresh(true));
   await place(p,'pending');await noContext(p);
   assert.equal(await control(p,'windows-history').count(),0);
-  await p.unroute('**/api/agent/hosting?*');
+  await p.unroute('**/api/agent/host-snapshot');
   await p.evaluate(()=>AgentHosting.refresh(true));
   await place(p,'active');
   assert.deepEqual(await context(p),data);
@@ -135,8 +135,72 @@ test('项目概览 · 登录后只读核对，迁移本机副本，隔离样例�
   await place(p,'pending');await noContext(p);
   await p.unroute('**/api/agent/health');
   await p.evaluate(()=>AgentHosting.refresh(true));
+  await place(p,'pending');await noContext(p);
+  // The simulated 401 must inhibit all further verification in the expired
+  // document. Reload to re-authenticate with this lab's still-valid session.
+  await p.reload();
   await place(p,'active');
   assert.deepEqual(await context(p),data);
   await p.evaluate(()=>localStorage.removeItem(ProjectAccess.sourceKey));
   await noContext(p);
+});
+
+test('工作区快照 · 等待网络不持有写锁，修订推送追赶旧响应，未修改的主本不重传',async t=>{
+  const p=await enter(t),tags=[];
+  p.on('websocket',ws=>ws.on('framereceived',({payload})=>{
+    const packet=JSON.parse(String(payload));
+    if(packet.type==='hosting-revisions')tags.push(packet.tag);
+  }));
+  await control(p,'hub-hosting').click();await screen(p,'hosting');
+  await co(p,'inspect');await screen(p,'hostInspect');
+  await sign(p);await p.locator('[data-co=abort]').waitFor();
+  await sign(p);await closed(p);await click(p,'back');await place(p,'active');
+  const before=await context(p),raw=await p.evaluate(()=>localStorage.getItem(STORAGE_KEY));
+  assert.equal(before.expectedRevision,1);
+  // Let Edge verify the pinned TLS certificate and receive the real packet.
+  // Hold its delivery to AgentClient only, without simulating any response.
+  await p.evaluate(()=>{
+    const fetch=window.fetch,gate=new Promise(resolve=>{window.releaseSnapshot=resolve;});
+    window.snapshots=[];
+    window.fetch=async(url,options)=>{
+      const response=await fetch(url,options);
+      if(url==='/api/agent/host-snapshot'){
+        const json=await response.clone().json();
+        window.snapshots.push({body:JSON.parse(options.body),json});
+        if(window.snapshots.length===1)await gate;
+      }
+      return response;
+    };
+  });
+  const refresh=p.evaluate(()=>AgentHosting.refresh(true));
+  try{
+    await p.waitForFunction(()=>window.snapshots.length>0);
+    assert.ok(await p.evaluate(()=>navigator.locks.request('jiepai-workspace-v1:write',
+      {mode:'exclusive',ifAvailable:true},lock=>!!lock)),'等待远程快照时应允许本地写入');
+    const first=await p.evaluate(()=>window.snapshots[0]);
+    assert.equal(first.body.items[0].known.revision,1);
+    assert.deepEqual(first.json.items,[{id:before.hostId,same:true}]);
+    assert.ok(!JSON.stringify(first.body).includes(before.name));
+    const start=tags.length;
+    // Make an external authoritative edit through the real lab service. It
+    // does not update the browser's in-memory project or emit a storage event.
+    const revision=await p.evaluate(async()=>{
+      const {hostId,expectedRevision,digest}=window.JiepaiDesktop.getTestContext();
+      const h=await AgentClient.request('/hosting/save',{...AgentWorkflow.scope(),hostId,expectedRevision,digest,
+        requestId:crypto.randomUUID(),project:{...currentProject(),name:'等待中的服务器修订'},reason:'隔离推送核对'});
+      return h.revision;
+    });
+    assert.equal(revision,2);
+    const deadline=Date.now()+5000;
+    while(Date.now()<deadline&&!tags.slice(start).some(tag=>tag!==first.json.tag))await p.waitForTimeout(25);
+    assert.ok(tags.slice(start).some(tag=>tag!==first.json.tag),'旧响应尚未返回时，独立连接应已收到新修订');
+    assert.equal((await context(p)).expectedRevision,1);
+  }finally{await p.evaluate(()=>window.releaseSnapshot());await refresh;}
+  await p.waitForFunction(()=>window.JiepaiDesktop.getTestContext().expectedRevision===2);
+  assert.equal((await context(p)).name,'等待中的服务器修订');
+  const requests=await p.evaluate(()=>window.snapshots);
+  const latest=requests.find(r=>r.json.items[0]?.revision===2);
+  assert.ok(latest);assert.ok(tags.includes(latest.json.tag));
+  assert.notEqual(latest.json.tag,requests[0].json.tag);
+  assert.equal(await p.evaluate(()=>localStorage.getItem(STORAGE_KEY)),raw);
 });

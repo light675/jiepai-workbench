@@ -102,19 +102,19 @@ const AgentViews=(()=>{
       (m.sample?'':AgentCollab.decorate(m))+'</div>'+
       (m.sample?'':AgentCollab.quickLinks())+'<div class="ag-rail-foot"></div></aside>';
   }
-  function feed(m){
+  function feed(m,additions){
     const messages=[];
     const progress=window.Crew?.progress(m);
     if(m.sample){
       const list=AgentDemo.conversations[m.channel]||[];
       for(const [who,when,text,taskId] of list)messages.push({who,when,text,taskId,key:who+when});
     }
-    for(const x of m.messages){
+    for(const x of additions||m.messages){
       const from=member(m,x.channel);
       messages.push({who:x.speaker||'user',raw:x,when:time(x.at),text:x.text,taskId:x.taskId,key:x.id,
         flag:x.impact?(m.channel===m.lead && x.channel!==m.lead?'同步自 '+(from?.name||'项目讨论组'):'影响计划 · 总设计师可见'):'已记录'});
     }
-    if(!m.sample && m.channel!=='team'){
+    if(!additions&&!m.sample && m.channel!=='team'){
       const rows=[...m.latest.values()].filter(r=>(r.member===m.channel||m.channel===m.lead) && m.tasks.has(r.taskId));
       for(const r of rows.sort((a,b)=>b.createdAt-a.createdAt).slice(0,5).reverse()){
         const moment=r.application?.ackAt||r.reviewedAt||r.finishedAt||r.startedAt||r.createdAt;
@@ -139,7 +139,7 @@ const AgentViews=(()=>{
     return messages.map(x=>{
       const author=member(m,x.who)||(x.who!=='user'?{name:'已归档成员',role:'历史会话'}:null);
       const task=m.tasks.get(x.taskId);
-      return '<article class="ag-post">'+avatar(author)+'<div><div class="ag-sender"><strong>'+esc(author?.name||'我')+'</strong>'+
+      return '<article class="ag-post"'+(x.raw?' data-message="'+esc(x.key)+'"':'')+'>'+avatar(author)+'<div><div class="ag-sender"><strong>'+esc(author?.name||'我')+'</strong>'+
         '<small>'+esc(x.activity?'运行记录':author?StudioUI.role(author):x.flag)+'</small><time>'+esc(x.when)+'</time></div><p>'+esc(x.text)+'</p>'+
         AgentDiscussion.message(m,x.raw)+(x.activity?act('run','查看原始记录','clock','ag-quiet',idAttr(x.key)):'')+
         (task?taskButton(m,task):'')+(progress?.(x.raw)||'')+'</div></article>';
@@ -322,5 +322,5 @@ const AgentViews=(()=>{
         (m.layout==='chat'?chat(m,control):StudioUI.monitor(m,control))+
         (hasSide?side(m):'')+'</div></div>';
   }
-  return Object.freeze({render,act,mini,tag,avatar,title,time,blocker,member,isLive,taskButton,layouts,dispatchStatus});
+  return Object.freeze({render,feed,act,mini,tag,avatar,title,time,blocker,member,isLive,taskButton,layouts,dispatchStatus});
 })();

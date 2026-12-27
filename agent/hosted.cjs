@@ -318,8 +318,42 @@ function transfer(req,key,op){
     return read(db,{...h,status,export_digest:exported});
   });
 }
+// Only descriptors from the local ledger can be reconciled. Never enumerate
+// other workspaces or let a cache hit grant a write or a Windows test.
+function batch({store:{db},actor,body}){
+  object(body,['items']);
+  ensure(Array.isArray(body.items)&&body.items.length>=1&&body.items.length<=48);
+  const tag=require('./snapshot.cjs').hostingTag(db,actor);
+  const seen=new Set(),items=[];
+  let size=0;
+  for(const entry of body.items){
+    object(entry,[...names,'hostId','known']);
+    const key=scope(actor,entry),id=uuid(entry.hostId);
+    ensure(!seen.has(key));seen.add(key);
+    const h=current(db,key);
+    if(!h||h.id!==id)reject(409,'HOST_STATE','项目已切换或退回，请重新核对托管记录。');
+    const k=entry.known;
+    if(k){
+      object(k,['revision','status','digest','rawDigest']);
+      if(integer(k.revision,1)===h.revision&&h.status===k.status&&h.raw_digest===token(k.rawDigest)){
+        const row=db.prepare('SELECT value,digest FROM hosted_revisions WHERE host_id=? AND revision=?').get(id,h.revision);
+        if(!row||row.digest!==token(k.digest)||hash(row.value)!==row.digest)
+          reject(409,'HOST_DAMAGED','托管修订缺失或已改变，请先核对备份。');
+        items.push({id,same:true});continue;
+      }
+    }
+    const host=read(db,h);
+    size+=Buffer.byteLength(JSON.stringify(host));
+    if(items.length&&size>6*1024*1024)break;
+    items.push(host);
+    if(size>=6*1024*1024)break;
+  }
+  return {tag,items};
+}
 function route(req,path){
-  const {store:{db},actor,method}=req,{key,fields:f}=select(req);owner(actor);
+  const {store:{db},actor,method}=req;
+  if(method==='POST'&&path==='/host-snapshot'){owner(actor);return batch(req);}
+  const {key,fields:f}=select(req);owner(actor);
   if(method==='GET'){
     const h=current(db,key);
     if(path==='/hosting/history-actions'){

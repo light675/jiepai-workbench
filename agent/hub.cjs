@@ -7,34 +7,7 @@ const {createRuntime,respond}=require('./runtime.cjs');
 const {authenticate}=require('./hub-auth.cjs');
 const {checkedPath,hash}=require('./database.cjs');
 const {uuid,ensure,reject,object}=require('./contracts.cts');
-const {webAssets}=require('../edge-server.cjs');
 const mime='application/json; charset=utf-8';
-const loginPage=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · 节拍自托管主控</title>
-<style>
-*{box-sizing:border-box}body{font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif;margin:0;background:#f3f5f4;color:#192528}
-main{width:min(92vw,410px);margin:13vh auto;padding:30px;border:1px solid #dfe4e4;border-radius:14px;background:#fff}
-small{color:#087963;font-weight:600}h1{font-size:24px;margin:12px 0}p{font-size:14px;color:#657276}
-input,button{display:block;width:100%;font:inherit;border:1px solid #b2bdbc;border-radius:7px;padding:9px;margin:6px 0 16px}
-button{border:0;background:#ffcf52;color:#222;font-weight:650;cursor:pointer}button:disabled{opacity:.65}#error{color:#bb3838}
-@media(prefers-color-scheme:dark){body{background:#15181b;color:#eef2f1}main,input{background:#20262a;color:#edf1ef;border-color:#414c52}small{color:#6fdcb6}p{color:#c1c9cd}#error{color:#ffa8a8}}
-</style><script defer src="/hub/access.js"></script></head>
-<body><main><small>节拍 · 自托管主控</small><h1>登录工作台</h1>
-<p>使用主控管理员提供的访问密钥。设备配对、工程授权和终端权限分别管理。</p>
-<form><label>访问密钥<input name="secret" type="password" maxlength="64" autocomplete="current-password" required autofocus></label>
-<p role="alert" id="error" hidden></p><button>登录</button></form><p>个人项目仍保存在这个浏览器中。请核对地址，勿在共用浏览器保存密钥。</p></main></body></html>`;
-const loginScript=`'use strict';
-const form=document.querySelector('form'),input=form.elements.secret,button=form.querySelector('button'),error=document.getElementById('error');
-form.addEventListener('submit',async e=>{
-  e.preventDefault();button.disabled=true;error.hidden=true;
-  try{
-    const body=JSON.stringify({secret:input.value.trim()});input.value='';
-    const res=await fetch('/hub/login',{method:'POST',redirect:'error',cache:'no-store',headers:{'content-type':'application/json','x-jiepai-auth':'1'},body});
-    if(res.ok){location.replace('/'+location.hash);if(location.pathname==='/')location.reload();return;}
-    const data=await res.json();error.textContent=data.message||'未能确认访问权限。';
-  }catch{error.textContent='无法连接主控，请稍后重试。';}
-  error.hidden=false;button.disabled=false;input.focus();
-});`;
 function privateFile(name,secret=false,max=131072){
   const resolved=checkedPath(name),stat=fs.lstatSync(resolved);
   ensure(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.size<=max,'请使用独立目录中的普通授权文件。');
@@ -82,7 +55,14 @@ async function payload(req){
 }
 function createHub(input,options={}){
   const cfg=validate(input),active=new WeakMap();
-  const assets=require('./hub-assets.cjs').prepare(webAssets);
+  const env={...(options.env||process.env),JIEPAI_AGENT:'1'};
+  ensure([undefined,'0','1'].includes(env.JIEPAI_HUB_API_ONLY),'主控界面配置无效。');
+  const apiOnly=env.JIEPAI_HUB_API_ONLY==='1';
+  // In headless deployments none of the presentation layer is required, read,
+  // compressed or served. The three shared data modules still run under Node.
+  const pages=apiOnly?null:require('./hub-assets.cjs');
+  const webAssets=apiOnly?null:require('../edge-server.cjs').webAssets;
+  const assets=apiOnly?null:pages.prepare(webAssets);
   let store;
   function audit(kind,entry){
     if(store?.db.isOpen)store.write(()=>require('./nodes.cjs').audit(store.db,store.network.admin,null,null,kind,entry,'session'));
@@ -93,7 +73,6 @@ function createHub(input,options={}){
     accessHash:cfg.accessHash,terminalConfig:cfg.terminalConfig,active:auth.active,
     windowsPolicy:options.windowsPolicy||(options.env||process.env).JIEPAI_WINDOWS_POLICY,
     verify:req=>auth.assertSession(active.get(req)),session:req=>active.get(req)?.id};
-  const env={...(options.env||process.env),JIEPAI_AGENT:'1'};
   const runtime=createRuntime({...options,dir:cfg.data,env,hub});
   const server=https.createServer({minVersion:'TLSv1.2',cert:cfg.cert,key:cfg.key,requestTimeout:25000,headersTimeout:12000},async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
@@ -106,15 +85,19 @@ function createHub(input,options={}){
       if(!runtime.health().ready)reject(503,'HUB','主控未就绪。');
       const url=req.url,read=req.method==='GET'||req.method==='HEAD';
       if(url==='/hub/login'){
-        // Optional desktop protocol. Only successful same-origin logins can
-        // receive the runtime bootstrap. Old browser and CLI responses stay unchanged.
+        const protocol=req.headers['x-jiepai-bootstrap'];
+        if(apiOnly&&protocol!=='2')reject(426,'UPGRADE','此主控只提供数据接口，请升级节拍桌面版。');
         const result=auth.login(req,res,await payload(req));
-        if(req.headers['x-jiepai-bootstrap']==='1')result.desktop={...runtime.desktopBootstrap(),assets:assets.digests};
+        if(protocol==='2'){
+          const {nonce,health}=runtime.desktopBootstrap();
+          result.desktop={protocol:2,nonce,health};
+        }else if(protocol==='1')result.desktop={...runtime.desktopBootstrap(),assets:assets.digests};
         return respond(res,200,result);
       }
-      if(url==='/hub/access.js'&&read)return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(loginScript);
+      if(apiOnly&&read&&(url==='/'||url==='/hub/access.js'))reject(426,'UPGRADE','此主控只提供数据接口，请升级节拍桌面版。');
+      if(url==='/hub/access.js'&&read)return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(pages.loginScript);
       const user=auth.get(req);
-      if(!user&&read&&url==='/')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(loginPage);
+      if(!user&&read&&url==='/')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(pages.loginPage);
       if(!user)reject(401,'LOGIN','登录已过期，刷新后重新登录。');
       active.set(req,user);
       if(url==='/hub/logout'){
@@ -129,6 +112,7 @@ function createHub(input,options={}){
       if(url.startsWith('/api/agent/'))return await runtime.handle(req,res,cfg.origin);
       if(!read)reject(405,'METHOD','该接口未在远程主控开放。');
       if(url==='/health')return respond(res,200,runtime.health());
+      if(apiOnly)reject(404,'ASSET','此主控不提供页面资源。');
       if(assets.serve(req,res))return;
       if(url==='/hub/console'||url==='/hub/console.js'||url==='/hub/terminal.js'||url==='/hub/terminal.css'){
         const js=require.resolve('@xterm/xterm');

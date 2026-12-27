@@ -52,7 +52,7 @@ window.Crew=(()=>{
     job.preview=packet.preview;
     sync(m,job);
   }
-  async function pull(m,draw){
+  function receiver(m,draw){
     const scope=identity(m);
     let view=slots.get(m);
     if(!view||view.scope!==scope){
@@ -63,8 +63,13 @@ window.Crew=(()=>{
     }
     view.draw=draw;
     const version=view.generation;
-    const crew=await AgentClient.request('/crew?'+scope);
-    if(identity(m)===scope&&view.generation===version&&slots.get(m)===view)update(m,crew);
+    return crew=>{
+      if(identity(m)===scope&&view.generation===version&&slots.get(m)===view)update(m,crew);
+    };
+  }
+  async function pull(m,draw){
+    const apply=receiver(m,draw);
+    apply(await AgentClient.request('/crew?'+identity(m)));
   }
   function warning(m){
     if(m.sample||m.loadingTeam||!m.scope||!m.crew)return '';
@@ -180,5 +185,5 @@ window.Crew=(()=>{
       if(v.scope===identity(m)&&b.isConnected)v.draw();
     }
   });
-  return {send,pull,controls,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
+  return {send,pull,receiver,controls,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
 })();

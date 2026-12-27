@@ -14,7 +14,7 @@ function client(ca){
     if(!path.startsWith('/')||path.startsWith('//')||/[\\\r\n]/.test(path)||new URL(ORIGIN+path).origin!==ORIGIN)throw bad('BAD_ROUTE');
     const data=body===undefined?null:Buffer.from(JSON.stringify(body));
     const headers={origin:ORIGIN,'content-type':'application/json',...(auth?{'x-jiepai-auth':'1'}:{}),
-      ...(bootstrap&&path==='/hub/login'?{'x-jiepai-bootstrap':'1'}:{}),
+      ...(bootstrap&&path==='/hub/login'?{'x-jiepai-bootstrap':bootstrap===2?'2':'1'}:{}),
       ...cookie?{cookie}:{},...nonce?{'x-jiepai-client':nonce}:{}};
     return new Promise((resolve,reject)=>{
       const req=https.request(ORIGIN+path,{ca,agent,rejectUnauthorized:true,minVersion:'TLSv1.2',headers,
@@ -38,21 +38,23 @@ function client(ca){
       req.on('close',()=>clearTimeout(timer));req.on('error',reject);req.end(data||undefined);
     });
   }
-  async function login(secret,desktop=false){
+  async function authenticate(secret,protocol){
     if(!/^[a-f0-9]{64}$/.test(secret))throw bad('BAD_CREDENTIAL');
-    const response=await request('/hub/login',{secret},true,15000,desktop);
+    const response=await request('/hub/login',{secret},true,15000,protocol);
     const session=response.headers['set-cookie']?.[0]?.split(';')[0];
     if(!/^__Host-jp-[a-f0-9]{12}=[a-f0-9]{64}$/.test(session)||response.parsed?.ok!==true||
        !Number.isSafeInteger(response.parsed.expires))throw bad('BAD_SESSION');
     cookie=session;nonce='';
-    if(desktop&&Object.hasOwn(response.parsed,'desktop')){
+    if(protocol===2||Object.hasOwn(response.parsed,'desktop')){
       const boot=response.parsed.desktop;
+      if(protocol===2&&boot?.protocol!==2)throw bad('UPGRADE');
       if(typeof boot?.nonce!=='string'||!/^[a-f0-9]{64}$/.test(boot.nonce)||
           boot.health?.ready!==true||boot.health.hub!==true||!Number.isSafeInteger(boot.health.version))
         throw bad('BAD_BOOTSTRAP');
       nonce=boot.nonce;
       const result={expires:response.parsed.expires,health:boot.health};
-      // Asset hints are optional. A missing or malformed set keeps network loading.
+      if(protocol===2)return result;
+      // Version 1 is retained only for older clients and browser deployments.
       if(Array.isArray(boot.assets)&&boot.assets.length===3&&
           boot.assets.every(d=>typeof d==='string'&&/^[a-f0-9]{64}$/.test(d)))result.assets=boot.assets;
       return result;
@@ -64,10 +66,25 @@ function client(ca){
     if(!page.text.includes('name="jiepai-hub"')||!nonce)throw bad('BAD_PAGE');
     return {expires:response.parsed.expires};
   }
+  // Never fall back to downloading HTML in a native or management session.
+  async function loginLocal(secret){
+    try{
+      const result=await authenticate(secret,2);
+      return {...result,nonce};
+    }catch(e){
+      if(cookie)try{await logout();}catch{/* Preserve the original handshake failure. */}
+      throw e;
+    }
+  }
+  async function login(secret,legacy=false){
+    if(legacy)return authenticate(secret,1);
+    const {expires,health}=await loginLocal(secret);
+    return {expires,health};
+  }
   async function logout(){
     try{if(cookie)await request('/hub/logout',{},true,4500);}finally{nonce='';cookie='';agent.destroy();}
   }
   const api=async(route,body,ms)=>(await request('/api/agent'+route,body,false,ms)).parsed;
-  return {login,logout,api,request,sessionCookie:()=>cookie};
+  return {login,loginLocal,logout,api,request,sessionCookie:()=>cookie};
 }
 module.exports={client,ORIGIN};

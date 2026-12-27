@@ -285,6 +285,16 @@ function selected(req,key,memberId){
   if(!bound||bound.library!==libraryId(req.actor))return null;
   const data=library(req),team=T.state(req.store.db,key);
   if(!data.chat||!team.enabled||!T.studio(req.store.db,key))return null;
+  return pickMember(data,team,memberId);
+}
+// Dashboard only. Reuse this read's verified library and roster for all rows.
+// Dispatch and rechecks still call selected() with current, uncached records.
+function readyMembers(req,key,data,team){
+  const bound=link(req.store.db,key);
+  if(!data.chat||!team.enabled||bound?.library!==libraryId(req.actor)||!T.studio(req.store.db,key))return new Set();
+  return new Set(team.config.members.filter(m=>pickMember(data,team,m.id)).map(m=>m.id));
+}
+function pickMember(data,team,memberId){
   const m=team.config.members.find(x=>x.id===memberId);
   const model=team.config.models.find(x=>x.id===m?.models[0]);
   if(!model?.enabled)return null;
@@ -402,4 +412,4 @@ async function route(req,path){
   }
   reject(404,'NOT_FOUND','团队操作不存在。');
 }
-module.exports={route,library,initial,roleMd,expand,apply,allows,selected,chatAllowed,chatAuth,recheckChat,localChoice,compose,validatePlan};
+module.exports={route,library,initial,roleMd,expand,apply,allows,selected,readyMembers,chatAllowed,chatAuth,recheckChat,localChoice,compose,validatePlan};

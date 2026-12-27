@@ -94,7 +94,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       require('./changesets.cjs').recover(store);
       calls=require('./discussion-calls.cjs').createCalls(store,local);
       calls.recover();
-      stream=require('./stream.cjs').createStream(store);
+      stream=require('./stream.cjs').createStream(store,{health,active:hub?.active});
       if(hub){
         store.network=require('./nodes.cjs').createNetwork(store,hub);
         store.remoteProbes=require('./remote-probes.cjs').create(store,store.network);

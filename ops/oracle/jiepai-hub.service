@@ -9,6 +9,7 @@ Type=simple
 User=jiepai-hub
 Group=jiepai-hub
 WorkingDirectory=/opt/jiepai/v10
+Environment=JIEPAI_HUB_API_ONLY=1
 Environment=NODE_ENV=production JIEPAI_REAL=0 JIEPAI_SIMULATE=0 JIEPAI_NOTICES=0 NODE_DISABLE_COMPILE_CACHE=1
 Environment=PATH=/opt/jiepai/bin:/usr/bin:/bin
 Environment=LANG=C.UTF-8

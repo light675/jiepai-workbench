@@ -2434,7 +2434,14 @@ const actions = {
   'edit-project': () => showProjectForm(true),
   'new-project': () => showProjectForm(false),
   'switch-project': async ({id}) => {
+    const origin = view;
     if (!await selectProject(id)) return;
+    // The user may have opened Agent while the storage lock was finishing.
+    // Preserve that navigation, rebind only if it rendered the prior project.
+    if (view === 'agent' && origin !== 'agent') {
+      if ($('#project-control .current')?.dataset.id !== state.selected) render();
+      return;
+    }
     dialog.close();
     calendarOffset = ganttOffset = 0;
     route('overview');

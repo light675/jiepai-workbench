@@ -14,18 +14,23 @@ function build(out,snapshot){
   const commit=run('git',['rev-parse','HEAD']);
   assert.match(commit,/^[a-f0-9]{40}$/);
   if(!snapshot)assert.equal(run('git',['status','--porcelain','--untracked-files=all']),'');
-  const name='Jiepai-Server-11.2.0-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
+  const name='Jiepai-Server-11.3.0-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
   fs.mkdirSync(out,{mode:0o700});fs.mkdirSync(dst,{mode:0o700});fs.mkdirSync(core,{mode:0o700});
-  const sources=require('../pack-desktop.cjs').collect().filter(f=>/^(?:agent|dist|node_modules)\//.test(f.name)||
-    ['LICENSE','package-lock.json','edge-server.cjs','ai-service.cjs','docs/ws-LICENSE.txt','docs/xterm-LICENSE.txt'].includes(f.name));
+  // These three shared modules validate server data. No WebView assets or terminal client.
+  const shared=['dist/data.js','dist/project-access.js','dist/agent-roster.js'];
+  const sources=require('../pack-desktop.cjs').collect().filter(({name})=>
+    (/^agent\//.test(name)&&!/^agent\/(?:(desktop|integrity|service-host|hub-assets)\.cjs|console\.(html|js))$/.test(name))||
+    name.startsWith('node_modules/ws/')||shared.includes(name)||
+    ['LICENSE','package-lock.json','docs/ws-LICENSE.txt'].includes(name));
+  assert.deepEqual(sources.filter(f=>f.name.startsWith('dist/')).map(f=>f.name).sort(),shared.sort());
+  assert.ok(!sources.some(f=>/\.(html|css)$/.test(f.name)||f.name.startsWith('node_modules/@xterm/')));
   for(const item of sources){
     const target=path.join(core,item.name);
     assert.equal(hash(item.from),item.sha256);
     fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(item.from,target,fs.constants.COPYFILE_EXCL);
   }
   const packed=path.join(dst,'core.tar.gz');
-  run('tar',['-czf',packed,'agent','dist','node_modules','ai-service.cjs','edge-server.cjs','LICENSE',
-    'package-lock.json','docs/ws-LICENSE.txt','docs/xterm-LICENSE.txt'],core);
+  run('tar',['-czf',packed,'agent','dist','node_modules','LICENSE','package-lock.json','docs/ws-LICENSE.txt'],core);
   for(const name of wrappers){
     const src=path.join(root,'ops/oracle',name);
     assert.ok(fs.lstatSync(src).isFile());

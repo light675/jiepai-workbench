@@ -1,0 +1,154 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const WS=require('ws'),{once}=require('node:events'),{randomUUID}=require('node:crypto');
+const {build}=require('../../qa/coop.cjs');
+const {labHub,until,pause}=require('../../qa/hub.cjs');
+const {scope}=require('../../agent/records.cjs');
+const {hostingTag,push}=require('../../agent/stream.cjs');
+
+async function socket(t,a,ticket,after=0,alternate){
+  const ws=new WS(a.origin.replace(/^http/,'ws')+'/api/agent/stream',{origin:a.origin,
+    ...(a.tls?{ca:a.tls.ca,headers:{cookie:(alternate||a).cookie()}}:{})});
+  t.after(()=>ws.terminate());
+  const frames=[];
+  ws.on('message',raw=>frames.push(JSON.parse(raw)));
+  await once(ws,'open');
+  const send=body=>ws.send(JSON.stringify(body));
+  send({ticket,after});
+  return {ws,send,frames,next:(type,id)=>until(()=>{
+    const i=frames.findIndex(f=>f.type===type&&(!id||f.id===id));
+    return i<0?null:frames.splice(i,1)[0];
+  },4000,'收不到 '+type)};
+}
+const options={type:'snapshot',id:1,channel:'team',limit:30};
+test('实时快照 · 首包与只读接口一致，新增消息只传差量，切换、取消、重连和旧订阅互不影响',async t=>{
+  const a=await build(t);
+  await a.sync();
+  await a.msg({text:'组内'});
+  await a.msg({channel:'beta',text:'其它频道'});
+  await a.msg({projectId:'other',text:'其它项目'});
+  const ticket=await a.call('/stream-ticket',a.s);
+  assert.equal(ticket.snapshot,1);
+  const c=await socket(t,a,ticket.ticket);
+  await c.next('events');
+  c.send(options);
+  const first=await c.next('snapshot');
+  assert.equal(first.id,1);assert.equal(first.reset,true);assert.equal(first.channel,'team');
+  const fallback=await a.call('/snapshot'+a.query+'&channel=team&limit=30');
+  assert.deepEqual(first.parts,fallback.parts);
+  for(const [name,url] of Object.entries({health:'/health',roster:'/teams/roster'+a.query,topics:'/topics'+a.query,
+    orders:'/orders'+a.query,crew:'/crew'+a.query,runs:'/runs'+a.query+'&limit=30',messages:'/messages'+a.query+'&channel=team',
+    archives:'/messages'+a.query+'&archive=direct'}))assert.deepEqual(first.parts[name],await a.call(url),name);
+  assert.doesNotMatch(JSON.stringify(first),/其它频道|其它项目/);
+  c.send({type:'refresh',id:1});
+  const refreshed=await c.next('snapshot');
+  assert.equal(refreshed.refreshed,true);assert.deepEqual(refreshed.parts,{});
+  await a.msg({text:'新消息'});
+  const fresh=await c.next('snapshot');
+  assert.deepEqual(Object.keys(fresh.parts),['messages']);
+  assert.equal(fresh.parts.messages.drop,0);assert.equal(fresh.parts.messages.append[0].text,'新消息');
+  c.send({...options,id:2,channel:'beta'});
+  const switched=await c.next('snapshot',2);
+  assert.equal(switched.reset,true);assert.equal(switched.parts.messages.items[0].text,'其它频道');
+  c.send({type:'cancel',id:2});
+  await a.msg({channel:'beta',text:'待恢复'});
+  await pause(360);
+  assert.ok(c.frames.every(x=>x.type==='events'));
+  assert.doesNotMatch(JSON.stringify(c.frames),/待恢复/);
+  c.ws.terminate();
+  const back=await socket(t,a,(await a.call('/stream-ticket',a.s)).ticket,Number.MAX_SAFE_INTEGER);
+  back.send({...options,id:3,channel:'beta'});
+  assert.equal((await back.next('snapshot',3)).parts.messages.items.at(-1).text,'待恢复');
+  back.send({...options,id:4,limit:201});
+  assert.equal((await back.next('snapshot-error',4)).code,'SNAPSHOT_UNAVAILABLE');
+  back.send({...options,id:5,channel:'missing'});
+  assert.equal((await back.next('snapshot',5)).channel,'alpha');
+  back.send({...options,id:6,projectId:'other'});
+  await until(()=>back.ws.readyState===WS.CLOSED);
+  await a.call('/snapshot'+a.query+'&method=POST',undefined,400);
+  const seat=await a.seat('beta');
+  await a.call('/snapshot'+a.query,undefined,403,seat);
+  await a.call('/stream-ticket',{workspace:true},403,seat);
+  await a.call('/stream-ticket',{workspace:true,...a.s},400);
+});
+test('主控快照 · 不跨登录会话，滚动窗口复用消息权限与 500 条边界，不触发写入',async t=>{
+  const a=await labHub(t);
+  await a.login();
+  const b=a.another();await b.login();
+  const {db,network}=a.store(),key=scope(network.admin,a.s);
+  const insert=db.prepare("INSERT INTO messages(id,scope,channel,speaker,body,task_id,impact,created_at) VALUES(?,?,'team','user',?,'',0,?)");
+  a.store().write(()=>{for(let i=0;i<520;i++)insert.run(randomUUID(),key,'内容'+i,i);});
+  const ticket=await a.call('/stream-ticket',a.s);
+  const wrong=await socket(t,a,ticket.ticket,0,b);
+  await until(()=>wrong.ws.readyState===WS.CLOSED);
+  assert.equal(wrong.frames.length,0);
+  const c=await socket(t,a,ticket.ticket);
+  const changes=()=>db.prepare('SELECT total_changes() AS n').get().n,before=changes();
+  c.send(options);
+  const first=await c.next('snapshot');
+  assert.equal(first.parts.messages.items.length,500);
+  assert.equal(first.parts.messages.items[0].text,'内容20');
+  assert.equal(first.parts.messages.more,true);
+  assert.equal(changes(),before);
+  const id=randomUUID();
+  a.store().write(()=>{insert.run(id,key,'最新',521);push(db,key,'message',id);});
+  const diff=await c.next('snapshot');
+  assert.equal(diff.reset,false);assert.equal(diff.parts.messages.drop,1);
+  assert.deepEqual(diff.parts.messages.append.map(x=>x.text),['最新']);
+  await a.auth('logout',{});
+  await until(()=>c.ws.readyState===WS.CLOSED);
+});
+test('工作区摘要 · 只读自己的托管记录，首包、变更和保活只含摘要，禁用所有查询',async t=>{
+  const a=await labHub(t);await a.login();
+  const {db,network}=a.store(),actor=network.admin;
+  const issue=()=>a.call('/stream-ticket',{workspace:true});
+  const token=await issue();
+  assert.equal(token.hosted,1);
+  const c=await socket(t,a,token.ticket);
+  const initial=await c.next('hosting-revisions');
+  assert.deepEqual(initial,{type:'hosting-revisions',tag:hostingTag(db,actor)});
+  const agent=await socket(t,a,(await a.call('/stream-ticket',a.s)).ticket);
+  agent.send(options);
+  assert.equal((await agent.next('snapshot')).hostingTag,initial.tag);
+  const add=owner=>a.store().write(()=>db.prepare("INSERT INTO hosted_projects VALUES(?,?,?,?,?,?,?,'archived',1,'d','{}','proof',?,1,1,NULL)")
+    .run(randomUUID(),randomUUID(),owner,actor.source,a.s.instance,a.s.generation,'项目',randomUUID()));
+  add(randomUUID());await pause(640);assert.deepEqual(c.frames,[]);
+  add(actor.owner);
+  const changed=await c.next('hosting-revisions');
+  assert.notEqual(changed.tag,initial.tag);
+  assert.deepEqual(changed,{type:'hosting-revisions',tag:hostingTag(db,actor)});
+  const delta=await agent.next('snapshot');
+  assert.deepEqual(delta.parts,{});assert.equal(delta.hostingTag,changed.tag);
+  const now=Date.now();
+  t.mock.method(Date,'now',()=>now+19000);
+  assert.deepEqual(await c.next('hosting-revisions'),changed);
+  assert.deepEqual(await agent.next('hosting-revisions'),changed);
+  c.send(options);await until(()=>c.ws.readyState===WS.CLOSED);
+  assert.deepEqual(c.frames,[]);
+});
+
+test('快照性能 · 多人团队每次就绪检查只读一次目录，普通消息追加和空闲心跳不重读目录',async t=>{
+  const a=await labHub(t,{env:{JIEPAI_AGENT:'1',JIEPAI_SIMULATE:'0',JIEPAI_REAL:'0',JIEPAI_NOTICES:'0'}});
+  await a.login();
+  await a.post('/global-team/initialize',{});
+  const {db}=a.store(),original=db.prepare;
+  let loads=0;
+  t.mock.method(db,'prepare',function(sql,...rest){
+    if(sql.startsWith('SELECT revision,data,digest FROM global_team_libraries'))loads++;
+    return original.call(this,sql,...rest);
+  });
+  const c=await socket(t,a,(await a.call('/stream-ticket',a.s)).ticket);
+  c.send({...options,channel:'alpha'});
+  const initial=await c.next('snapshot');
+  assert.ok(initial.parts.roster.members.length>=3);
+  assert.equal(initial.channel,initial.parts.roster.lead);assert.notEqual(initial.channel,'alpha');
+  assert.equal(loads,1);
+  await a.post('/messages',{id:randomUUID(),channel:initial.channel,text:'测试追加',taskId:'',impact:false});
+  const diff=await c.next('snapshot');
+  assert.equal(diff.parts.messages.append[0].text,'测试追加');
+  assert.equal(diff.channel,initial.channel);
+  await pause(850);assert.equal(loads,1);
+  c.send({type:'refresh',id:1});
+  assert.deepEqual((await c.next('snapshot')).parts,{});
+  assert.equal(loads,2);
+});

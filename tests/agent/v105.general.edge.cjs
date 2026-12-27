@@ -131,7 +131,7 @@ test('10.5 本机概览 · 托管核对进行中切到通用项目，读取最�
   const url=first.url().split('#')[0]+'#overview';
   await first.close();
   const p=await context.newPage(),resume=Promise.withResolvers();
-  const request=/\/api\/agent\/hosting\?/;
+  const request=/\/api\/agent\/host-snapshot$/;
   await p.route(request,async route=>{
     await resume.promise;
     await route.continue();

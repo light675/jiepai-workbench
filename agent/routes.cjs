@@ -25,7 +25,7 @@ function route(req) {
     }
     return store.network.route(req,path);
   }
-  if(/^\/hosting(?:\/|$)/.test(path))return require('./hosted.cjs').route(req,path);
+  if(path==='/host-snapshot'||/^\/hosting(?:\/|$)/.test(path))return require('./hosted.cjs').route(req,path);
   if(/^\/capacity(?:\/|$)/.test(path))return require('./capacity.cjs').route(req,path);
   if(/^\/supervision(?:\/|$)/.test(path))return require('./supervision.cjs').route(req,path);
   if(/^\/cycles(?:\/|$)/.test(path))return require('./cycles.cjs').route(req,path);
@@ -35,6 +35,7 @@ function route(req) {
   if(/^\/(?:messages|topics|orders|queue|meetings|seats|attachments|bulletins|directives|calls|stream-ticket|controls\/(?:project|all))(?:\/|$)/.test(path))
     return require('./cooperation.cjs').cooperate(req,path);
   require('./actors.cjs').owner(actor);
+  if(path==='/snapshot'&&method==='GET')return req.stream.snapshot(req);
   if(/^\/project-import(?:\/|$)/.test(path))return require('./project-import.cjs').route(req,path);
   if(/^\/global-team(?:\/|$)/.test(path))return require('./global-team.cjs').route(req,path);
   if(/^\/studio(?:\/|$)/.test(path))return require('./studio.cjs').route(req,path);

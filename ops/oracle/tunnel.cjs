@@ -1,7 +1,7 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),net=require('node:net'),crypto=require('node:crypto');
-const {spawn}=require('node:child_process'),{once}=require('node:events'),{setTimeout:pause}=require('node:timers/promises');
-const {ORIGIN,client}=require('./client.cjs');
+const {spawn}=require('node:child_process'),{setTimeout:pause}=require('node:timers/promises');
+const {ORIGIN}=require('./client.cjs');
 const host='127.0.0.1';
 const fail=code=>Object.assign(new Error(code),{code});
 function read(dir){
@@ -23,15 +23,17 @@ function spawnSsh(args,options={}){
     '-o','ControlMaster=no','-o','PermitLocalCommand=no','-o','PasswordAuthentication=no','-o','RequestTTY=no'];
   const keys=/^(SystemRoot|Windir|UserProfile|LocalAppData|ProgramData|ProgramFiles|HomeDrive|HomePath|Temp|Tmp|SystemDrive|AllUsersProfile)$/i;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keys.test(k)));
-  const relay=options.relay;
-  const proc=spawn(exe,[...shared,...(relay?['-v']:[]),...args],{shell:false,windowsHide:true,
-    stdio:relay?['ignore','ignore','pipe']:'ignore',env,cwd:relay||path.dirname(exe)});
+  const relay=options.relay,listen=relay||options.hub;
+  const proc=spawn(exe,[...shared,...(listen?['-v']:[]),...args],{shell:false,windowsHide:true,
+    stdio:listen?['ignore','ignore','pipe']:'ignore',env,cwd:relay||path.dirname(exe)});
   // Consume only the fixed readiness message. SSH diagnostics are never forwarded or written.
   let confirmed=false,tail='';
-  if(relay)proc.stderr.on('data',data=>{
+  const success=relay?/remote forward success for: listen 127\.0\.0\.1:17648\b/:
+    /Local forwarding listening on 127\.0\.0\.1 port 17646\b/;
+  if(listen)proc.stderr.on('data',data=>{
     if(confirmed)return;
     const s=tail+data.toString('ascii');
-    if(/remote forward success for: listen 127\.0\.0\.1:17648\b/.test(s)){confirmed=true;tail='';}
+    if(success.test(s)){confirmed=true;tail='';}
     else tail=s.slice(-160);
   });
   let ended=false;
@@ -49,23 +51,34 @@ async function available(port){
     s.listen({host,port,exclusive:true},()=>s.close(resolve));
   });
 }
-async function open(profile,notify,session=client(profile.ca)){
+// A localized or quiet OpenSSH build may omit its listener diagnostic. Connect
+// only to loopback, send no bytes, then let the independently pinned clients
+// authenticate. Never re-bind the port while ssh itself is trying to bind.
+async function listening(){
+  return new Promise(resolve=>{
+    const local=net.connect({host,port:17646});
+    const finish=ok=>{local.destroy();resolve(ok);};
+    local.once('connect',()=>finish(true));
+    local.once('error',()=>finish(false));
+    local.setTimeout(110,()=>finish(false));
+  });
+}
+async function open(profile,notify){
   await available(17646);
-  const link=spawnSsh(['-L','127.0.0.1:17646:127.0.0.1:17646',profile.alias]);
+  const link=spawnSsh(['-L','127.0.0.1:17646:127.0.0.1:17646',profile.alias],{hub:true});
   notify?.(link);
-  const end=Date.now()+20000;
+  const start=Date.now(),end=start+20000;
+  let next=start+1500,checking=false,found=false;
   try{
     while(link.alive()&&Date.now()<end){
-      try{
-        const page=await session.request('/',undefined,false,3500);
-        if(link.alive()&&page.text.includes('/hub/access.js'))return link;
-      }catch(e){
-        if(!['ECONNREFUSED','ECONNRESET','DEADLINE','EPIPE'].includes(e.code))throw e;
-        // A refused local socket is the normal state while OpenSSH verifies the
-        // host. Retry the local port quickly; keep the backoff for network errors.
-        if(e.code==='ECONNREFUSED'){await pause(65);continue;}
+      // This signal only schedules TLS handshakes. Both clients still pin the
+      // HTTPS leaf independently. No HTTP probe, login page or TLS downgrade.
+      if(link.confirmed()||found)return link;
+      if(!checking&&Date.now()>=next){
+        checking=true;
+        listening().then(ready=>{found=ready;},()=>{}).finally(()=>{checking=false;next=Date.now()+120;});
       }
-      await pause(220);
+      await pause(30);
     }
     throw fail('CONNECT');
   }catch(e){await link.close();throw e;}

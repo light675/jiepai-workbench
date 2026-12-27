@@ -130,11 +130,12 @@ namespace Jiepai {
                     }
                     if(!SafePage(core.Source))return;
                     // A hash-only route change has no new HTTP response.
-                    if(opt.Cloud&&e.HttpStatusCode!=200&&!(loaded&&e.HttpStatusCode==0)){
+                    if(opt.Cloud&&e.HttpStatusCode!=200&&e.HttpStatusCode!=0){
                         Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});return;
                     }
                     try{
-                        var result=await core.ExecuteScriptAsync("!!(document.getElementById('content') && typeof syncRoute==='function' && typeof hasEdits==='function')");
+                        var result=await core.ExecuteScriptAsync("!!(document.getElementById('content') && typeof syncRoute==='function' && typeof hasEdits==='function'"+
+                            (opt.Cloud?" && AgentClient.enabled && AgentClient.hub && document.querySelector('meta[name=jiepai-ui]')?.content==='desktop'":"")+")");
                         if(!Alive(current)||epoch!=serviceEpoch)return;
                         if(result!="true"){Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});return;}
                         if(!opt.Legacy&&!opt.Cloud&&!opt.Demo&&opt.Overview&&!localStartChosen){
@@ -148,7 +149,7 @@ namespace Jiepai {
                                 (opt.Cloud?"true":"false")+")===true})()");
                             if(!Alive(current)||epoch!=serviceEpoch)return;
                             if(bind!="true"){
-                                if(opt.Cloud){CloudOffline("甲骨文服务尚未更新工作区菜单，请核对服务器版本。");return;}
+                                if(opt.Cloud){CloudOffline("本机工作区菜单不可用，请检查桌面版文件。");return;}
                                 throw new InvalidDataException("Workspace menu unavailable");
                             }
                         }

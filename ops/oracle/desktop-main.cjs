@@ -57,26 +57,25 @@ function main(){
     try{require('../host.cjs').verifyEngine(engine);}catch{throw problem('PACKAGE');}
     profile=read(process.argv[2]);
     c=client(profile.ca);
-    const live=await open(profile,p=>{link=p;if(ending)void p.close();},c);
+    const live=await open(profile,p=>{link=p;if(ending)void p.close();});
     if(ending){await live.close();return;}
     live.done.then(()=>{if(!ending)fail('CONNECT');});
-    // The SSH tunnel and the public login page are already verified and pinned.
-    // Let the native WebView run its own certificate check while we authenticate.
+    // Authenticate in parallel with the independent native certificate check.
     send('VERIFY');
-    const login=await c.login(first.slice(6),true);first='';
+    const login=await c.loginLocal(first.slice(6));first='';
     if(ending){await c.logout();return;}
-    const health=login.health||await c.api('/health');
+    const health=login.health;
     if(!health?.ready||!health.hub)throw problem('HUB');
     if(ending)return;
-    // Missing or expired Windows test permission never blocks the project UI.
-    try{device=await auxiliary(profile);}catch{device=null;}
-    if(ending){device?.peer.close();return;}
     const fingerprint=new crypto.X509Certificate(profile.ca).fingerprint256.replaceAll(':','');
     clearTimeout(watchdog);ready=true;
-    if(health.version>=11)endRelay=require(path.join(engine,'agent/studio-git.cjs')).relay(c);
-    if(login.assets)send('ASSETS '+login.assets.join(' '));
+    send('BOOT 2 '+login.nonce);
     send('SESSION '+fingerprint+' '+c.sessionCookie());
     send('READY '+ORIGIN+'/#overview');
+    // Local test-node checks (including its load sampling) do not gate the UI.
+    if(health.version>=11)endRelay=require(path.join(engine,'agent/studio-git.cjs')).relay(c);
+    try{device=await auxiliary(profile);}catch{device=null;}
+    if(ending)device?.peer.close();
   }
   async function run(encoded){
     if(!device)throw problem('WINDOWS_POLICY');

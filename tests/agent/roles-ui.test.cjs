@@ -8,6 +8,14 @@ const refresh=p=>p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-tea
 const input=p=>p.locator('#ag-compose textarea');
 const ui=p=>p.locator('dialog.gt-window');
 const waitDialog=p=>ui(p).locator('.gt-layout:not([inert])').waitFor();
+// These tests supply synthetic /crew HTTP responses. Use the original ticket
+// shape to exercise older servers. Fast-path tests use the real WS contract.
+async function originalTicket(context){
+  await context.route('**/api/agent/stream-ticket',async r=>{
+    const response=await r.fetch(),json=await response.json();
+    delete json.snapshot;await r.fulfill({response,json});
+  });
+}
 function remote(id,channel,account,catalog,fixed=false){
   return {id,nodeId:'test-node',nodeName:'甲骨文',remote:true,channel,provider:channel,account,
     label:{agy:'Antigravity CLI (agy)',codex:'Codex CLI',opencode:'OpenCode CLI'}[channel],selected:true,
@@ -60,7 +68,8 @@ test('角色选模 · 历史固定行和动态模型按工具、工作端、账�
   assert.ok(await dialog.locator('.gt-body').evaluate(e=>e.scrollWidth-e.clientWidth<2));
 });
 test('对话 · 未配置允许保存但不运行，消息旁持久显示原因，快捷入口定位授权、角色和团队',async t=>{
-  const f=isolated(t),{tab}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver:f.driver});
+  const f=isolated(t),{tab,context}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver:f.driver});
+  await originalTicket(context);
   const p=await tab('agent',ready());await connected(p);
   const code=x=>p.locator('[data-readiness="'+x+'"]');
   await code('NO_MODEL').waitFor();await code('NO_MODEL').locator('button').click();
@@ -87,6 +96,7 @@ test('对话 · 未配置允许保存但不运行，消息旁持久显示原因�
 });
 test('对话 · 真实消息与运行关联，增量与轮询保留草稿、选区和输入法，失败后丢弃迟到包',async t=>{
   const {tab,context}=await lab(t);
+  await originalTicket(context);
   await context.addInitScript(()=>{
     const WebSocket=window.WebSocket;
     window.WebSocket=class extends WebSocket{

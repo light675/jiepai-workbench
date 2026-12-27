@@ -159,6 +159,11 @@ test('已有工程 · 真实绑定仅载入职责，分析可取消，秘书登�
   fs.mkdirSync(base);fs.writeFileSync(path.join(base,'index.js'),'// TODO: finish tests');
   t.mock.method(imports,'route',imports.create({picker:async()=>base}));
   const p=await local(t),form=await open(p),actions=[];
+  // This case injects proposals via the pre-snapshot GET /crew endpoint.
+  await p.route('**/api/agent/stream-ticket',async r=>{
+    const response=await r.fetch(),json=await response.json();
+    delete json.snapshot;await r.fulfill({response,json});
+  });
   p.on('request',r=>{
     if(r.method()==='POST'&&r.url().includes('/api/agent/crew/'))actions.push(new URL(r.url()).pathname);
   });
@@ -184,7 +189,8 @@ test('已有工程 · 真实绑定仅载入职责，分析可取消，秘书登�
     accepted.push(r.request().postDataJSON());
     return r.fulfill({json:crew});
   });
-  await p.locator('[data-intake]').filter({hasText:'核对待办'}).first().waitFor({timeout:13000});
+  await p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
+  await p.locator('[data-intake]').filter({hasText:'核对待办'}).first().waitFor();
   await button.click();await dialog.waitFor();
   assert.equal(await dialog.locator('input:checked,img').count(),0);
   await dialog.locator('button[type=submit]').click();

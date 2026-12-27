@@ -56,6 +56,7 @@ function suspend(req,key){
 function cooperate(req,path){
   const {actor,method}=req,post=method==='POST';
   if(path==='/controls/all'&&post)return stopAll(req);
+  if(path==='/stream-ticket'&&post){owner(actor);return req.stream.issue(req);}
   const {key,fields}=project(req);
   if(path==='/seats')return seats(req,key);
   if(path==='/messages')return chat.messages(req);
@@ -72,7 +73,6 @@ function cooperate(req,path){
   if(path==='/calls/stop'&&post)return req.calls.stop(req,key);
   if(path==='/calls/preview'&&post)return req.calls.preview(req,key);
   owner(actor);
-  if(path==='/stream-ticket'&&post)return req.stream.issue(req);
   if(path==='/controls/project'&&post)return suspend(req,key);
   if(path==='/queue/context'&&post)return saveGraph(req,key);
   if(path==='/queue/advance'&&post){object(req.body,names);queue.pulse(req,Date.now(),key);return queue.list(req,key);}

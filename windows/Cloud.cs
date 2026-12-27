@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Net;
@@ -15,15 +16,98 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
 namespace Jiepai {
+    // The trusted package supplies every byte of the desktop presentation. The
+    // only substitution from the authenticated hub is a fixed-format nonce.
+    internal sealed class DesktopPage {
+        const string Token="name=\"jiepai-runtime\" content=\"off\"";
+        internal const string Headers="Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"+
+            "Cross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data:; "+
+            "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'; "+
+            "connect-src 'self' wss://127.0.0.1:17646";
+        sealed class FileEntry {
+            public string name {get;set;}
+            public string sha256 {get;set;}
+        }
+        sealed class Package {
+            public FileEntry[] files {get;set;}
+        }
+        readonly Dictionary<string,byte[]> files=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        static string Digest(byte[] data){
+            using(var hash=SHA256.Create())return BitConverter.ToString(hash.ComputeHash(data)).Replace("-","").ToLowerInvariant();
+        }
+        static byte[] Read(string root,string relative,string digest){
+            var info=new FileInfo(Path.Combine(root,relative));
+            if(!info.Exists||info.Length<1||info.Length>16777216||(info.Attributes&FileAttributes.ReparsePoint)!=0)
+                throw new InvalidDataException();
+            byte[] content=File.ReadAllBytes(info.FullName);
+            if(!String.Equals(Digest(content),digest,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
+            return content;
+        }
+        internal static DesktopPage Load(string app){
+            string digest=null;
+            using(var input=new StreamReader(typeof(DesktopPage).Assembly.GetManifestResourceStream("components.sha256"),Encoding.UTF8)){
+                string line;
+                while((line=input.ReadLine())!=null){
+                    if(line.Length>=67&&line.Substring(66).Replace('\\','/')=="app/release-manifest.json")digest=line.Substring(0,64);
+                }
+            }
+            var utf8=new UTF8Encoding(false,true);
+            var manifest=utf8.GetString(Read(app,"release-manifest.json",digest));
+            var list=new JavaScriptSerializer().Deserialize<Package>(manifest).files;
+            var trusted=new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach(var item in list)if(item.name.StartsWith("dist/",StringComparison.Ordinal))trusted.Add(item.name,item.sha256);
+            Func<string,byte[]> asset=name=>Read(app,"dist/"+name,trusted["dist/"+name]);
+            var page=new DesktopPage();
+            string html=utf8.GetString(asset("index.html"));
+            if(!html.Contains(Token)||!html.Contains("<head>")||!html.Contains("<script src=\"data.js\"></script>"))
+                throw new InvalidDataException();
+            // Preserve the shipped script and stylesheet order, with just three
+            // in-memory subresource loads instead of dozens of WebView callbacks.
+            for(int i=0;i<2;i++){
+                string pattern=i==0?@"<script defer src=""([a-zA-Z0-9_-]+\.js)""></script>":
+                    @"<link rel=""stylesheet"" href=""([a-zA-Z0-9_-]+\.css)"">";
+                string route=i==0?"/hub/workspace.js":"/hub/workspace.css";
+                var content=new StringBuilder();
+                html=Regex.Replace(html,pattern,match=>{
+                    bool first=content.Length==0;
+                    if(!first)content.Append(i==0?"\n;\n":"\n");
+                    content.Append(utf8.GetString(asset(match.Groups[1].Value)));
+                    if(!first)return "";
+                    return i==0?"<script defer src=\""+route+"\"></script>":"<link rel=\"stylesheet\" href=\""+route+"\">";
+                });
+                if(content.Length==0)throw new InvalidDataException();
+                page.files.Add(route,utf8.GetBytes(content.ToString()));
+            }
+            page.files.Add("/data.js",asset("data.js"));
+            page.files.Add("/",utf8.GetBytes(html.Replace("<head>","<head><meta name=\"jiepai-hub\" content=\"authenticated\">"+
+                "<meta name=\"jiepai-ui\" content=\"desktop\">")));
+            return page;
+        }
+        internal void Bind(string nonce){
+            if(!Regex.IsMatch(nonce??"",@"\A[a-f0-9]{64}\z"))throw new InvalidDataException();
+            string html=Encoding.UTF8.GetString(files["/"]);
+            if(!html.Contains(Token))throw new InvalidDataException();
+            files["/"]=Encoding.UTF8.GetBytes(html.Replace(Token,"name=\"jiepai-runtime\" content=\""+nonce+"\""));
+        }
+        internal bool Get(string route,out byte[] data,out string type){
+            type=route=="/"?"text/html":route.EndsWith(".css",StringComparison.Ordinal)?"text/css":"text/javascript";
+            return files.TryGetValue(route,out data);
+        }
+        internal static bool Api(string method,string route){
+            return (method=="GET"||method=="POST")&&route.StartsWith("/api/agent/",StringComparison.Ordinal)||
+                method=="GET"&&route=="/hub/sessions"||method=="POST"&&(route=="/hub/logout"||route=="/hub/revoke");
+        }
+    }
+
     internal sealed partial class WorkspacePane {
         Timer testTimer;
         internal bool offline,testing,cancelling,choosing,windowsLinked;
         string windowsProject="";
         internal string statusText="";
-        string fingerprint,session;
+        string fingerprint,session,bootstrapNonce;
         TaskCompletionSource<bool> cloudLogin;
         Task<long> verifiedAt;
-        Task<byte[][]> pageAssets;
+        Task<DesktopPage> pageAssets;
 
         async void SetStatus(string state,string message){
             statusText=message;
@@ -57,9 +141,9 @@ namespace Jiepai {
             if(settings==null||settings.version!=1||settings.origin!=Options.CloudOrigin||
                !Regex.IsMatch(settings.certificate??"",@"\A[A-F0-9]{64}\z"))throw new InvalidDataException();
             fingerprint=settings.certificate;
-            session=null;
+            session=bootstrapNonce=null;
             verifiedAt=null;
-            pageAssets=null;
+            pageAssets=Task.Run(()=>DesktopPage.Load(Path.Combine(Program.Bin,"app")));
             cloudLogin=new TaskCompletionSource<bool>();
         }
         void LoginCloud(){
@@ -82,14 +166,14 @@ namespace Jiepai {
                 }
                 splash.Text="正在验证安全连接…";
                 verifiedAt=VerifyEndpoint(fingerprint);
-            }else if(line.StartsWith("ASSETS ",StringComparison.Ordinal)){
-                if(!ready&&session==null&&pageAssets==null&&Regex.IsMatch(line,@"\AASSETS [a-f0-9]{64} [a-f0-9]{64} [a-f0-9]{64}\z")){
-                    var digests=line.Split(' ');
-                    pageAssets=Task.Run(()=>MatchPageAssets(digests));
+            }else if(line.StartsWith("BOOT ",StringComparison.Ordinal)){
+                if(ready||session!=null||bootstrapNonce!=null||verifiedAt==null||!Regex.IsMatch(line,@"\ABOOT 2 [a-f0-9]{64}\z")){
+                    CloudOffline("甲骨文认证信息不完整，请核对桌面版和主控版本。");return true;
                 }
+                bootstrapNonce=line.Substring(7);
             }else if(line.StartsWith("SESSION ",StringComparison.Ordinal)){
                 var parts=line.Split(' ');
-                if(ready||session!=null||parts.Length!=3||parts[1]!=fingerprint||
+                if(ready||bootstrapNonce==null||session!=null||parts.Length!=3||parts[1]!=fingerprint||
                    !Regex.IsMatch(parts[2],@"\A__Host-jp-[a-f0-9]{12}=[a-f0-9]{64}\z")){
                     CloudOffline("甲骨文会话与本机配置不匹配。");return true;
                 }
@@ -104,13 +188,16 @@ namespace Jiepai {
             }else if(line.StartsWith("TEST ",StringComparison.Ordinal)){
                 TestSignal(line);
             }else if(line.StartsWith("ERROR ",StringComparison.Ordinal)){
-                CloudOffline(line=="ERROR PORT"?"甲骨文连接端口 17646 已被占用。":"无法连接甲骨文，请检查网络和连接配置。");
+                CloudOffline(line=="ERROR PORT"?"甲骨文连接端口 17646 已被占用。":
+                    line=="ERROR UPGRADE"?"甲骨文主控与桌面版协议不匹配，请更新为配套版本。":
+                    line=="ERROR PACKAGE"?"本机界面文件不完整，请重新解压可信的完整桌面包。":
+                    "无法连接甲骨文，请检查网络和连接配置。");
             }
             return true;
         }
         void EndCloudConnection(){
             serviceEpoch++;
-            session=fingerprint=null;
+            session=fingerprint=bootstrapNonce=null;
             verifiedAt=null;
             pageAssets=null;
             if(cloudLogin!=null)cloudLogin.TrySetResult(false);
@@ -161,6 +248,7 @@ namespace Jiepai {
                 Uri.TryCreate(address,UriKind.Absolute,out uri)&&uri.Scheme==Uri.UriSchemeHttps&&
                 uri.Host=="127.0.0.1"&&uri.Port==17646&&uri.UserInfo.Length==0;
         }
+        const string CloudStream="wss://127.0.0.1:17646/api/agent/stream";
         static bool Pinned(X509Certificate2 cert,string expected){
             if(cert==null||expected==null)return false;
             DateTime now=DateTime.UtcNow;
@@ -189,34 +277,6 @@ namespace Jiepai {
                 catch{return 0L;}
             });
         }
-        // The authenticated hub supplies hashes only. Never accept paths, HTML, data
-        // from a project, cookies or API responses through this optimisation.
-        static byte[][] MatchPageAssets(string[] digests){
-            try{
-                string dist=Path.Combine(Program.Bin,"app","dist");
-                string html=File.ReadAllText(Path.Combine(dist,"index.html"),Encoding.UTF8);
-                var result=new byte[3][];
-                using(var sha=SHA256.Create()){
-                    for(int i=0;i<3;i++){
-                        byte[] bytes;
-                        if(i==2)bytes=File.ReadAllBytes(Path.Combine(dist,"data.js"));
-                        else {
-                            string pattern=i==0?@"<script defer src=""([a-zA-Z0-9_-]+\.js)""></script>":
-                                @"<link rel=""stylesheet"" href=""([a-zA-Z0-9_-]+\.css)"">";
-                            var content=new StringBuilder();
-                            foreach(Match item in Regex.Matches(html,pattern)){
-                                if(content.Length>0)content.Append(i==0?"\n;\n":"\n");
-                                content.Append(File.ReadAllText(Path.Combine(dist,item.Groups[1].Value),Encoding.UTF8));
-                            }
-                            bytes=Encoding.UTF8.GetBytes(content.ToString());
-                        }
-                        string digest=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
-                        if(bytes.Length>0&&digest==digests[i+1])result[i]=bytes;
-                    }
-                }
-                return result;
-            }catch{return null;} // Incomplete or different desktop versions use HTTPS.
-        }
         async Task ConfigureCloudBrowser(CoreWebView2 core,int epoch){
             // Only the blank, isolated renderer may start before login. Neither a
             // session cookie nor a navigation is possible until both checks finish.
@@ -224,8 +284,12 @@ namespace Jiepai {
             if(gate==null||!(await gate.Task)||epoch!=serviceEpoch||ended||closing)
                 throw new InvalidDataException();
             string expected=fingerprint;
-            if(!ready||session==null||expected==null)throw new InvalidDataException();
-            long stamp=await (verifiedAt??VerifyEndpoint(expected));
+            if(!ready||session==null||expected==null||bootstrapNonce==null||verifiedAt==null)throw new InvalidDataException();
+            var local=await pageAssets;
+            if(epoch!=serviceEpoch||ended||closing)return;
+            local.Bind(bootstrapNonce);
+            bootstrapNonce=null;
+            long stamp=await verifiedAt;
             if(stamp==0)throw new InvalidDataException();
             if(epoch!=serviceEpoch||ended||closing)return;
             // Revalidate after a slow login, renderer start or machine suspend.
@@ -236,7 +300,9 @@ namespace Jiepai {
             if(epoch!=serviceEpoch||ended||closing)return;
             core.ServerCertificateErrorDetected+=(sender,e)=>{
                 e.Action=CoreWebView2ServerCertificateErrorAction.Cancel;
-                if(epoch!=serviceEpoch||ended||closing||!CloudOriginOnly(e.RequestUri)||
+                // WebView2 reports WSS separately from HTTPS, including its own
+                // certificate event. Only the exact agent socket shares this pin.
+                if(epoch!=serviceEpoch||ended||closing||(!CloudOriginOnly(e.RequestUri)&&e.RequestUri!=CloudStream)||
                    e.ErrorStatus!=CoreWebView2WebErrorStatus.CertificateIsInvalid)return;
                 try{
                     using(var leaf=e.ServerCertificate.ToX509Certificate2()){
@@ -247,24 +313,36 @@ namespace Jiepai {
             // Host cookies do not distinguish ports. Reject requests to every
             // other origin, including other HTTPS services on this machine.
             core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
-            var verifiedAssets=pageAssets;
             core.WebResourceRequested+=(sender,e)=>{
-                if(epoch==serviceEpoch&&!ended&&!closing&&CloudOriginOnly(e.Request.Uri)){
-                    if(ready&&!offline&&e.Request.Method=="GET"&&verifiedAssets!=null&&
-                        verifiedAssets.Status==TaskStatus.RanToCompletion&&verifiedAssets.Result!=null){
-                        string uri=e.Request.Uri;
-                        int index=uri==Options.CloudOrigin+"/hub/workspace.js"?0:
-                            uri==Options.CloudOrigin+"/hub/workspace.css"?1:uri==Options.CloudOrigin+"/data.js"?2:-1;
-                        if(index>=0&&verifiedAssets.Result[index]!=null){
-                            var stream=new MemoryStream(verifiedAssets.Result[index],false);
-                            string type=index==1?"text/css":"text/javascript";
-                            e.Response=core.Environment.CreateWebResourceResponse(stream,200,"OK",
-                                "Content-Type: "+type+"; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                string uri=e.Request.Uri,method=e.Request.Method;
+                if(epoch==serviceEpoch&&!ended&&!closing&&ready&&!offline){
+                    if(uri==CloudStream&&method=="GET")return;
+                    if(CloudOriginOnly(uri)){
+                        string route=uri.Substring(Options.CloudOrigin.Length).Split('#')[0];
+                        byte[] bytes;
+                        string type;
+                        if(method=="GET"&&local.Get(route,out bytes,out type)){
+                            e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(bytes,false),200,"OK",
+                                "Content-Type: "+type+"; charset=utf-8\r\n"+DesktopPage.Headers);
+                            return;
                         }
+                        // A missed file, redirect, invalid path or navigation is
+                        // never a reason to load code or markup from the hub.
+                        if(DesktopPage.Api(method,route)&&(e.ResourceContext==CoreWebView2WebResourceContext.Fetch||
+                            e.ResourceContext==CoreWebView2WebResourceContext.XmlHttpRequest||route=="/api/agent/stream"))return;
                     }
-                    return;
                 }
                 e.Response=core.Environment.CreateWebResourceResponse(null,403,"Forbidden","Cache-Control: no-store");
+            };
+            core.WebResourceResponseReceived+=(sender,e)=>{
+                if(epoch!=serviceEpoch||ended||closing||offline||e.Response==null||!CloudOriginOnly(e.Request.Uri))return;
+                bool loggedOut=e.Request.Uri==Options.CloudOrigin+"/hub/logout"&&e.Response.StatusCode==200;
+                if(!loggedOut&&e.Response.StatusCode!=401)return;
+                Queue(()=>{
+                    if(epoch!=serviceEpoch||ended||closing||offline)return;
+                    if(loggedOut)loaded=false;
+                    CloudOffline(loggedOut?"已退出甲骨文工作区。":"甲骨文会话已过期，请重新连接。");
+                });
             };
             var manager=core.CookieManager;
             var existing=await manager.GetCookiesAsync(Options.CloudOrigin+"/");

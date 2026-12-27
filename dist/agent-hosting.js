@@ -9,6 +9,9 @@ const AgentHosting=(()=>{
   // The controller still verifies host, revision, device, task and user on every request.
   const verified=new Map();
   let checkedLedger=false,sessionExpired=false;
+  // A push can race a lost activation receipt. Only a fresh explicit read or
+  // a reload may reconcile this handover, never a background notification.
+  const unconfirmed=new Set();
   const equal=(a,b)=>stable(a)===stable(b);
   const clone=x=>JSON.parse(JSON.stringify(x));
   const stop=message=>{throw Object.assign(Error(message),{hosting:true});};
@@ -42,7 +45,7 @@ const AgentHosting=(()=>{
       if(!storedValue)return {kind:'example',error:'当前为未保存的示例，请先新建或保存项目。'};
       const id=state.selected,item=here(id),h=cache.get(id),v=verified.get(id);
       if(!item)return h||!checkedLedger?unsure:{kind:'personal',error:'当前项目还在这台电脑，请先确认启用项目托管。'};
-      if(!P.coordinated()||!item.id||!h||h.id!==item.id||h.rawDigest!==item.rawDigest||
+      if(unconfirmed.has(item.op)||!P.coordinated()||!item.id||!h||h.id!==item.id||h.rawDigest!==item.rawDigest||
         !equal(item.scope,scope(id))||!equal(h.project,currentProject())||v?.host!==h||
         v.owner!==P.identity()?.owner||navigator.onLine===false||Date.now()-v.at>30000)return unsure;
       if(h.status==='prepared')return {kind:'prepared',error:'已预备托管，等待确认启用。'};
@@ -244,8 +247,10 @@ const AgentHosting=(()=>{
     if(h.id!==item.id||!equal(item.scope,scope(id))||here(id)?.id!==item.id)stale();
     const old=cache.get(id);
     if(old?.id===h.id&&old.revision>h.revision)stale();
+    unconfirmed.delete(item.op);
     cache.set(id,h);
     markVerified(h);
+    if(hub&&h.status==='active')wake();
     state=project(validateWorkspace(JSON.parse(storedValue)));
     if(alert)announce(id);
     status();
@@ -302,47 +307,172 @@ const AgentHosting=(()=>{
         '托管主本 · r'+h.revision:'托管待核对 · 只读';
     }catch{$('#save-status').textContent='托管来源异常 · 只读';}
   }
-  let refreshing=false,dirty=false;
-  async function refresh(force=false){
-    if(refreshing||!has()&&!cache.size&&!force)return;
-    if(dialog.open||drag){dirty=true;return;}
-    refreshing=true;dirty=false;
-    try{
-      await P.exclusive(async()=>{
-        if(storageWarning||!storedValue||storedValue!==localStorage.getItem(STORAGE_KEY))return;
-        const items=await check(storedValue,true),selected=state.selected;
-        let changed=false;
-        for(const [id] of cache)if(!items.some(x=>x.scope.projectId===id)){cache.delete(id);verified.delete(id);changed=true;}
-        for(const item of items){
-          const id=item.scope.projectId;
-          if(!item.id||!AgentClient.enabled)continue;
-          const h=await read(item.scope,item.id),old=cache.get(id);
-          if(dialog.open||drag){dirty=true;return;}
-          if(h.id!==item.id||!['active','draining','prepared'].includes(h.status))stale();
-          if(!old||old.id!==h.id||old.revision!==h.revision||old.status!==h.status){
-            await accept(h,item,false);changed=true;
-          }else if(hub){
-            if(h.digest!==old.digest||h.rawDigest!==old.rawDigest||!equal(h.project,old.project))stale();
-            markVerified(old);
+  // Keep only verified project objects in the current document. The ledger
+  // remains the authority for local originals; opening a cache never uploads it.
+  let refreshing=false,dirty=false,again=false,watch=null,agentLive=false;
+  let applied='',announced='',heard=0,retryAt=0,retries=0,paused=false;
+  const validTag=tag=>typeof tag==='string'&&/^[0-9a-f]{64}$/.test(tag);
+  function watching(){
+    return !sessionExpired&&!paused&&navigator.onLine!==false&&!!heard&&Date.now()-heard<27000&&
+      (agentLive||watch?.ws?.readyState===1);
+  }
+  function endWatch(){
+    const x=watch;watch=null;
+    if(x){clearTimeout(x.timer);x.ws?.close();}
+  }
+  function wake(){
+    if(paused||sessionExpired||navigator.onLine===false||!hub||!has()||agentLive||watch||Date.now()<retryAt)return;
+    const x=watch={};
+    const fail=()=>{
+      if(x!==watch)return;
+      endWatch();heard=0;
+      retryAt=Date.now()+Math.min(30000,1200*Math.pow(2,Math.min(retries++,5)));
+    };
+    x.timer=setTimeout(fail,18000);
+    api('/stream-ticket',{workspace:true}).then(({ticket,hosted})=>{
+      if(watch!==x)return;
+      if(hosted!==1||!ticket)return fail();
+      const ws=x.ws=new WebSocket('wss://'+location.host+'/api/agent/stream');
+      ws.onopen=()=>{if(x===watch)ws.send(JSON.stringify({ticket,after:0}));};
+      ws.onclose=ws.onerror=fail;
+      ws.onmessage=e=>{
+        if(x!==watch)return;
+        let packet;
+        try{packet=JSON.parse(e.data);}catch{return fail();}
+        if(packet.type!=='hosting-revisions'||!validTag(packet.tag))return fail();
+        clearTimeout(x.timer);x.timer=setTimeout(fail,29000);retries=0;
+        observe(packet.tag);
+      };
+    }).catch(fail);
+  }
+  function observe(tag){
+    if(!validTag(tag)||sessionExpired||paused)return;
+    heard=Date.now();announced=tag;
+    if(!has())return;
+    if(tag===applied){
+      // Same authenticated revision set. This is only a liveness signal;
+      // it never grants access to an unverified entry or a new owner.
+      for(const v of verified.values())v.at=heard;
+      return;
+    }
+    if(refreshing)return;
+    if(document.hidden||dialog.open||drag){dirty=true;return;}
+    void refresh();
+  }
+  async function fetchChanges(items){
+    const pending=items.filter(x=>x.id&&AgentClient.enabled);
+    const loaded=new Map();
+    let version='';
+    for(let n=0;n<pending.length;){
+      const group=pending.slice(n,n+48);
+      const descriptors=group.map(x=>{
+        const h=cache.get(x.scope.projectId);
+        const known=h?.id===x.id?{revision:h.revision,status:h.status,digest:h.digest,rawDigest:h.rawDigest}:undefined;
+        return {...x.scope,hostId:x.id,...(known?{known}:{})};
+      });
+      let out;
+      try{
+        out=await api('/host-snapshot',{items:descriptors});
+      }catch(e){
+        // Old personal services do not know this read-only endpoint.
+        if(![404,405,501].includes(e.status))throw e;
+        out={items:await Promise.all(group.map(x=>read(x.scope,x.id)))};
+      }
+      if(!Array.isArray(out.items)||!out.items.length||out.items.length>group.length)stale();
+      if(version&&version!==out.tag){again=true;return null;}
+      version=out.tag||'';
+      for(const [i,h] of out.items.entries()){
+        const item=group[i],id=item.scope.projectId,prev=cache.get(id);
+        if(h?.id!==item.id)stale();
+        if(h.same){
+          const k=descriptors[i].known;
+          if(!k||prev?.id!==item.id||prev.revision!==k.revision||prev.digest!==k.digest||prev.status!==k.status){
+            again=true;return null;
           }
+          loaded.set(id,prev);
+        }else{
+          if(!['active','draining','prepared'].includes(h.status)||h.rawDigest!==item.rawDigest)stale();
+          await validate(h,id);
+          loaded.set(id,h);
         }
-        if(changed&&!dialog.open&&(state.selected===selected||
-            typeof localStartSelection==='function'&&localStartSelection(selected,state.selected))){
-          state=project(validateWorkspace(JSON.parse(storedValue)));render();
+      }
+      n+=out.items.length;
+    }
+    return {loaded,version};
+  }
+  async function refresh(force=false){
+    if(sessionExpired||paused||!has()&&!cache.size&&!force)return;
+    if(refreshing){again=true;return;}
+    if(dialog.open||drag||pendingSync){dirty=true;return;}
+    refreshing=true;dirty=false;
+    const startTag=announced;
+    try{
+      // Snapshot locally under the writer lock; never hold it across the network.
+      const plan=await P.exclusive(async()=>{
+        if(storageWarning||!storedValue||storedValue!==localStorage.getItem(STORAGE_KEY))return;
+        const items=await check(storedValue,true);
+        const initial=new Map(items.map(x=>[x.scope.projectId,cache.get(x.scope.projectId)]));
+        return {items,initial,source:P.identity(),raw:storedValue};
+      });
+      if(!plan)return;
+      wake();
+      const result=await fetchChanges(plan.items);
+      if(!result||sessionExpired||paused)return;
+      await P.exclusive(async()=>{
+        if(sessionExpired||paused||dialog.open||drag||pendingSync||storageWarning){dirty=true;return;}
+        if(plan.raw!==storedValue||storedValue!==localStorage.getItem(STORAGE_KEY)||
+          !equal(plan.source,P.identity())||!equal(plan.items,list())){
+          dirty=true;again=storedValue===localStorage.getItem(STORAGE_KEY);return;
+        }
+        // A concurrent save may already have installed a newer authoritative
+        // revision even when the browser's personal original did not change.
+        for(const [id,h] of result.loaded){
+          const old=cache.get(id);
+          if(plan.initial.get(id)!==old){again=true;return;}
+          if(old?.id===h.id&&(h.revision<old.revision||
+             h.revision===old.revision&&(h.digest!==old.digest||h.rawDigest!==old.rawDigest)))stale();
+        }
+        let changed=false;
+        for(const [id] of cache)if(!plan.items.some(x=>x.scope.projectId===id)){cache.delete(id);verified.delete(id);changed=true;}
+        for(const [id,h] of result.loaded){
+          const old=cache.get(id);
+          if(!old||old.id!==h.id||old.revision!==h.revision||old.status!==h.status){cache.set(id,h);changed=true;}
+          markVerified(cache.get(id));
+        }
+        applied=result.version;
+        if(announced!==startTag&&announced!==applied)again=true;
+        if(changed){
+          state=project(validateWorkspace(JSON.parse(storedValue)));
+          if(typeof AgentSpace!=='undefined'&&view==='agent')AgentSpace.updated?.(currentProject());
+          render();
         }
         status();
       });
     }catch(error){
-      if(hub){verified.clear();repaintLocation();}
+      if(hub){verified.clear();applied='';repaintLocation();}
       $('#save-status').textContent='托管离线 · 待核对';
       if(force)toast(error.message);
-    }finally{refreshing=false;}
+    }finally{
+      refreshing=false;
+      if(again){again=false;setTimeout(()=>refresh(),60);}
+    }
   }
   function start(){
     if(hub){
-      window.addEventListener('offline',()=>{verified.clear();status();});
-      window.addEventListener('online',()=>refresh(true));
-      window.addEventListener('jiepai-session-expired',()=>{sessionExpired=true;verified.clear();status();});
+      window.addEventListener('offline',()=>{endWatch();heard=0;verified.clear();status();});
+      window.addEventListener('online',()=>{retryAt=0;wake();refresh(true);});
+      window.addEventListener('jiepai-session-expired',()=>{sessionExpired=true;endWatch();verified.clear();status();});
+      window.addEventListener('jiepai-agent-live',e=>{
+        agentLive=e.detail===true;
+        if(agentLive)endWatch();
+        else{retryAt=0;wake();}
+      });
+      window.addEventListener('jiepai-hosting-tag',e=>{if(agentLive)observe(e.detail);});
+      window.addEventListener('pagehide',()=>{paused=true;endWatch();});
+      window.addEventListener('pageshow',e=>{if(e.persisted){paused=false;wake();refresh();}});
+      document.addEventListener('visibilitychange',()=>{
+        if(!document.hidden){wake();if(dirty||!watching())refresh();}
+      });
     }
     window.addEventListener('storage',e=>{
       if(hub&&[marker,pulse,P.sourceKey,null].includes(e.key)){verified.clear();status();}
@@ -352,9 +482,15 @@ const AgentHosting=(()=>{
       }else refresh(true);
     });
     dialog.addEventListener('close',()=>{if(dirty&&!dialog.open)refresh(true);});
-    window.addEventListener('focus',()=>refresh());
-    setInterval(()=>{if(!document.hidden&&!dialog.open)refresh();},12000);
-    try{if(has()||P.needsLock()&&P.coordinated())refresh(true);}catch{}
+    window.addEventListener('focus',()=>{if(!watching()||dirty)refresh();});
+    // Repair a lost connection, or retain compatibility with older services.
+    setInterval(()=>{
+      if(document.hidden||dialog.open||paused||sessionExpired)return;
+      if(!has()){endWatch();return;}
+      wake();
+      if(!watching()||dirty||applied!==announced)refresh();
+    },12000);
+    try{if(has()||P.needsLock()&&P.coordinated()){wake();refresh(true);}}catch{}
   }
 
   async function capture(s){
@@ -461,6 +597,7 @@ const AgentHosting=(()=>{
       await check();
       const item=here(s.projectId),b=await capture(s);
       if(item?.id!==h.id||await checksum(b.project)!==item.base||h.proof!==item.proof)stale();
+      if(op==='activate')unconfirmed.add(item.op);
       const v=await send(s,op,{...ref(h),confirmed:true,proof:h.proof,rawDigest:item.rawDigest});
       if(op==='activate'){
         if(v.status!=='active'||v.digest!==item.base||v.rawDigest!==item.rawDigest)stale();
@@ -617,5 +754,5 @@ const AgentHosting=(()=>{
       {original:()=>backupFile(s),log:()=>route('hostLog'),return:()=>route('hostExport'),use:()=>done('已读取主本 r'+h.revision)});
   }
   return Object.freeze({start,status,project,personal,check,has,here,persist,operation,preventRestore,exportNow,settings,render:renderPanel,refresh,overview,history,
-    canCreateOnServer,hostNewProject});
+    canCreateOnServer,hostNewProject,watching});
 })();
