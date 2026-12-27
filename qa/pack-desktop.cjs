@@ -53,7 +53,7 @@ function pack(target,license,commit,mode='--release'){
   }
   const files=inventory(target);
   assert.equal(files.length,sources.length);
-  const report={format:1,version:'11.4.0',system:'win32-x64',commit,snapshot:mode==='--snapshot',dependencies:metadata,files};
+  const report={format:1,version:'11.4.1',system:'win32-x64',commit,snapshot:mode==='--snapshot',dependencies:metadata,files};
   fs.writeFileSync(path.join(target,'release-manifest.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
   return check(target);
 }

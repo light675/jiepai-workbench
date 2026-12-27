@@ -110,7 +110,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       const prompt=targets.length===1&&targets[0]===lead?
         Brain.command(body.text.trim().replace(/^@[^\s，,：:]+[\s，,：:]+/u,'')):null;
       if(prompt&&prompt!=='discuss'&&unfinished(key).some(Intake.analysis))
-        reject(409,'INTAKE_BUSY','请先等工程分析结束并核对建议，再决定是否开始。');
+        reject(409,'INTAKE_BUSY','工程分析尚未结束。秘书登记待办后，请重新发送开工指令。');
       const directive=prompt||'discuss',scope=chooseScope(body),at=now();
       db.prepare("INSERT OR IGNORE INTO crew_projects(scope,owner,source,identity,directive,revision,next_report,updated) VALUES(?,?,?,?,'discuss',1,?,?)")
         .run(key,actor.owner,actor.source,stable(scope),at+waitMs,at);
@@ -374,7 +374,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     const key=j.scope,summary=Brain.clean(out.summary);
     if(!receipt(key,'complete/'+j.id))return;
     // Intake answers never reach the action executor, even if a repository tries to inject instructions.
-    const results=Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed}):actions(req,j,out,sources,candidate);
+    const results=Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed,record}):actions(req,j,out,sources,candidate);
     const extra=results.join(' · ').slice(0,480);
     const text=extra?summary.slice(0,3990-extra.length)+'\n\n'+extra:summary;
     const msg=post(req,key,j.member,j.channel,text,j.task_id,j.message,local?.driver?.fixture?'fixture':'model');

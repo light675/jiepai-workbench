@@ -1,6 +1,6 @@
 'use strict';
-// Read-only, user-triggered intake. A model result can only propose work.
-// Writing a task needs a second owner action, and never dispatches the task.
+// User-triggered analysis remains read-only on the source. Only validated
+// proposals become pending tasks in the project panel, never executable actions.
 const {randomUUID}=require('node:crypto');
 const {hash}=require('./database.cjs'),{stable}=require('../dist/project-access.js');
 const {object,ensure,noCredentials,integer,uuid}=require('./contracts.cts');
@@ -65,7 +65,7 @@ function start(req,key,{room,allowed,mode,memberMode,schedule,unfinished,enabled
   db.prepare("INSERT INTO crew_projects(scope,owner,source,identity,directive,revision,next_report,updated) VALUES(?,?,?,?,'discuss',1,?,?) ON CONFLICT(scope) DO UPDATE SET directive='discuss',revision=revision+1,updated=excluded.updated")
     .run(key,actor.owner,actor.source,stable(base),at+300000,at);
   const send=(channel,text)=>Chat.send({...req,body:{...base,channel,text,id:randomUUID(),taskId:'',impact:false}},key).id;
-  const root=send(lead,'分析已有工程。请和架构工程师核对进度，整理待办建议让我确认，暂不开工。');
+  const root=send(lead,'分析已有工程。请和架构工程师核对进度，整理有依据的待办，项目秘书会自动登记，无需我逐项确认。暂不开工。');
   const space=room(key,[lead,a.id],'工程接入 · 架构核对');
   const message=send(space,'请根据本次只读盘点整理架构、已实现证据、待核实项与风险，交给总设计师讨论。');
   db.prepare('UPDATE project_imports SET approved=1 WHERE scope=?').run(key);
@@ -81,7 +81,13 @@ function feedback(db,j){
   ensure(reply&&Chat.room(db,j.scope,reply.channel,{member:j.member}).audience.includes(j.member),'架构核对未完成。');
   return [{from:review.architect,reply:reply.body}];
 }
-function finish(req,j,out,{schedule,allowed}){
+function register(key,root,items,indices,record){
+  for(const index of indices){
+    const a=items[integer(index,0,items.length-1)];
+    record(key,{title:a.title,phase:a.phase,text:a.text,id:'intake/'+root+'/'+index,type:'task',member:'secretary',status:'todo'});
+  }
+}
+function finish(req,j,out,{schedule,allowed,record}){
   const db=req.store.db,key=j.scope;
   const review=current(db,key,j.root);
   if(j.directive==='intake-architecture'){
@@ -89,18 +95,25 @@ function finish(req,j,out,{schedule,allowed}){
       channel:review.lead,message:j.root,directive:'intake-plan',depth:1}),'总设计师不可用，请核对后重试。');
     return ['已交给总设计师整理，未开工'];
   }
-  ensure(j.member===review.lead);
-  const proposals=[],titles=new Set(JSON.parse(studio(db,key).project).tasks.map(t=>t.title.trim()));
+  ensure(j.directive==='intake-plan'&&j.member===review.lead&&!review.accepted);
+  const titleKey=s=>s.trim().replace(/\s+/gu,' ');
+  const proposals=[],titles=new Set(JSON.parse(studio(db,key).project).tasks.map(t=>titleKey(t.title)));
   for(const a of (Array.isArray(out.proposals)?out.proposals:[]).slice(0,24)){
-    if(!a||typeof a.title!=='string')continue;
-    const title=clean(a.title,120);
+    if(!a||typeof a.title!=='string'||!a.title.trim())continue;
+    const title=titleKey(clean(a.title,120));
     if(titles.has(title))continue;
     const entry={title,phase:clean(a.phase||'待安排',60),text:clean(a.text||title,1200)};
     noCredentials(entry);titles.add(title);proposals.push(entry);
   }
-  db.prepare('UPDATE project_intake SET proposals=? WHERE scope=? AND root=?').run(stable(proposals),key,j.root);
-  return [proposals.length?'已整理 '+proposals.length+' 项建议，请在「核对待办」中选择。尚未写入或开工':'未新增待办，等待你确认方案'];
+  // crew.complete holds the same transaction for the tasks, receipt and reply.
+  // Check the source only once. Each recorded task changes the panel digest.
+  ensure(db.isTransaction);
+  register(key,j.root,proposals,proposals.keys(),record);
+  db.prepare('UPDATE project_intake SET proposals=?,accepted=1 WHERE scope=? AND root=?').run(stable(proposals),key,j.root);
+  return [proposals.length?'项目秘书已自动登记 '+proposals.length+' 项待办，可在任务清单查看。尚未开工。':'没有新增待办。尚未开工。'];
 }
+// Keep the original endpoint for pre-upgrade reviews. Never silently import
+// those historical suggestions just because someone opened a project.
 function accept(req,key,record){
   const {body:b,store}=req,{db}=store;
   object(b,[...names,'root','indices','confirmed']);
@@ -108,10 +121,7 @@ function accept(req,key,record){
   ensure(!r.accepted&&b.confirmed===true&&Array.isArray(b.indices)&&b.indices.length>0&&b.indices.length<=items.length&&
     b.indices.length===new Set(b.indices).size,'请选择要登记的任务，避免重复登记。');
   ensure(!db.prepare("SELECT 1 FROM crew_jobs WHERE scope=? AND state IN ('running','waiting','queued','paused','stopping')").get(key),'请等当前讨论结束。');
-  for(const index of b.indices){
-    const a=items[integer(index,0,items.length-1)];
-    record(key,{...a,id:'intake/'+r.root+'/'+index,type:'task',member:'secretary',status:'todo'});
-  }
+  register(key,r.root,items,b.indices,record);
   db.prepare('UPDATE project_intake SET accepted=1 WHERE scope=? AND root=?').run(key,r.root);
 }
 module.exports={prepare,analysis,snapshot,context,current,start,feedback,finish,accept};

@@ -158,16 +158,23 @@ async function linked(c){
   }finally{fs.unlinkSync(file);fs.rmdirSync(folder);}
   return (path,extra)=>c.store.crew.route({...c.req,body:{...c.body,...extra}},'/crew/'+path);
 }
-test('接续工程 · 新建仅载入各角色 MD，分析须单独发起，提案须本人确认，登记后仍未开工',async t=>{
+const intakePanel=c=>JSON.parse(c.db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(c.key).project);
+test('接续工程 · 分析仍需主动发起，秘书自动登记有效待办，去重且不派工',async t=>{
+  const otherId=randomUUID();
   const c=setup(t,p=>{
     assert.ok(p.roleMd.length&&p.imported.includes('工程盘点'));
     const actions=[{type:'task',title:'未经授权的实施'},{type:'ask',to:['engineer'],text:'实施'}];
-    if(p.role==='architect')return {summary:'这里有未测接口，需要核对。',actions};
+    if(p.role==='architect')return {summary:'这里有未测接口，需要核对。',actions,proposals:[{title:'架构师越权登记'}]};
     assert.equal(p.role,'director');
     assert.match(p.delegatedResults[0].reply,/未测接口/);
-    return {summary:'建议先补测试。',actions,proposals:[{title:'补充测试',text:'核实未测路径'},{title:'补交付说明',phase:'归档'}]};
+    return {summary:'建议先补测试。',actions,proposals:[
+      {title:'补充测试',text:'核实未测路径',status:'done',member:'engineer',taskId:'forged',projectId:otherId,scope:otherKey},
+      {title:' 补充测试 ',text:'重复内容'},null,{title:'  '},{title:'补交付说明',phase:'归档'}]};
   });
-  const op=await linked(c),panel=()=>JSON.parse(c.db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(c.key).project);
+  const op=await linked(c),panel=()=>intakePanel(c);
+  const other={...c.body,projectId:otherId},otherKey=scope(c.req.actor,other);
+  c.store.write(()=>GT.apply({...c.req,body:other},otherKey));
+  Studio.route({...c.req,body:{...other,project:{...c.project,id:otherId,name:'独立工程'}}},'/studio/open');
   await c.pump(400000);
   assert.equal(c.history.length,0);assert.equal(c.list().loaded,7);assert.equal(c.list().jobs.length,0);
   assert.equal(c.list().directive,'discuss');assert.equal(panel().tasks.length,0);
@@ -177,27 +184,85 @@ test('接续工程 · 新建仅载入各角色 MD，分析须单独发起，提�
   const jobs=await c.drain();
   assert.deepEqual(jobs.map(j=>j.state),['done','done'],JSON.stringify(jobs));
   assert.deepEqual(c.history.map(x=>x.role),['architect','director']);
-  const {root,proposals}=c.list().intake;
-  assert.equal(proposals.length,2);assert.equal(panel().tasks.length,0);
+  assert.match(jobs.find(j=>j.directive==='intake-plan').reason,/已自动登记 2 项待办/);
+  const {root,proposals,accepted}=c.list().intake;
+  assert.equal(accepted,true);assert.deepEqual(proposals,[]);
+  const tasks=panel().tasks;
+  assert.deepEqual(tasks.map(t=>[t.title,t.status]),[['补充测试','todo'],['补交付说明','todo']]);
+  assert.equal(tasks[0].description,'核实未测路径');assert.equal(tasks[1].phase,'归档');
+  const records=c.db.prepare("SELECT author,scope,task_id FROM studio_events WHERE kind='task' ORDER BY seq").all();
+  assert.deepEqual(records.map(r=>[r.author,r.scope,r.task_id]),tasks.map(t=>['secretary',c.key,t.id]));
+  assert.equal(c.list().directive,'discuss');
   assert.throws(()=>op('accept',{confirmed:true,root,indices:[0,42]}));
-  assert.equal(panel().tasks.length,0);
-  op('accept',{confirmed:true,root,indices:[1]});
-  assert.equal(panel().tasks.length,1);assert.equal(panel().tasks[0].title,'补交付说明');
-  assert.equal(panel().tasks[0].status,'todo');assert.equal(c.list().directive,'discuss');
   assert.throws(()=>op('accept',{confirmed:true,root,indices:[1]}));
+  assert.throws(()=>op('accept',{projectId:otherId,confirmed:true,root,indices:[0]}));
+  assert.deepEqual(intakePanel({db:c.db,key:otherKey}).tasks,[]);
   await c.pump(3000);assert.equal(c.history.length,2);
+  op('analyze',{revision:1,confirmed:true});await c.drain();
+  assert.notEqual(c.list().intake.root,root);
+  assert.deepEqual(c.history.map(x=>x.role),['architect','director','architect','director']);
+  assert.ok(c.list().jobs.every(j=>j.state==='done'));
+  assert.deepEqual(panel().tasks,tasks);
+  assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='task'").get().n,2);
 });
 test('接续工程 · 只讨论不泄露工程摘要，未完成授权或项目更新会阻止过期写入',async t=>{
-  const c=setup(t,p=>({summary:'需要讨论。',proposals:[{title:'旧建议'}]}));
+  const c=setup(t,p=>{
+    if(p.mode==='intake-plan')Studio.manual(c.store,c.key,{...c.project,name:'用户修改了名称'},randomUUID());
+    return {summary:'需要讨论。',proposals:[{title:'旧建议'}]};
+  });
   const op=await linked(c);
   c.send('接下来有什么选择？');await c.drain();
   assert.equal(c.history[0].imported,undefined);
+  assert.equal(intakePanel(c).tasks.length,0);
   c.settings.auth=false;assert.throws(()=>op('analyze',{revision:1,confirmed:true}));c.settings.auth=true;
   op('analyze',{revision:1,confirmed:true});await c.drain();
   const {root}=c.list().intake;
-  Studio.manual(c.store,c.key,{...c.project,name:'用户修改了名称'},randomUUID());
+  assert.equal(intakePanel(c).name,'用户修改了名称');
+  assert.equal(intakePanel(c).tasks.length,0);
+  assert.equal(c.list().intake.accepted,false);
   assert.deepEqual(c.list().intake.proposals,[]);
   assert.throws(()=>op('accept',{confirmed:true,root,indices:[0]}));
+});
+test('接续工程 · 后一条待办写入失败时整批回滚，重新分析可以安全登记',async t=>{
+  const c=setup(t,()=>({summary:'盘点结果。',proposals:[{title:'第一条'},{title:'第二条'}]}));
+  const op=await linked(c);
+  c.db.exec(`CREATE TEMP TRIGGER fail_second BEFORE INSERT ON studio_events
+    WHEN NEW.kind='task' AND EXISTS(SELECT 1 FROM studio_events WHERE scope=NEW.scope AND kind='task')
+    BEGIN SELECT RAISE(ABORT,'test second task failure'); END`);
+  op('analyze',{revision:1,confirmed:true});await c.drain();
+  assert.equal(c.list().jobs.find(j=>j.directive==='intake-plan').state,'failed');
+  assert.equal(intakePanel(c).tasks.length,0);
+  assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='task'").get().n,0);
+  assert.equal(c.list().intake.accepted,false);
+  c.db.exec('DROP TRIGGER fail_second');
+  op('analyze',{revision:1,confirmed:true});await c.drain();
+  assert.equal(c.list().intake.accepted,true);
+  assert.deepEqual(intakePanel(c).tasks.map(t=>t.title),['第一条','第二条']);
+  assert.equal(c.list().directive,'discuss');
+});
+test('接续工程 · 旧版未选建议只读打开不写入，原接口仍可按序号登记且不可重复',async t=>{
+  const c=setup(t,()=>({summary:'只盘点，不新增。'})),op=await linked(c);
+  op('analyze',{revision:1,confirmed:true});await c.drain();
+  const {root}=c.list().intake;
+  // Recreate the completed, unaccepted review stored by the previous desktop.
+  const old=[{title:'未选条目',phase:'第一阶段',text:'旧记录'},{title:'保留条目',phase:'第二阶段',text:'原计划'}];
+  c.store.write(()=>c.db.prepare('UPDATE project_intake SET accepted=0,proposals=? WHERE scope=? AND root=?')
+    .run(JSON.stringify(old),c.key,root));
+  c.store.crew.close();c.start();await c.pump(3000);
+  assert.deepEqual(c.list().intake.proposals,old);
+  assert.equal(c.list().intake.accepted,false);
+  assert.throws(()=>op('accept',{confirmed:false,root,indices:[1]}));
+  assert.throws(()=>op('accept',{confirmed:true,root,indices:[1,1]}));
+  assert.throws(()=>op('accept',{confirmed:true,root,indices:[0,42]}));
+  assert.throws(()=>op('accept',{confirmed:true,root:randomUUID(),indices:[1]}));
+  assert.deepEqual(intakePanel(c).tasks,[]);
+  op('accept',{confirmed:true,root,indices:[1]});
+  assert.equal(c.list().intake.accepted,true);
+  assert.deepEqual(c.list().intake.proposals,[]);
+  assert.throws(()=>op('accept',{confirmed:true,root,indices:[1]}));
+  assert.deepEqual(intakePanel(c).tasks.map(t=>[t.title,t.status]),[['保留条目','todo']]);
+  assert.equal(c.list().directive,'discuss');
+  assert.equal(c.history.length,2);
 });
 test('首次对话前就能收到通用面板的秘书通知，不擅自启动模型',async t=>{
   const c=setup(t,()=>{throw Error('未授权');});

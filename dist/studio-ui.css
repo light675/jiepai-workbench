@@ -35,9 +35,6 @@ dialog.intake-dialog{width:min(520px,94vw);max-height:88vh;padding:22px;backgrou
 .intake-dialog h2{font-size:19px;margin:0}
 .intake-dialog p,.intake-dialog small{display:block;font-size:14px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
 .intake-dialog [role=alert]{color:var(--rose)}
-.intake-items{max-height:44vh;overflow:auto}
-.intake-items label{display:flex;gap:10px;padding:12px 0;align-items:flex-start;border-top:1px solid var(--line);overflow-wrap:anywhere}
-.intake-items input{margin-top:3px;flex:none;accent-color:var(--accent-solid)}
 .intake-dialog footer{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .crew-controls button,.ag-app .crew-controls .ag-btn{padding:2px 5px;min-height:25px;border:1px solid transparent;border-radius:5px;color:var(--muted);font-size:12px;white-space:nowrap}
 .crew-controls button:not(:disabled):hover{color:var(--text);background:var(--hover)}

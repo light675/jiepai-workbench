@@ -154,12 +154,12 @@ test('已有工程 · 甲骨文原地浏览服务器目录，返回上级并选�
   assert.equal(JSON.stringify(calls).includes('我的服务'),false);
   assert.deepEqual(fs.readdirSync(base),['index.js']);
 });
-test('已有工程 · 真实绑定仅载入职责，分析可取消，秘书登记只提交选中的建议索引',async t=>{
+test('已有工程 · 真实绑定仅载入职责，分析可取消，秘书自动登记无需二次确认',async t=>{
   const base=path.join(tmp(t),'临时工程');
   fs.mkdirSync(base);fs.writeFileSync(path.join(base,'index.js'),'// TODO: finish tests');
   t.mock.method(imports,'route',imports.create({picker:async()=>base}));
   const p=await local(t),form=await open(p),actions=[];
-  // This case injects proposals via the pre-snapshot GET /crew endpoint.
+  // Exercise a completed analysis on the pre-snapshot GET /crew endpoint.
   await p.route('**/api/agent/stream-ticket',async r=>{
     const response=await r.fetch(),json=await response.json();
     delete json.snapshot;await r.fulfill({response,json});
@@ -175,30 +175,34 @@ test('已有工程 · 真实绑定仅载入职责，分析可取消，秘书登�
   const crew=await p.evaluate(()=>AgentClient.request('/crew?'+new URLSearchParams(AgentWorkflow.scope())));
   assert.equal(crew.intake.name,'临时工程');assert.equal(crew.loaded,7);
   assert.equal(crew.directive,'discuss');assert.deepEqual(crew.jobs,[]);
-  assert.deepEqual(crew.intake.proposals,[]);
+  assert.equal(crew.intake.accepted,false);
   await button.click();await dialog.waitFor();
-  assert.match(await dialog.innerText(),/架构工程师/);
+  assert.match(await dialog.innerText(),/架构工程师.*消耗账号额度/);
+  assert.match(await dialog.innerText(),/项目秘书.*自动记入任务清单.*不派工/);
   await dialog.locator('[data-cancel]').click();await dialog.waitFor({state:'detached'});
   assert.deepEqual(actions,[]);
-  // Return isolated suggestions only for this browser. Neither analysis nor model calls run.
-  const root=require('node:crypto').randomUUID(),accepted=[];
-  const proposals=['修复说明','整理样例','核对 <img>'].map(title=>({title,text:'核对依据',phase:'一'}));
-  const pending={...crew,intake:{...crew.intake,root,proposals}};
-  await p.route('**/api/agent/crew?*',r=>r.fulfill({json:pending}));
-  await p.route('**/api/agent/crew/accept',r=>{
-    accepted.push(r.request().postDataJSON());
-    return r.fulfill({json:crew});
+  // Keep model calls out of this UI test. Only explicit analysis sends a POST.
+  const scope=await p.evaluate(()=>AgentWorkflow.scope()),submitted=[];
+  const root=require('node:crypto').randomUUID();
+  const pending={...crew,intake:{...crew.intake,root,busy:true}};
+  await p.route('**/api/agent/crew/analyze',r=>{
+    submitted.push(r.request().postDataJSON());
+    return r.fulfill({json:pending});
   });
-  await p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
-  await p.locator('[data-intake]').filter({hasText:'核对待办'}).first().waitFor();
   await button.click();await dialog.waitFor();
-  assert.equal(await dialog.locator('input:checked,img').count(),0);
-  await dialog.locator('button[type=submit]').click();
-  assert.match(await dialog.locator('[role=alert]').innerText(),/请先选择/);
-  assert.equal(accepted.length,0);
-  for(const i of [2,0])await dialog.locator('input[name=task]').nth(i).check();
   await dialog.locator('button[type=submit]').click();await dialog.waitFor({state:'detached'});
-  const scope=await p.evaluate(()=>AgentWorkflow.scope());
-  assert.deepEqual(accepted,[{...scope,confirmed:true,root,indices:[0,2]}]);
-  assert.deepEqual(actions,['/api/agent/crew/accept']);
+  assert.deepEqual(submitted,[{...scope,confirmed:true,revision:crew.intake.revision}]);
+  await p.locator('button[data-intake]:disabled').filter({hasText:'正在分析工程'}).first().waitFor();
+  // A stale response from a prior version must not reopen the task picker.
+  const done={...crew,intake:{...crew.intake,root,accepted:true,proposals:[{title:'既有待办'}]}};
+  await p.route('**/api/agent/crew?*',r=>r.fulfill({json:done}));
+  await p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
+  await p.locator('button[data-intake]:enabled').filter({hasText:'分析工程'}).first().waitFor();
+  assert.equal(await dialog.count(),0);
+  assert.equal(await p.locator('[data-intake]').filter({hasText:'核对待办'}).count(),0);
+  await button.click();await dialog.waitFor();
+  assert.equal(await dialog.locator('input[name=task],[data-repeat]').count(),0);
+  assert.equal(await dialog.locator('button[type=submit]').innerText(),'确认分析');
+  await dialog.locator('[data-cancel]').click();
+  assert.deepEqual(actions,['/api/agent/crew/analyze']);
 });
