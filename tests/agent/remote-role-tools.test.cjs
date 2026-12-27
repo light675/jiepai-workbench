@@ -39,6 +39,30 @@ test('远程订阅目录仅限逐项核验的文本模型，不改变本机、�
   assert.equal(Peer.boundSelection({model:fixed.model,terms:fixed.terms},{type:'codex',resource:fixed},{version:'1'}),fixed);
 });
 
+test('独立工作端入口 · 冷启动直连已配对主控，不依赖预加载模块或目录探测',async t=>{
+  const a=await labHub(t,{dispatch:true});
+  await a.login();
+  const {device:d,link}=await a.add();
+  link.close();
+  await until(async()=>!(await a.node(d.id)).live);
+  const child=require('node:child_process').spawn(process.execPath,[
+    require.resolve('../../agent/node-worker.cjs'),'start',d.config
+  ],{windowsHide:true,stdio:['ignore','ignore','pipe']});
+  let diagnostics='';
+  child.stderr.on('data',s=>{diagnostics+=s;});
+  try{
+    await until(async()=>{
+      assert.equal(child.exitCode,null,diagnostics);
+      return (await a.node(d.id)).live;
+    });
+    assert.doesNotMatch(diagnostics,/circular dependency/);
+  }finally{
+    if(child.exitCode===null&&child.signalCode===null){
+      const closed=require('node:events').once(child,'close');
+      child.kill('SIGTERM');await closed;
+    }
+  }
+});
 test('回环工作端 · 独立配对、按需获取订阅目录，保存后重启和心跳不启动 CLI，首条对话只检查选中的工具',async t=>{
   const a=await labHub(t,{dispatch:true});
   await a.login();

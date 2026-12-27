@@ -199,6 +199,9 @@ async function start(file,code='',log=()=>{}){
   driver.closed.then(()=>clearInterval(changed));
   return peer;
 }
+// The standalone entry point creates worker-jobs synchronously. Expose the
+// meter factory before worker-jobs calls back into this module on a cold start.
+module.exports={provision,readOptions,saveKeys,inventory,meters,connect,start};
 if(require.main===module){
   try{
     const [cmd,file,...args]=process.argv.slice(2);
@@ -234,4 +237,3 @@ if(require.main===module){
     }else throw Error('参数不符');
   }catch(e){console.error(e.expose?e.message:'执行端初始化失败。请核对设备目录、信任文件及节点配置。');process.exitCode=1;}
 }
-module.exports={provision,readOptions,saveKeys,inventory,meters,connect,start};
