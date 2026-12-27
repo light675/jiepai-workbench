@@ -1,4 +1,10 @@
 const ICONS = {
+  board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16M5 9h2m4 3h2m4-4h2"/>',
+  chat:'<path d="M5 18l-2 3V6a3 3 0 013-3h12a3 3 0 013 3v9a3 3 0 01-3 3H5Z"/><path d="M7 9h10M7 13h6"/>',
+  stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',
+  pause:'<path d="M8 5v14m8-14v14" stroke-width="3"/>',
+  play:'<path d="M6 4l13 8-13 8z"/>',
+  send:'<path d="M3 11 21 3l-8 18-2-8-8-2zm8 2L21 3"/>',
   agent:'<rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V3H9M9 12v2m6-2v2M2 12v3m20-3v3"/>',
   info:'<circle cx="12" cy="12" r="9.25"/><path d="M12 11v5" stroke-width="2"/><circle cx="12" cy="7.65" r="1.15" fill="currentColor" stroke="none"/>',
   moon:'<path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/>',
@@ -70,7 +76,8 @@ const SECTION_GUIDES = {
     ['写清问题','在说明中记录复现步骤、期望结果和实际结果，可同时指定严重程度与关联任务。'],
     ['跟踪修复','严重、致命或逾期的未完成缺陷会进入风险提醒。验证修复后勾选完成，复现时可取消勾选。']],
   'role-general': ['阶段进度','按任务所属阶段查看进度，便于判断接下来应把精力放在哪一步。',
-    ['划分阶段','点击任务名称，在「阶段」中填写或选择名称。同名阶段会归到一起。'],
+    ['划分阶段','点击任务名称，在「阶段」中填写或选择名称。同名阶段会归到一起。点阶段旁的 ＋ 可以沿用该阶段添加任务。'],
+    ['聚焦交付','可以只看未完成、已逾期或里程碑。筛选只隐藏不符合条件的任务，进度条仍按整个阶段计算。'],
     ['读懂进度条','分子是已完成数，分母是该组的最末级任务数。已经拆分的母任务不再重复计算。']],
   'role-student': ['学习计划','按科目整理学习任务，在近期安排中查看作业和考试。',
     ['安排考试','编辑任务时填写科目，把学习类型选为「考试」，用截止日期指定考试日。'],
@@ -78,7 +85,7 @@ const SECTION_GUIDES = {
     ['按科目添加','科目旁的 ＋ 可以沿用该科目。选中某一天后，新任务会一并填入截止日期，保存前都能修改。科目进度始终按整个项目计算。']],
   'role-cad': ['图纸台账','每行对应一项制图任务，可以按图号、版次和出图环节查找图纸。',
     ['组合检索','例如输入「A-101 R2」，用空格分隔图号和版次。按图号排序时，A-2 会排在 A-10 前面。'],
-    ['查看交付','上方数字统计整个项目。选择「已逾期」后，还能按图号、版次和出图环节继续缩小范围。逾期图纸也计入未完成。'],
+    ['查看交付','出图环节按台账的每条任务统计，包括母任务。项目总进度单独按末级任务计算。选择「已逾期」后可继续按图号、版次和环节筛选。'],
     ['跟踪校审','在表格内直接切换出图环节。点击任务名可修改图号或版次，确认交付后再勾选完成。']],
   'role-code': ['迭代看板','按前置关系把最末级任务分为可执行、等待前置和已完成。母任务单独汇总。',
     ['定位阻塞项','点击「等待」后的任务名查看前置任务。前置任务完成后，依赖它的未完成任务会移到可执行列。'],
@@ -138,6 +145,100 @@ const SECTION_GUIDES = {
     ['可搜内容','可以用名称、编号、说明、阶段或进度原文查找，也可以输入图号、版次、科目或代码分支。'],
     ['打开记录','按上下方向键选择，按回车打开。选择另一个项目的结果时会切换到该项目，沿用它的职业界面。']]
 };
+if(typeof AgentClient!=='undefined' && AgentClient.enabled){
+  SECTION_GUIDES.agent=['Agent 工作空间','三种视图共享项目、任务、草稿和运行记录。进入时不自动派工。',
+    ['对话工作台','选择成员记录指令。委派前先检查本机快照、前置条件和验收要求。'],
+    ['阶段看板','项目完成按末级任务统计。Agent 验收按本阶段曾委派任务的最新运行统计。个人已完成不会自动标为 Agent 已验收。'],
+    ['团队组织图','查看职责、关联任务和成员会话。样例为隔离回放，模拟执行不接触工程。'],
+    ['停止与回写','暂停派发会保留运行中的任务。紧急停止会取消模拟、请求终止本机进程，需核实停止回执。验收可只添加进度，或添加进度并完成个人任务。']];
+  SECTION_GUIDES['agent-local']=['本机 CLI','使用节点上已授权的命令行模型。程序、工程目录、文件、模型和期限从节点的授权文件读取。',
+    ['核对范围','执行前核对实际输入和数据去向。Codex 使用已有登录。OpenCode 可指向已批准的本机模型或免费模型。'],
+    ['产物','只读交付返回原文位置和结论。修改型交付仅对副本应用原文唯一的替换。采纳进度不会合并工程。'],
+    ['取消与重试','点击取消后等待进程退出回执。无法自动恢复时先在节点核实，再确认中断，按新副本重新委派。']];
+  SECTION_GUIDES['agent-sources']=['工程来源','先由节点签发短期清单，再在此项目激活授权。',
+    ['范围','预检只读，未列入清单的内容不会进入候选。首次新建 Git 目录需要单独确认初始化。'],
+    ['保护','明确纳入的未提交文件和暂存版本分开保留在运行目录。撤回授权会停止新操作，不会删除副本。']];
+  SECTION_GUIDES['agent-engineering']=['工程交付','选择来源和末级任务，定义验收条件，只编辑隔离副本。',
+    ['核对','在「控制与席位」为测试工程师、审计员、总设计师分别签发凭单。只有对应成员可以登记结论，作者不能代签。'],
+    ['审查','可选的 Open Code Review 在本机处理授权文本差异。模型建议不等于人工审计通过。'],
+    ['交付','经用户核对后合并，业务完成需要另行采纳。失败可退回并接续修复，旧证据保留。']];
+  SECTION_GUIDES['agent-versions']=['稳定版本','查看每次交付的文件、提交和核验记录。',
+    ['恢复','先核对变更清单。回退形成一条新记录，遇到后续改动会保留两份并要求人工处理。'],
+    ['业务复核','文件恢复与浏览器任务分开确认。原进度说明保留，后续修改或标记不一致将阻止自动改动。'],
+    ['中断','中断后只核对现场。完整匹配交付版本才可补登记，完整匹配交付前才可放弃意向。']];
+  SECTION_GUIDES['agent-breakdowns']=['目标拆解','给总设计师发送目标，选择「请总设计师拆解」并核对输入。也可以手工整理，成员提议需由用户核对。',
+    ['确认写入','逐项核对任务、阶段、截止日期、前置关系和验收依据。首次确认只追加未完成任务。托管、执行与验收均需按各自的授权操作。'],
+    ['中断恢复','若保存后中断，回来核对全部任务的内容和编号。已有任务不会重复追加，发现冲突时保留原文。']];
+  SECTION_GUIDES['agent-cycles']=['自主迭代','先切换项目托管，再选择执行范围。每个项目同一时间只运行一份计划。',
+    ['两种模式','阶段模式每阶段停下，确认后另行开启下一阶段。全项目模式按依赖推进到最终待签收，由你决定是否接受。'],
+    ['证据','先定义逐项依据。模拟任务也会把进度写入托管主本，请使用独立演练项目。真实 CLI 需额外授权和探测。'],
+    ['接管','接管会保留原始执行，停止会请求取消。先在运行监控核对进程。命令行不能原地暂停。'],
+    ['修改','先预览影响。指令会让关联结果待复核，模式调整只对后续阶段生效。']];
+  SECTION_GUIDES['agent-rules']=['自动化规则','托管项目可在后台按指定时间、固定周期、项目事件、条件满足或前置完成执行受控动作。',
+    ['授权','先选择动作、预算和设备工作时段。总设计师只能在委托范围和席位有效期内管理自己创建的规则。'],
+    ['草稿','一句话生成的草稿仍要逐项预览。设备作业和自主迭代从各自的计划预览页带入，不能输入脚本。'],
+    ['执行','历史记录按稳定标识去重。每次开始前检查当前主本与时段，条件消抖、离线补跑、并发排队都受有效期约束。'],
+    ['停止','停用保留再确认入口，撤销永久关闭该编号。查看执行记录并核对仍在运行的作业。']];
+  SECTION_GUIDES['agent-notifications']=['通知与回执','只把核准的项目摘要发给已配置的目标。演练与已有 QQ Bot 分开记录。',
+    ['连接','全局配置只保存凭据引用。甲骨文已有 Bot 必须先核实协议、授权和接收证据，检查连接不会提交正文。'],
+    ['目标','先启用连接，再为各项目独立指定目标。测试目标只接收单条手动测试，项目目标可以订阅事件、日总结与定时汇报。'],
+    ['回执','只对确认未被接收的消息有限重试。超时或断线后先核对原回执。Bot 接收并不代表 QQ 用户已经阅读。'],
+    ['停用','旧项会冻结，修改连接或路由后需要重新授权。此处没有收令或审批入口。']];
+  SECTION_GUIDES['agent-nodes']=['设备管理','自托管主控在 HTTPS 下为设备配对。请先核对地址与公钥指纹。',
+    ['派工','设备先配置受控目录和适配器，用户再选可用项目、范围和时限。固定设备离线时等待，优先和候选只在授权范围内选择。'],
+    ['结果','核对设备、进程、清单和验收文件。中断时先核实原作业，拿不到退出证明时保持占用。'],
+    ['终端','SSH 默认关闭，另用终端密钥认证。用户可断开、关停或限时授权一个席位核对指定文件，不影响常规派工。']];
+  SECTION_GUIDES['agent-shapes']=['接口分析','仅处理自有或已获授权系统的本地 HAR 文件，不连接目标服务。',
+    ['采集边界','逐项授权来源、方法、静态路径和可见字段。请勿导入真实用户数据或登录记录。'],
+    ['过滤','原文件在当前标签页解析。预览仅保留已授权的编号、方法、状态码和字段类型。分析工具不会获得字段名、值、真实地址或凭据。'],
+    ['撤回','关闭授权会停止新的分析，保留历史脱敏结论。每名获准成员只能查看本次授权下的结果。']];
+  SECTION_GUIDES['agent-supervision']=['运行监控','查看服务心跳、当前调度权和未确认的执行。',
+    ['单主','代次变化后原实例不能继续派工。手动切换前先暂停调度权，核对任务检查点。'],
+    ['恢复','进程号可能被复用。先核对副本、产物和实际进程。不能凭静默时长判断作业失败。'],
+    ['停机','看门狗只管理自己启动的子服务。手动停止后需要从本机显式恢复。']];
+  SECTION_GUIDES['agent-capacity']=['额度与预算','同一账号在多个模型和项目间共用余额。不会因新增节点而增加总量。',
+    ['评测','在执行统计里筛选时间和任务类型。按预留记录计数，实际执行与模拟分开。导出只含匿名分组与汇总值，不自动上传。'],
+    ['读数','使用供应方可核对的请求次数，估计和未知分别标记。额度耗尽时请保留任务，探测并核对新读数后继续。'],
+    ['预算','单次、每日、会议和累计预算同时生效。并发和关键任务预留按账号生效。模拟、替身与实际调用分开。'],
+    ['结算','进程退出结果不明时保留预留。点击项目流水，可核对派发依据和候选评估。']];
+  SECTION_GUIDES['agent-hosting']=['项目托管','只有显式切换的项目才会改由运行服务保存。',
+    ['切换前','核对当前项目的原始内容和未完成作业。原件留在本机，其他项目仍由原浏览器保存。'],
+    ['托管中','个人界面与 Agent 共用一份主本。关闭标签页不影响服务。离线、修订不一致或来源待核对时，保留草稿并刷新。'],
+    ['退回','先导出最新项目并重新选择该文件核对。附加依赖、任务运行和授权信息需单独保留。']];
+  if(AgentClient.hub){
+    SECTION_GUIDES['hub-project']=['项目数据位置','登录主控后，尚未托管的项目仍保存在这台电脑的当前浏览器中。',
+      ['开始托管','进入「项目托管」后，点「检查当前项目」才会把该项目内容发给服务器核对。请事先移除密码和密钥。'],
+      ['确认切换','核对项目和任务，备份并预备，再确认启用。服务器随后保存修改，本机仍保留切换前的原件。'],
+      ['待核对','切换中、断线或修订不一致时，请在原浏览器重新核对主本。其他项目不会一起迁移。']];
+    SECTION_GUIDES['windows-history']=['Windows 测试记录','这里仅展示当前托管项目的 Windows 隔离样例记录。',
+      ['发起测试','请在桌面工具栏选择当前任务，核对程序和授权后单独发起。查看记录不会发起测试。'],
+      ['如何解读','每次请求只显示最新状态。记录中的修订号对应发起时的项目，任务名称取自当前修订。'],
+      ['验收范围','通过只说明隔离样例的检查通过，不代表业务验收，也不会改变任务状态。']];
+  }
+  SECTION_GUIDES['agent-coop']=['项目协作','只管理当前项目。独立运行数据与个人项目分开保存。',
+    ['派工与依赖','先核对项目目录。附加前置须全部通过，母任务仍需在原项目手动确认。租约失联须先核对旧作业。'],
+    ['指令与通知','抄送的有效要求会让旧结果待复核。只有指定的接收人能读取本会话附件。'],
+    ['专题会','独立首轮锁定后再讨论，保留异议。总设计师的授权席位负责最后裁决。用户可随时终止。'],
+    ['控制与席位','凭单限项目、成员、团队修订与有效期。请勿把凭单粘贴进聊天。命令行任务中途停止后只能新开运行。']];
+  SECTION_GUIDES['agent-knowledge']=['工程知识库','先保存草稿，再核对来源、内容和适用范围。批准后才可用于任务。',
+    ['作用范围','项目目标由用户确认。团队规范由有权限的人审批。个人资料归指定成员，跨项目只共享用户确认的全局条目。'],
+    ['交换规则','手动选取对应目录的 AGENTS.md 进行比较。下载后请重新选择已写入的文件核对。双向变化需先合并。'],
+    ['技能','仅支持无外部工具的文本模板。当前版本通过沙箱测试、总设计师签署后方可启用。撤回会保留旧版。']];
+  SECTION_GUIDES['agent-context']=['任务上下文','选择任务和材料，查看装配结果。在本机 CLI 确认页核对实际模型输入。',
+    ['自动与手工','手工仅加载已勾选版本。目录规则以实际文件范围为准。版本更新后需重新选定。'],
+    ['限制','按 UTF-8 字节核算附加资料，超出的可选条目整份省略。验收、授权、目标与指令仍然有效。']];
+  SECTION_GUIDES['agent-handover']=['运行交接','暂停、运行结束、验收及中断会自动保留检查点，也可手工补充待办。',
+    ['换人或换模型','先核对现场，匹配后可加入对应任务上下文。下一次执行仍需按授权范围重新预览。'],
+    ['验证对象','核对委派版本、交付摘要、源文件和作业副本。验证通过仅证明记录与现场一致。']];
+  SECTION_GUIDES['agent-chat']=['会话','按次确认后才调用指定模型。发送消息不会触发委派。图片只供会话查看。',
+    ['传递指令','如内容影响计划，请勾选抄送选项。Ctrl + Enter 发送。'],['引用任务','选中任务后，该任务随消息一起记录。']];
+  SECTION_GUIDES['agent-team']=['团队与资源','使用模板会重新分配成员身份。如需保留私聊和任务归属，直接编辑原成员。',
+    ['成员','总设计师只有一位。先把常驻成员设为接管候选并保存，再从这位成员的资料里确认接管。临时成员释放前先处理运行和待验收任务。'],
+    ['资源','填写账号别名，设置节点与模型，再在成员里授权。相同账号始终用同一个别名。不要在任何输入框里填密码或密钥。'],
+    ['权限','预览查看成员和各节点的共同权限。模拟检查不会连接外部服务，也不能证明模型真实可用。'],
+    ['模板与版本','导出只保留职责、组织结构和预算等通用设置。停用不会删除版本。还原会将所选版本作为新版本启用。']];
+  SECTION_GUIDES.roles=SECTION_GUIDES.roles.map(v=>Array.isArray(v)&&v[0]==='Agent 视图'?['Agent 视图','进入独立工作空间并保留职业。']:v);
+}
 function helpButton(topic, label) {
   const key = topic === 'role' ? 'role-' + activeRole() : topic;
   const guide = SECTION_GUIDES[key];
@@ -158,10 +259,14 @@ function showSectionHelp(trigger) {
   help.scrollTop = 0;
 }
 function editorGuide(title) {
+  if (title==='Windows 测试记录') return 'windows-history';
   if (title==='项目进度记录') return 'journal';
   if (title.endsWith(' · 交付明细')) return 'progress';
   if (title==='定位任务' || title==='待排期任务') return 'gantt';
   const form = dialog.querySelector('form');
+  if(form?.id==='ag-team')return 'agent-team';
+  if(form?.id==='ag-local'||form?.id==='ag-cli-check')return 'agent-local';
+  if(form?.classList.contains('ag-form'))return 'agent';
   if (form?.id === 'record-form') return form.dataset.kind === 'tasks' ? 'taskEdit' : form.dataset.kind;
   const forms = {'planner-form':'planner','planner-preview':'planner','planner-config-form':'api','project-form':'projects','progress-form':'notes'};
   const headings = {'切换项目':'projects','切换职业界面':'roles','外观设置':'appearance','数据管理':'data','导入工作区备份':'data','无法导入备份':'data','项目风险提醒':'alerts','搜索项目内容':'search'};
@@ -200,8 +305,10 @@ let protectedExample = false;
 let damagedOriginal = null;
 function loadWorkspace() {
   try {
-    const saved = storedValue = localStorage.getItem(STORAGE_KEY);
-    return saved===null ? demoWorkspace() : validateWorkspace(JSON.parse(saved));
+    const data = ProjectAccess.read();
+    storedValue = data.raw;
+    if (data.invalid) throw Error('工作区格式异常');
+    return data.workspace ?? demoWorkspace();
   } catch {
     protectedExample = true;
     damagedOriginal = storedValue;
@@ -254,46 +361,61 @@ function toast(message,undo) {
   }
   schedule();
 }
-function save(next, restore = false) {
+function save(next, restore = false, expected = storedValue) {
   try {
     if (storageWarning && !restore) {
       toast('本地数据读取异常，已阻止覆盖。请在数据管理中恢复备份。');
       return false;
     }
-    if (storedValue !== localStorage.getItem(STORAGE_KEY)) {
-      toast('数据已在其他窗口改动，请刷新后重试。');
-      return false;
-    }
-    const valid = validateWorkspace(next);
-    const serialized = JSON.stringify(valid);
-    localStorage.setItem(STORAGE_KEY, serialized);
-    storedValue = serialized;
-    state = valid;
+    const updated = ProjectAccess.commit(next,expected,{restore});
+    storedValue = updated.raw;
+    state = updated.workspace;
     storageWarning = '';
     protectedExample = false;
     damagedOriginal = null;
     if ($('#toast button')) dismissToast();
     $('#save-status').textContent = '已保存到本机';
+    if(!restore&&typeof AgentQueue!=='undefined'&&AgentClient.enabled)
+      queueMicrotask(()=>AgentQueue.saved().catch(()=>{}));
     return true;
-  } catch {
-    toast('浏览器无法写入本地存储，本次修改未保存。');
+  } catch (error) {
+    toast(error.code==='STALE_WORKSPACE'?error.message:'浏览器无法写入本地存储，本次修改未保存。');
+    return false;
+  }
+}
+// Coordinate every writer when the service or a past binding is present, including tabs on the disabled UI.
+// Preserve immediate saves in a personal-only profile. Agent application uses save() inside the same lock.
+async function persist(next,restore=false) {
+  const original=state, expected=storedValue;
+  try {
+    if (!ProjectAccess.needsLock()) return save(next,restore,expected);
+    return await ProjectAccess.exclusive(async()=>{
+      if (state!==original) { toast('工作区已更新，请核对后重试。'); return false; }
+      if(typeof AgentHosting!=='undefined'&&ProjectAccess.coordinated()){
+        const result=await AgentHosting.persist(next,expected,restore);
+        if(result!==null)return result;
+      }
+      return ProjectAccess.guarded(next,expected,()=>save(next,restore,expected),{recover:restore && !!storageWarning});
+    },false);
+  } catch (error) {
+    toast(error.code==='STALE_WORKSPACE'||error.hosting?error.message:'当前无法协调标签页写入，操作未保存。请关闭冲突页面后重试。');
     return false;
   }
 }
 function changeProject(transform) {
   const next = structuredClone(state);
   transform(next.projects.find(p => p.id === next.selected));
-  return save(next);
+  return persist(next);
 }
 // Only a single direct edit is reversible. Never replay a stale workspace snapshot.
-function quickEdit(kind,id,patch,message) {
+async function quickEdit(kind,id,patch,message) {
   const original = currentProject()[kind].find(item=>item.id===id);
   if (!original) return false;
-  if (!changeProject(project=>Object.assign(project[kind].find(item=>item.id===id),patch))) return false;
+  if (!await changeProject(project=>Object.assign(project[kind].find(item=>item.id===id),patch))) return false;
   const revision = state;
-  toast(message,()=>{
+  toast(message,async ()=>{
     if (state!==revision) return toast('项目已更新，无法撤销之前的操作。');
-    const restored = changeProject(project=>{
+    const restored = await changeProject(project=>{
       const item = project[kind].find(item=>item.id===id);
       for (const key of Object.keys(patch)) {
         if (Object.hasOwn(original,key)) item[key] = original[key];
@@ -337,14 +459,14 @@ function completionControl(kind, item, compact = false) {
     kind + '" data-id="' + esc(item.id) + '" aria-label="' + label + ' · ' + esc(item.title) + '" title="' + label +
     '"' + (completed ? ' checked' : '') + '>' + (compact ? '' : '<span>' + RECORD_STATUS[item.status][0] + '</span>') + '</label>';
 }
-function setCompletion(kind, id, completed) {
+async function setCompletion(kind, id, completed) {
   if (!Object.hasOwn(KINDS, kind)) return;
   const record = currentProject()[kind].find(item => item.id === id);
   if (!record) return;
   const status = completed ? 'done' : 'todo';
   const patch = {status};
   if (kind==='tasks') patch.completedOn = completed ? record.completedOn || today() : '';
-  quickEdit(kind,id,patch,recordNumber(kind,record)+' 已标记为'+RECORD_STATUS[status][0]);
+  await quickEdit(kind,id,patch,recordNumber(kind,record)+' 已标记为'+RECORD_STATUS[status][0]);
   redrawRecords();
 }
 function button(label, action, symbol = '', style = '', attrs = '') {
@@ -366,6 +488,7 @@ function progressButton(task) {
   return button('记进度','progress','plus','ghost','data-id="' + esc(task.id) + '" aria-label="记进度 · ' + esc(task.title) + '"');
 }
 function route(next, initialFilters = {}) {
+  if(typeof AgentSpace!=='undefined')AgentSpace.capture(next);
   filters = initialFilters;
   closeMenu();
   if (location.hash === '#' + next) {
@@ -385,6 +508,7 @@ function syncRoute() {
 window.addEventListener('popstate', syncRoute);
 window.addEventListener('hashchange', () => { if (location.hash.slice(1) !== view) syncRoute(); });
 function render(next = view) {
+  if(view==='agent' && next!=='agent' && typeof AgentSpace!=='undefined')AgentSpace.detach();
   if (drag) cancelDrag();
   trendObserver?.disconnect();
   view = next;
@@ -409,6 +533,7 @@ function render(next = view) {
   $('#breadcrumb').textContent = VIEWS[view][0];
   document.title = project.name + ' · ' + VIEWS[view][0] + ' · 节拍';
   $('#save-status').textContent = storageWarning ? '数据异常 · 已保护原件' : storedValue ? '已保存到本机' : '本地工作区';
+  if(!storageWarning&&typeof AgentHosting!=='undefined')AgentHosting.status();
   const alerts = risks(project);
   $('#alerts-trigger i').hidden = alerts.length === 0;
   $('#alerts-trigger').setAttribute('aria-label', '风险提醒，共 ' + alerts.length + ' 条');
@@ -748,7 +873,8 @@ function overview(project,alerts,trend=trendModel(project,leafTasks(project))) {
     const items = project[kind];
     return '<div class="related-row"><button class="related-link" data-action="drill" data-kind="' + kind + '" data-filter="todo">' + icon(KINDS[kind].icon) + '未完成' + KINDS[kind].single + '<b>' + items.filter(t=>t.status!=='done').length + '</b>' + icon('chevron-right') + '</button>' + helpButton(kind) + '</div>';
   }).join('');
-  return heading + '<div class="overview-grid">' + summary + monthPanel(project) + focusList(project) +
+  const hosting = typeof AgentHosting!=='undefined' && AgentClient.hub ? AgentHosting.overview() : '';
+  return heading + hosting + '<div class="overview-grid">' + summary + monthPanel(project) + focusList(project) +
     '<div class="side-stack">' + rolePreview(project) + '<section class="panel related">' + summaryLinks +
     '<div class="related-row"><button class="related-link" data-action="alerts">' + icon('bell') + '风险提醒<b>' + alerts.length + '</b>' + icon('chevron-right') + '</button>' + helpButton('alerts') + '</div></section></div></div>';
 }
@@ -860,6 +986,7 @@ function listTable(project, kind, model = listModel(project,kind)) {
       (level ? '<div class="task-level" style="--indent:' + Math.min(level.depth,6)*14 + 'px">' + toggle + '<div>' : '') +
       (parent && !level ? '<span class="child-mark" title="父任务：' + esc(parent.title) + '">↳</span>' : '') +
       (item.milestone ? '<span class="child-mark" title="里程碑">◆</span>' : '') + recordLink(kind,item) +
+      (isTask && typeof AgentSpace!=='undefined' ? AgentSpace.link(item) : '') +
       (parent && (!level?.depth || level.depth > 6) ? '<small class="belongs">属于 ' + esc(parent.title) + '</small>' : '') +
       (sub?.total ? '<small class="sub-progress">' + meter(sub.percent) + sub.done + ' / ' + sub.total + (sub.done===sub.total && item.status!=='done'?' · 待确认':' 子任务') + '</small>' : '') +
       (level ? '</div></div>' : '') +
@@ -1067,6 +1194,7 @@ function hasEdits() {
   if (!dialog.open) return false;
   const editor = dialog.querySelector('form');
   if (!editor) return false;
+  if (editor.dataset.edited==='true') return true;
   if (editor.id==='planner-preview') return true;
   if (editor.id==='planner-form') return editor.hasAttribute('data-draft') || !!editor.elements.goal.value.trim();
   return baselines.has(editor) && baselines.get(editor)!==editorValues(editor);
@@ -1298,13 +1426,13 @@ function showProgress(id) {
     '<div class="field full"><h3>进度记录</h3>' + progressHistory(task) + '</div>';
   modal('记进度',formBody('progress-form',fields,cancelButton() + submitButton('保存并加 1 点'),'data-id="' + esc(id) + '"'));
 }
-function submitProgress(form) {
+async function submitProgress(form) {
   const {id} = form.dataset;
   const task = currentProject().tasks.find(item => item.id === id);
   if (!task) return formError(form,'找不到此任务，请重新打开。');
   const note = new FormData(form).get('note').trim();
   if (!note) return formError(form,'请填写本次完成了什么。');
-  if (!changeProject(project => {
+  if (!await changeProject(project => {
     project.tasks.find(item => item.id === id).progressLog.push({note, recordedAt: new Date().toISOString()});
   })) return formError(form,'保存失败。请检查浏览器存储空间后重试。');
   const scroll = $('.gantt-scroll');
@@ -1354,7 +1482,7 @@ function showRecord(kind, id, preset = {}) {
   modal(title, formBody('record-form',fields,deleteButton + cancelButton() + submitButton('保存' + config.single),
     'data-kind="' + kind + '" data-id="' + esc(item.id) + '"'));
 }
-function submitRecord(form) {
+async function submitRecord(form) {
   const {kind, id} = form.dataset;
   const project = currentProject();
   const previous = project[kind].find(record => record.id === id);
@@ -1384,7 +1512,7 @@ function submitRecord(form) {
     if (hasCycle(project.tasks,item.id,item.dependency,'dependency')) return formError(form,'所选前置任务会形成循环依赖。');
     item.completedOn = item.status === 'done' ? previous?.completedOn || today() : '';
   }
-  if (!changeProject(p => {
+  if (!await changeProject(p => {
     if (previous) p[kind] = p[kind].map(record => record.id === item.id ? item : record);
     else p[kind].push(item);
     if (kind !== 'tasks') return;
@@ -1416,8 +1544,8 @@ function confirmDelete(title, message, action, attrs) {
   modal(title, '<div class="dialog-body"><p>' + esc(message) + '</p></div><div class="dialog-actions">' +
     button('确认删除',action,'','danger',attrs) + cancelButton() + '</div>');
 }
-function deleteRecord(kind,id) {
-  if (!changeProject(p => {
+async function deleteRecord(kind,id) {
+  if (!await changeProject(p => {
     p[kind] = p[kind].filter(item => item.id !== id);
     if (kind === 'tasks') {
       p.tasks.forEach(t => {
@@ -1500,7 +1628,7 @@ function showProjectForm(edit) {
     button('AI 建项目','planner','ai','ghost push-left','data-mode="project"');
   modal(edit ? '编辑项目' : '新建项目',formBody('project-form',fields,remove + cancelButton() + submitButton(edit ? '保存项目' : '创建项目'),'data-edit="' + edit + '"'));
 }
-function submitProject(form) {
+async function submitProject(form) {
   const data = new FormData(form);
   const name = data.get('name').trim();
   const description = data.get('description').trim();
@@ -1519,7 +1647,7 @@ function submitProject(form) {
     next.projects.push(project);
     next.selected = project.id;
   }
-  if (!save(next)) return formError(form,'保存失败。请检查浏览器存储空间后重试。');
+  if (!await persist(next)) return formError(form,'保存失败。请检查浏览器存储空间后重试。');
   dialog.close();
   if (edit) render();
   else {
@@ -1636,10 +1764,10 @@ function refreshSearch(query) {
   };
   selectHit(0,true);
 }
-function selectProject(id) {
+async function selectProject(id) {
   if (id===state.selected) return true;
   if (!state.projects.some(p=>p.id===id)) return false;
-  if (save({...state,selected:id})) return true;
+  if (await persist({...state,selected:id})) return true;
   const error = $('#search-error');
   if (error) {
     error.hidden = false;
@@ -1660,12 +1788,26 @@ function recoveryOptions() {
 }
 function showSettings() {
   modal('数据管理','<div class="dialog-body backup-home">' + recoveryOptions() +
+    (typeof AgentHosting!=='undefined'?AgentHosting.settings():'')+
     (!protectedExample ? '<section><h3>本机工作区 · '+state.projects.length+' 个项目</h3><p>' + backupCounts(state.projects) + '</p>' +
       '<div class="data-buttons">' + button('导出备份','export','export','primary') + button('仅导出当前项目','export-project') + '</div>' +
       '<p class="backup-current">当前项目 · ' + esc(currentProject().name) + '</p></section>' : '') +
     '<section><h3>从 JSON 恢复</h3><p>先预览备份内容，再选择' + (storageWarning ? '' : '取回单个项目或') +
     '替换整个工作区。文件只在本机读取。</p><div class="data-buttons">' + button('导入备份','import','upload') +
     '<span role="status" class="backup-loading" hidden>正在读取…</span></div></section></div>');
+  const home=dialog.querySelector('.backup-home'), expected=storedValue;
+  if (!storageWarning && expected && ProjectAccess.needsLock()) {
+    Promise.resolve().then(()=>ProjectAccess.exclusive(()=>ProjectAccess.checkRevision(expected))).catch(()=>{
+      if (!home.isConnected || expected!==storedValue) return;
+      home.insertAdjacentHTML('beforeend','<section class="recovery-notice"><h3>本机修订待核对</h3>'+
+        '<p>请关闭其他编辑窗口、刷新页面并先导出备份。核实当前内容无误后，可重新登记修订。现有 Agent 绑定将失效，个人项目保持原样。</p>'+
+        button('已核对当前内容，重新登记','reconcile-revision')+'</section>');
+      home.querySelector('[data-action=reconcile-revision]').onclick=async()=>{
+        try {await ProjectAccess.reconcile(expected);dialog.close();toast('已重新登记，后续委派请重新确认绑定。');}
+        catch {toast('暂时无法核对，请保留备份并刷新后重试。');}
+      };
+    });
+  }
 }
 function downloadLocalFile(text, filename, type) {
   const blob = new Blob([text],{type});
@@ -1678,10 +1820,11 @@ function downloadLocalFile(text, filename, type) {
 }
 function exportWorkspace(currentOnly=false) {
   if (protectedExample) return;
+  if(typeof AgentHosting!=='undefined'&&AgentHosting.has())return AgentHosting.exportNow(currentOnly).catch(e=>toast(e.message));
   const project = currentProject();
   const snapshot = currentOnly ? {version:state.version,role:project.role,selected:project.id,projects:[project]} : state;
   const prefix = currentOnly ? '节拍单项目-' : '节拍项目备份-';
-  downloadLocalFile(JSON.stringify(snapshot,null,2),prefix+today()+'.json','application/json');
+  downloadLocalFile(ProjectAccess.exportJSON(snapshot),prefix+today()+'.json','application/json');
 }
 function reviewBackup(backup, filename, version) {
   const options = backup.projects.map((p,index)=>option(p.id,(index+1)+' · '+p.name,backup.selected)).join('');
@@ -1705,10 +1848,10 @@ function reviewBackup(backup, filename, version) {
     $('#backup-preview').textContent = ROLES[p.role].name+' · '+backupCounts([p]);
   };
   pick.onchange();
-  const commit = asCopy=>{
+  const commit = async asCopy=>{
     if (!pick.isConnected || !dialog.open || (asCopy && storageWarning)) return;
     const next = asCopy ? appendProjectCopy(state,chosen()) : backup;
-    if (!save(next,!asCopy)) return formError($('.backup-review'),$('#toast').textContent);
+    if (!await persist(next,!asCopy)) return formError($('.backup-review'),$('#toast').textContent);
     dialog.close();
     calendarOffset = ganttOffset = 0;
     route('overview');
@@ -1828,6 +1971,9 @@ const actions = {
   'close-menu': closeMenu,
   roles: showRoles,
   'choose-role': ({role}) => chooseRole(role),
+  delegate: ({id}) => AgentSpace.enter(id),
+  'hub-hosting': () => AgentSpace.openHosting(),
+  'windows-history': () => AgentHosting.history(),
   goto: ({view}) => route(view),
   focus: ({key}) => { filters.focus = key; render(); },
   month: ({offset}) => { calendarOffset = offset==='0' ? 0 : calendarOffset+Number(offset); render(); },
@@ -1840,11 +1986,13 @@ const actions = {
     target?.focus({preventScroll:true});
   },
   'subject-task': ({subject,day}) => showRecord('tasks','',{subject,due:day}),
+  'phase-task': ({phase}) => showRecord('tasks','',{phase}),
+  'role-section': ({index}) => openRoleSection(Number(index)),
   'trend-day': ({day}) => showTrendDay(day),
   'day-task': ({day}) => showRecord('tasks','',{start:day<today()?day:today(),due:day}),
-  'use-template': () => {
+  'use-template': async () => {
     if (currentProject().tasks.length) return;
-    if (changeProject(applyTemplate)) { render(); toast('已添加模板任务'); }
+    if (await changeProject(applyTemplate)) { render(); toast('已添加模板任务'); }
   },
   planner: ({mode,id}) => showPlanner(mode,id),
   'edit-record': ({kind,id}) => showRecord(kind,id),
@@ -1858,10 +2006,10 @@ const actions = {
     showRecord('tasks','',preset);
   },
   close: () => dialog.close(),
-  record: ({kind,id,project}) => {
+  record: async ({kind,id,project}) => {
     if (project && project!==state.selected) {
       if (!state.projects.find(p=>p.id===project)?.[kind].some(item=>item.id===id)) return;
-      if (!selectProject(project)) return;
+      if (!await selectProject(project)) return;
       calendarOffset = ganttOffset = 0;
       route(kind);
     }
@@ -1874,16 +2022,16 @@ const actions = {
   projects: showProjects,
   'edit-project': () => showProjectForm(true),
   'new-project': () => showProjectForm(false),
-  'switch-project': ({id}) => {
-    if (!selectProject(id)) return;
+  'switch-project': async ({id}) => {
+    if (!await selectProject(id)) return;
     dialog.close();
     calendarOffset = ganttOffset = 0;
     route('overview');
   },
   'delete-project': () => confirmDelete('删除项目','将删除「' + currentProject().name + '」和该项目的所有记录。','confirm-project',''),
-  'confirm-project': () => {
+  'confirm-project': async () => {
     const projects = state.projects.filter(p => p.id !== state.selected);
-    if (!projects.length || !save({...state,projects,selected:projects[0].id})) return;
+    if (!projects.length || !await persist({...state,projects,selected:projects[0].id})) return;
     dialog.close();
     ganttOffset = 0;
     route('overview');
@@ -1957,6 +2105,7 @@ document.addEventListener('click',event => {
 });
 document.addEventListener('keydown',event => {
   if (event.isComposing || event.keyCode===229 || event.defaultPrevented) return;
+  if (view==='agent' && AgentClient.enabled && !dialog.open)return;
   if ($('#section-help').open || discardEdits.open) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k') event.preventDefault();
     return;
@@ -2116,7 +2265,7 @@ window.addEventListener('pointermove',event => {
   drag.tip.style.left = Math.max(10,Math.min(event.clientX-drag.width/2,innerWidth-drag.width-10)) + 'px';
   drag.tip.style.top = Math.max(8,event.clientY-drag.height-22) + 'px';
 });
-function finishDrag(event) {
+async function finishDrag(event) {
   if (!drag || drag.id !== event.pointerId) return;
   const {bar,delta,moved,cancelled,task} = drag;
   cancelDrag();
@@ -2128,7 +2277,7 @@ function finishDrag(event) {
   if (event.type==='pointercancel' || cancelled || !delta || !bar.isConnected) return;
   const patch = shiftedDates(task,delta);
   if (!patch) return toast('日期超出范围，已保留原排期。');
-  if (quickEdit('tasks',task.id,patch,recordNumber('tasks',task)+' 已'+(delta>0?'推迟 ':'提前 ')+Math.abs(delta)+' 天')) redrawRecords();
+  if (await quickEdit('tasks',task.id,patch,recordNumber('tasks',task)+' 已'+(delta>0?'推迟 ':'提前 ')+Math.abs(delta)+' 天')) redrawRecords();
 }
 window.addEventListener('pointerup',finishDrag);
 window.addEventListener('pointercancel',finishDrag);
@@ -2146,7 +2295,9 @@ function synchronize() {
       storageWarning = protectedExample ? '本地数据已清除。当前为只读示例，请重新加载或恢复备份。' :
         '本地数据已从其他窗口清除，请导出当前副本或重新加载。';
     } else {
-      state = validateWorkspace(JSON.parse(raw));
+      const next=ProjectAccess.read().workspace;
+      if(!next)throw Error('工作区格式异常');
+      state=next;
       storedValue = raw;
       storageWarning = '';
       damagedOriginal = null;
@@ -2213,6 +2364,7 @@ systemTheme?.addEventListener('change',()=>{
 setupHelp();
 refreshAppearance();
 syncRoute();
+if(typeof AgentHosting!=='undefined')AgentHosting.start();
 if (storageWarning) toast(storageWarning);
 
 

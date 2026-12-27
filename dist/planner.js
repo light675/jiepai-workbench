@@ -390,10 +390,10 @@ window.showPlanner = (() => {
       const details = event.target.closest('.planner-task');
       if (details) details.open = true;
     }, true);
-    form.onsubmit = event => {
+    form.onsubmit = async event => {
       event.preventDefault();
       if (pendingSync) return fail(form,syncNotice);
-      try { apply(form, ctx); }
+      try { await apply(form, ctx); }
       catch (error) {
         fail(form, error.message);
         if (error.field) {
@@ -405,7 +405,7 @@ window.showPlanner = (() => {
     };
   }
 
-  function apply(form, ctx) {
+  async function apply(form, ctx) {
     if (ctx.projectId !== state.selected) throw Error('当前项目已更改，请重新打开规划。');
     const next = structuredClone(state);
     const isNew = ctx.mode === 'project';
@@ -449,7 +449,7 @@ window.showPlanner = (() => {
     }
     const count = project.tasks.length - before;
     if (!count) throw Error('至少保留一项任务。');
-    if (!save(validateWorkspace(next))) throw Error('保存失败，请检查本地存储。草稿已保留。');
+    if (!await persist(validateWorkspace(next))) throw Error('保存失败，请检查本地存储。草稿已保留。');
     dialog.close();
     ganttOffset = 0;
     route(ctx.taskId || !VIEWS.tree ? 'tasks' : 'tree');

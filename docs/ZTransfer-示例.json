@@ -1,0 +1,157 @@
+{
+  "version": 3,
+  "selected": "p",
+  "projects": [
+    {
+      "id": "p",
+      "name": "ZTransfer · 断线续传示例",
+      "description": "仅用于隔离验证。连接中断后按上传编号恢复，不丢片、不重复上传。",
+      "start": "",
+      "due": "",
+      "role": "code",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "协议确认",
+          "number": 1,
+          "start": "2026-01-01",
+          "due": "2026-01-03",
+          "phase": "双端续传",
+          "parent": "",
+          "dependency": "",
+          "completedOn": "2026-01-02",
+          "priority": "P1",
+          "milestone": false,
+          "status": "done",
+          "description": "",
+          "progressLog": []
+        },
+        {
+          "id": "a1",
+          "title": "发送",
+          "number": 2,
+          "start": "2026-01-01",
+          "due": "2026-01-03",
+          "phase": "双端续传",
+          "parent": "a",
+          "dependency": "",
+          "completedOn": "2026-01-02",
+          "priority": "P1",
+          "milestone": false,
+          "status": "done",
+          "description": "",
+          "progressLog": []
+        },
+        {
+          "id": "a2",
+          "title": "接收",
+          "number": 3,
+          "start": "2026-01-01",
+          "due": "2026-01-03",
+          "phase": "双端续传",
+          "parent": "a",
+          "dependency": "",
+          "completedOn": "2026-01-02",
+          "priority": "P1",
+          "milestone": false,
+          "status": "done",
+          "description": "",
+          "progressLog": []
+        },
+        {
+          "id": "b",
+          "title": "客户端丢失回执后续传",
+          "number": 4,
+          "start": "2026-01-01",
+          "due": "2026-01-03",
+          "phase": "双端续传",
+          "parent": "",
+          "dependency": "a",
+          "completedOn": "",
+          "priority": "P1",
+          "milestone": false,
+          "status": "todo",
+          "description": "",
+          "progressLog": [],
+          "moduleName": "连接"
+        },
+        {
+          "id": "srv",
+          "title": "服务端按上传编号保留回执",
+          "number": 5,
+          "start": "2026-01-01",
+          "due": "2026-01-03",
+          "phase": "双端续传",
+          "parent": "",
+          "dependency": "a",
+          "completedOn": "",
+          "priority": "P1",
+          "milestone": false,
+          "status": "todo",
+          "description": "",
+          "progressLog": [],
+          "moduleName": "连接"
+        },
+        {
+          "id": "join",
+          "title": "复核上传编号与分片协议",
+          "number": 6,
+          "start": "2026-01-01",
+          "due": "2026-01-03",
+          "phase": "异常恢复与交付",
+          "parent": "",
+          "dependency": "",
+          "completedOn": "",
+          "priority": "P1",
+          "milestone": false,
+          "status": "todo",
+          "description": "",
+          "progressLog": [],
+          "moduleName": "连接"
+        },
+        {
+          "id": "doc",
+          "title": "核对异常恢复交付说明",
+          "number": 7,
+          "start": "2026-01-01",
+          "due": "2026-01-03",
+          "phase": "异常恢复与交付",
+          "parent": "",
+          "dependency": "",
+          "completedOn": "",
+          "priority": "P1",
+          "milestone": false,
+          "status": "todo",
+          "description": "",
+          "progressLog": [],
+          "moduleName": "连接"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "req",
+          "number": 1,
+          "title": "回执丢失后仅补传缺失分片",
+          "description": "",
+          "priority": "P1",
+          "status": "todo",
+          "due": "",
+          "task": "b",
+          "version": "v1"
+        }
+      ],
+      "defects": [
+        {
+          "id": "bug",
+          "number": 1,
+          "title": "收到分片后断线可能导致重复上传",
+          "description": "",
+          "severity": "major",
+          "status": "todo",
+          "due": "",
+          "task": "b"
+        }
+      ]
+    }
+  ]
+}

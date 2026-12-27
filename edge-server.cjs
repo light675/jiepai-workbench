@@ -2,16 +2,20 @@ const http = require('node:http');
 const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { handlePlan } = require('./ai-service.cjs');
+const { createRuntime } = require('./agent/runtime.cjs');
 
 const host = '127.0.0.1';
 const port = Number(process.env.JIEPAI_PORT || 17641);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('JIEPAI_PORT 端口无效');
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
-  ...['style', 'tree', 'roles', 'planner'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
-  ...['data', 'tree', 'roles', 'dates', 'app', 'planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
+  ...['style', 'tree', 'roles', 'planner','collaboration','knowledge','engineering','hosting','nodes','automation','agent'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
+  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-local','agent-stream','agent-queue','agent-discussion','agent-meet','agent-collab','agent-knowledge','agent-handover','agent-engineering','agent-approval','agent-hosting','agent-capacity','agent-supervision','agent-cycles','agent-api-shapes','agent-nodes','agent-remote-tasks','agent-terminals','agent-planner','agent-rules','agent-notifications','agent-breakdown','agent-receipt','agent-space',
+    'tree','roles','dates','app','planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
 ]);
 
+function createServer(options) {
+const runtime = createRuntime(options);
 const server = http.createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -25,6 +29,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.url === '/api/plan') return handlePlan(req, res, 'http://' + authority);
+  if (req.url.startsWith('/api/agent/')) return runtime.handle(req,res,'http://'+authority);
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { Allow: 'GET, HEAD' }).end();
@@ -46,7 +51,8 @@ const server = http.createServer(async (req, res) => {
 
   const [filename, mime] = asset;
   try {
-    const body = await readFile(join(__dirname, 'dist', filename));
+    const raw = await readFile(join(__dirname, 'dist', filename));
+    const body = path==='/' ? runtime.html(raw) : raw;
     res.writeHead(200, { 'Content-Type': mime + '; charset=utf-8', 'Content-Length': body.length })
       .end(req.method === 'HEAD' ? undefined : body);
   } catch {
@@ -54,6 +60,26 @@ const server = http.createServer(async (req, res) => {
       .end('无法读取节拍工作台文件。请检查 dist 文件夹。');
   }
 });
-
-if (require.main === module) server.listen(port, host);
+server.on('listening',runtime.start);
+server.on('upgrade',runtime.upgrade);
+const close=server.close.bind(server);
+server.close=function(callback){runtime.disconnect();return close(callback);};
+server.on('close',runtime.close);
+server.runtime=runtime;
+return server;
+}
+const server=createServer();
+server.createServer=createServer;
+if (require.main === module) {
+  server.listen(port, host,()=>{
+    console.log('节拍已启动 http://'+host+':'+server.address().port+'/');
+    const status=server.runtime.health();
+    if(status.configured.enabled && !status.ready) console.error(status.code,status.reason);
+  });
+  const stop=()=>{server.close();server.closeIdleConnections();};
+  process.once('SIGINT',stop);
+  process.once('SIGTERM',stop);
+}
 module.exports = server;
+// Shared static whitelist only. The HTTPS hub owns its own listener and authorization.
+module.exports.webAssets = new Map(assets);

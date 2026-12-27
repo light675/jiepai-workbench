@@ -11,7 +11,7 @@ function setup() {
     window:stub, document:{querySelector:()=>stub}, CSS:{escape:String},
     localStorage:{getItem:()=>null}
   });
-  for (const file of ['data','roles','tree']) vm.runInContext(read(file),ctx);
+  for (const file of ['data','project-access','roles','tree']) vm.runInContext(read(file),ctx);
   const app = read('app');
   vm.runInContext(app.slice(0,app.indexOf("document.addEventListener('click'")),ctx);
   const tasks = [['root','',1],['branch','root',4],['leaf','branch',8],

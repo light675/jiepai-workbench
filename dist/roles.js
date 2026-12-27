@@ -26,16 +26,17 @@ function showRoles() {
     '</span><span><strong>' + spec.name + '</strong><small>' + spec.hint + '</small></span>' + icon(key === selected ? 'check' : 'chevron-right') + '</button>').join('');
   const agent = '<button type="button" class="project-card" data-action="choose-role" data-role="agent">' +
     '<span class="project-card-mark">' + icon('agent') + '</span><span><strong>Agent 视图</strong>' +
-    '<small>功能规划中，保留当前职业</small></span>' + icon('chevron-right') + '</button>';
+    '<small>'+(typeof AgentClient!=='undefined' && AgentClient.enabled?'打开工作空间，保留当前职业':'功能规划中，保留当前职业')+'</small></span>' + icon('chevron-right') + '</button>';
   modal('切换职业界面','<div class="dialog-body"><p>每个项目单独记住选择。切换后，原有任务和专属字段都会保留。</p><div class="project-list">' + rows + agent + '</div></div>');
 }
 function agentView() {
+  if (typeof AgentClient!=='undefined' && AgentClient.enabled) return AgentSpace.landing();
   return pageHeader(VIEWS.agent[0], '', '') +
     '<section class="agent-placeholder" aria-labelledby="agent-status">' + icon('agent') +
     '<h2 id="agent-status">功能规划中</h2>' +
     button('返回项目概览','goto','left','','data-view="overview"') + '</section>';
 }
-function chooseRole(role) {
+async function chooseRole(role) {
   // This entry is a view only. Leave the project's role and saved fields untouched.
   if (role === 'agent') {
     dialog.close();
@@ -43,7 +44,7 @@ function chooseRole(role) {
     return;
   }
   if (!Object.hasOwn(ROLES,role)) return;
-  if (!changeProject(p => { p.role = role; })) return;
+  if (!await changeProject(p => { p.role = role; })) return;
   dialog.close();
   filters = {};
   if (view === 'role' || view === 'overview') render();
@@ -111,13 +112,14 @@ function groupRows(rows, getKey) {
 }
 function roleSections(project) {
   const key = activeRole();
+  // A CAD stage must lead to the same set of drawings in the ledger.
+  if (key === 'cad') return groupRows([...project.tasks].sort(byDue),t=>cadText(t.review));
   const rows = leafTasks(project).sort(byDue);
   if (key === 'code') {
     const pending = new Set(project.tasks.filter(t=>t.status!=='done').map(t=>t.id));
     const blocked = t=>pending.has(t.dependency);
     return [['可执行',rows.filter(t=>pending.has(t.id) && !blocked(t))],['等待前置',rows.filter(t=>pending.has(t.id) && blocked(t))],['已完成',rows.filter(t=>!pending.has(t.id))]];
   }
-  if (key === 'cad') return groupRows(rows,t=>t.review || t.phase || '待分配环节');
   if (key === 'student') return groupRows(rows,t=>t.subject || t.studyType || '未分科目');
   return groupRows(rows,t=>t.phase || '未分阶段');
 }
@@ -125,13 +127,37 @@ function rolePreview(project) {
   const role = activeRole();
   const title = {student:'科目进度',cad:'出图环节',code:'迭代队列',general:'阶段进度'}[role];
   const groups = roleSections(project);
+  const taskCount = groups.reduce((n,[,items])=>n+items.length,0);
   return '<section class="panel breakdown">' + panelHeader(title,'',button('查看全部','goto','arrow','ghost','data-view="role"')) +
-    (project.tasks.length ? groups.slice(0,5).map(([name,rows]) => {
+    (project.tasks.length ? groups.slice(0,5).map(([name,rows],index) => {
       const {total,done,percent} = progressTotals(rows);
       const team = role === 'code';
-      return '<button class="phase-line" data-action="goto" data-view="role" title="' + esc(name) + '"><span>' + esc(name) + '</span>' +
-        meter(team ? ratio(total,leafTasks(project).length) : percent) + '<strong>' + (team ? total + ' 项' : done + ' / ' + total) + '</strong></button>';
+      const label = name || '待指定';
+      return '<button class="phase-line" data-action="role-section" data-index="' + index + '" title="' + esc(label) + '"><span>' + esc(label) + '</span>' +
+        meter(team ? ratio(total,taskCount) : percent) + '<strong>' + (team ? total + ' 项' : done + ' / ' + total) + '</strong></button>';
     }).join('') : empty('添加任务后在这里查看进度。')) + '</section>';
+}
+function openRoleSection(index) {
+  const group = roleSections(currentProject())[index];
+  if (!group) return;
+  const [name] = group, key = activeRole();
+  if (key==='general') return route('role',{phaseName:name});
+  if (key==='cad') return route('role',{stage:name || ' '});
+  route('role');
+  const section = content.querySelectorAll('.role-groups .role-group')[index];
+  if (section) {
+    section.focus({preventScroll:true});
+    section.scrollIntoView({block:'nearest'});
+  }
+}
+function phaseControls(groups) {
+  if (!groups.some(([name])=>name===filters.phaseName)) filters.phaseName = '';
+  const done = groups.filter(([,rows])=>rows.every(t=>t.status==='done')).length;
+  const modes = [['','全部任务'],['todo','只看未完成'],['late','只看逾期'],['milestone','只看里程碑']];
+  return '<div class="tools-row phase-controls"><select aria-label="选择阶段" data-change="phaseName">' + option('','全部阶段',filters.phaseName) +
+    groups.map(([name])=>option(name,name,filters.phaseName)).join('') + '</select>' +
+    '<select aria-label="阶段任务筛选" data-change="phaseFilter">' + modes.map(([key,name])=>option(key,name,filters.phaseFilter)).join('') + '</select>' +
+    '<span class="tool-count">已完成 ' + done + ' / ' + groups.length + ' 个阶段</span></div>';
 }
 function studySelection() {
   const day = filters.studyDay;
@@ -249,11 +275,11 @@ function refreshCad() {
   $('#cad-results').innerHTML = cadTable(rows);
 }
 
-function changeCadReview(select) {
+async function changeCadReview(select) {
   const task = currentProject().tasks.find(t => t.id === select.dataset.id);
   if (!task) return;
   const stage = select.value;
-  if (!quickEdit('tasks',task.id,{review:stage},'出图环节已更新为' + (stage || '待指定'))) {
+  if (!await quickEdit('tasks',task.id,{review:stage},'出图环节已更新为' + (stage || '待指定'))) {
     select.value = cadText(task.review);
     return;
   }
@@ -363,24 +389,38 @@ function roleContent(project,key,board) {
   const tasks = project.tasks;
   if (board && !board.visible.size) return empty('没有符合条件的任务。');
   function row(t) {
-    const caption = roleInfo(t);
-    return '<div class="role-row">' + completionControl('tasks',t,true) + '<div>' + recordLink('tasks',t) +
+    const caption = key==='general' ? '' : roleInfo(t);
+    const marker = key==='general' && t.milestone ? '<span class="phase-milestone" aria-label="里程碑" title="里程碑">' + icon('diamond') + '</span>' : '';
+    return '<div class="role-row" data-status="' + t.status + '">' + completionControl('tasks',t,true) + '<div>' + marker + recordLink('tasks',t) +
       (caption ? '<small>' + esc(caption) + '</small>' : '') + (board ? board.context(t) : '') +
+      (board && typeof AgentSpace!=='undefined' ? AgentSpace.link(t) : '') +
       '</div><span class="date-cell ' + (isLate(t)?'late':'') + '">' + dateLabel(t.due) + '</span></div>';
   }
   const parents = board?.parents.length ? '<details class="panel code-parents"' + (board.filtered || filters.codeParents?' open':'') + '><summary>母任务 · ' +
     board.parents.length + ' 项' + (board.waiting ? ' · ' + board.waiting + ' 项等待前置' : '') +
     '</summary>' + board.parents.map(row).join('') + '</details>' : '';
-  const sections = roleSections(project).map(([name,rows]) => {
+  const groups = roleSections(project);
+  const controls = key==='general' ? phaseControls(groups) : '';
+  const sections = groups.map(([name,rows]) => {
     if (board) rows = rows.filter(t=>board.visible.has(t.id));
     const {done,total,percent} = progressTotals(rows);
+    if (key==='general') {
+      if (filters.phaseName && filters.phaseName!==name) return '';
+      const matching = rows.filter(t=>filters.phaseFilter==='milestone' ? t.milestone : matchesStatus('tasks',t,filters.phaseFilter));
+      if (!matching.length) return '';
+      rows = matching.sort((a,b)=>Number(a.status==='done')-Number(b.status==='done'));
+    }
     const body = rows.map(row).join('');
-    const add = key==='student' && rows.some(t=>t.subject===name)
-      ? button('','subject-task','plus','ghost','data-subject="'+esc(name)+'" data-day="'+studySelection()+'" aria-label="为'+esc(name)+'添加任务" title="为本科目添加任务"')
-      : '';
-    return '<section class="panel role-group"><div class="role-group-title"><div class="help-heading"><h2>' + esc(name) + '</h2>' + helpButton('role',name) + '</div><span>' + (key === 'code' ? total + ' 项' : done + ' / ' + total) + '</span>' + add + '</div>' +
+    let add = '';
+    if (key==='student' && rows.some(t=>t.subject===name)) {
+      add = button('','subject-task','plus','ghost','data-subject="'+esc(name)+'" data-day="'+studySelection()+'" aria-label="为'+esc(name)+'添加任务" title="为本科目添加任务"');
+    } else if (key==='general') {
+      add = button('','phase-task','plus','ghost','data-phase="'+esc(rows[0].phase)+'" aria-label="为'+esc(name)+'添加任务" title="添加同阶段任务"');
+    }
+    return '<section class="panel role-group" tabindex="-1"><div class="role-group-title"><div class="help-heading"><h2>' + esc(name) + '</h2>' + helpButton('role',name) + '</div><span>' + (key === 'code' ? total + ' 项' : done + ' / ' + total) + '</span>' + add + '</div>' +
       (key === 'code' ? '' : meter(percent)) + (body || empty('暂无任务')) + '</section>';
   }).join('');
   const agenda = key === 'student' ? studyAgenda([...tasks].sort(byDue)) : '';
-  return agenda + parents + '<div class="role-groups role-' + key + '">' + sections + '</div>';
+  return controls + agenda + parents + '<div class="role-groups role-' + key + '">' +
+    (sections || empty('没有符合条件的阶段任务。',button('清除筛选','clear-filters'))) + '</div>';
 }

@@ -1,6 +1,20 @@
 .role-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px;align-items:start}
 .role-groups.role-code{grid-template-columns:repeat(3,minmax(0,1fr))}
 .role-group{padding:15px 19px}
+.role-group:focus{border-color:var(--accent)}
+.role-general .role-row{padding:5px 0}
+.role-general .role-row>div{display:flex;align-items:center;gap:6px}
+.role-general .text-button{min-height:32px}
+.role-general .role-row[data-status=done] .text-button{color:var(--muted)}
+.phase-milestone{display:flex;flex:none;color:var(--amber)}
+.phase-milestone svg{width:14px;height:14px}
+.tools-row.phase-controls{padding:0 0 14px;border:none}
+.phase-controls select{max-width:min(275px,100%)}
+.phase-controls .tool-count{font-size:12px}
+@media(max-width:500px){
+  .phase-controls select{flex:1 1 0;min-width:0}
+  .phase-controls .tool-count{flex-basis:100%;text-align:right}
+}
 .role-group-title,.role-row,.exam-strip{display:flex;align-items:center;gap:10px}
 .role-group-title{justify-content:space-between;margin-bottom:12px}
 .role-group-title h2{min-width:0;overflow-wrap:anywhere}
@@ -107,9 +121,10 @@
 .study-more summary{padding:10px 0;color:var(--accent)}
 .study-selected{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;padding:3px 0;border-bottom:1px solid var(--rule)}
 .study-selected .button+.button{margin-left:0}
-.role-student .role-group-title>span{margin-left:auto}
-.role-student .role-group-title:has(.button){gap:5px;margin-block:-4px 8px}
-.role-student .role-group-title .button{color:var(--accent);padding-inline:5px}
+.role-groups .role-group-title>span{margin-left:auto}
+.role-groups .role-group-title:has(.button){gap:5px;margin-block:-4px 8px}
+.role-groups .role-group-title .button{color:var(--accent);padding-inline:5px}
+.role-groups .role-group-title .button span{color:inherit}
 @container study (max-width:390px){
   .study-days button,.study-days button small{font-size:11px}
   .study-days button strong{font-size:12px}

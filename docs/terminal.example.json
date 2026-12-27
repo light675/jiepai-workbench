@@ -1,0 +1,29 @@
+{
+  "entries": [
+    {
+      "id": "替换为执行端设备标识",
+      "fingerprint": "替换为设备公钥指纹",
+      "listen": 35292,
+      "gate": "替换为文件守卫专用UUID",
+      "expires": 0,
+      "lowPrivilege": true,
+      "loopbackOnly": true,
+      "forcedCommand": true,
+      "user": {
+        "user": "jpoperator",
+        "key": "/home/jphub/private/operator",
+        "knownHosts": "/home/jphub/private/worker-host"
+      },
+      "files": {
+        "user": "jpfiles",
+        "key": "/home/jphub/private/files",
+        "knownHosts": "/home/jphub/private/worker-host"
+      },
+      "agent": {
+        "user": "jplimited",
+        "key": "/home/jphub/private/limited",
+        "knownHosts": "/home/jphub/private/worker-host"
+      }
+    }
+  ]
+}

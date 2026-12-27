@@ -244,3 +244,67 @@ test('工程师看板在窄屏容纳长模块与分支，搜索版本号不改�
   }
   assert.deepEqual(await stored(page),before);
 });
+
+test('通用阶段可从概览直达，过滤列表保持分母，从阶段添加任务自动带入阶段',async t=>{
+  const phase = '测试 / 验收 & "签字"';
+  const page = await openRole(t,'general',[
+    {phase,title:'已交付',due:yesterday,status:'done'},
+    {phase,title:'验收会议',due:tomorrow,milestone:true},
+    {phase,title:'待校验',due:yesterday},
+    {phase:'实现',title:'开发'},
+    {phase:'',title:'未分组'}
+  ]);
+  const before = await stored(page);
+  await page.locator('#navigation a[href="#overview"]').click();
+  const button = page.locator('.phase-line').filter({hasText:phase});
+  assert.match(await button.locator('strong').innerText(),/1 \/ 3/);
+  await button.click();
+  const group = page.locator('.role-group');
+  const filter = page.locator('[data-change=phaseFilter]');
+  assert.equal(await page.locator('[data-change=phaseName]').inputValue(),phase);
+  assert.equal(await group.count(),1);
+  for (const [value,expected] of [['milestone',['验收会议']],['late',['待校验']],['todo',['待校验','验收会议']]]) {
+    await filter.selectOption(value);
+    assert.deepEqual(await group.locator('.text-button').allTextContents(),expected);
+    assert.equal(await group.locator('[role=progressbar]').getAttribute('aria-valuenow'),'33');
+  }
+  assert.deepEqual(await stored(page),before);
+  await page.setViewportSize({width:320,height:720});
+  await group.locator('[data-action=phase-task]').tap();
+  const form = page.locator('#record-form');
+  assert.equal(await form.locator('[name=phase]').inputValue(),phase);
+  await form.locator('[name=title]').fill('归档验收表');
+  await form.locator('[type=submit]').tap();
+  assert.equal((await stored(page)).tasks.at(-1).phase,phase);
+  assert.equal(await group.locator('[role=progressbar]').getAttribute('aria-valuenow'),'25');
+});
+
+test('概览的出图环节与台账行数一致，未分配图纸可直达，项目进度独立计算',async t=>{
+  const page = await openRole(t,'cad',[
+    {review:'审核',title:'总图'},
+    {review:'审核',parent:'t0',title:'局部详图',status:'done'},
+    {review:'',phase:'校对',title:'未分配'}
+  ]);
+  const overview = ()=>page.locator('#navigation a[href="#overview"]').click();
+  await overview();
+  assert.match(await page.locator('.stats-line').innerText(),/1 \/ 2/);
+  const stage = page.locator('.phase-line').filter({hasText:'审核'});
+  assert.equal(await stage.locator('strong').innerText(),'1 / 2');
+  await stage.click();
+  assert.equal(await page.locator('#cad-count').innerText(),'2');
+  await overview();
+  await page.locator('.phase-line').filter({hasText:'待指定'}).click();
+  assert.equal(await page.locator('#cad-count').innerText(),'1');
+  assert.equal(await page.locator('#cad-results .text-button').innerText(),'未分配');
+});
+
+test('学生科目与工程师队列从概览进入后，焦点跟随选择项',async t=>{
+  for (const [role,name] of [['student','物理'],['code','已完成']]) {
+    const page = await openRole(t,role,[
+      {subject:'英语',title:'任务一',due:today},{subject:'物理',title:'任务二',status:'done'}
+    ]);
+    await page.locator('#navigation a[href="#overview"]').click();
+    await page.locator('.phase-line').filter({hasText:name}).click();
+    assert.equal(await page.locator('.role-group:focus h2').innerText(),name);
+  }
+});

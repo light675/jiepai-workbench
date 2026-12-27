@@ -1,0 +1,14 @@
+{
+  "host": "relay.example.invalid",
+  "port": 35291,
+  "user": "jprelay",
+  "key": "/home/jpworker/private/reverse",
+  "knownHosts": "/home/jpworker/private/relay-host",
+  "listen": 35292,
+  "target": 35293,
+  "expires": 0,
+  "reconnect": false,
+  "startup": false,
+  "loopbackOnly": true,
+  "lowPrivilege": true
+}

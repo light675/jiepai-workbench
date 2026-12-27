@@ -1,0 +1,24 @@
+#ag-coop .nd-row,.nd-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#ag-coop .nd-row{padding:12px 0;border-bottom:1px solid var(--rule);justify-content:space-between}
+#ag-coop .nd-row>div:first-child{flex:1 1 212px;min-width:0}
+#ag-coop .nd-line>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.nd-line b{font-size:14px;font-weight:600}
+#ag-coop .nd-row small{display:block;line-height:1.65;font-size:12px;margin-top:3px;overflow-wrap:anywhere;color:var(--muted)}
+#ag-coop .nd-row .ag-evidence{max-width:min(300px,100%);margin:0}
+.nd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,126px),1fr));gap:12px 15px;padding:13px 0;margin:8px 0 14px;border-block:1px solid var(--rule)}
+.nd-grid dt{font-size:12px;color:var(--muted)}
+.nd-grid dd{margin:4px 0 0;overflow-wrap:anywhere;font-size:14px;font-variant-numeric:tabular-nums;line-height:1.45;font-weight:600}
+.nd-label{font-size:12px;line-height:1.65;padding:0 6px;border-radius:4px;background:var(--side);color:var(--muted)}
+.nd-active{color:var(--accent);background:var(--tint)}
+#ag-coop[data-screen^="node"] :is(.co-hint,label,small,pre){overflow-wrap:anywhere;word-break:break-word}
+#ag-coop[data-screen^="node"] :is(input,select,textarea,.co-line){min-width:0;max-width:100%}
+#ag-coop[data-screen^="node"] a.ag-btn{text-decoration:none}
+#nd-files label{display:block}
+#nd-files .co-check{display:flex}
+#nd-others[hidden]{display:none}
+@media(max-width:580px){
+  #ag-coop .nd-row>div:first-child{flex-basis:100%}
+  #ag-coop .nd-row .ag-evidence{max-width:100%}
+  #ag-coop .nd-row .co-line{width:100%}
+  #ag-coop .nd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

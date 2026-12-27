@@ -10,12 +10,23 @@
   },
   "scripts": {
     "start": "node edge-server.cjs",
-    "test": "node --test --test-concurrency=4 tests/*.cjs"
+    "test": "node --require ./qa/isolated.cjs --test --test-concurrency=4 tests/*.cjs tests/agent/*.cjs",
+    "test:personal": "node --require ./qa/isolated.cjs --test --test-concurrency=4 tests/*.cjs",
+    "test:agent": "node --require ./qa/isolated.cjs --test --test-concurrency=4 tests/agent/*.cjs",
+    "qa:layout": "node qa/layout.cjs",
+    "qa:agent-layout": "node qa/agent-layout.cjs",
+    "qa:smoke": "node qa/smoke.cjs",
+    "qa:release": "node qa/release.cjs",
+    "qa:cold": "node qa/cold-start.cjs"
   },
   "engines": {
     "node": ">=24"
   },
   "devDependencies": {
     "playwright-core": "1.66.1"
+  },
+  "dependencies": {
+    "@xterm/xterm": "6.0.0",
+    "ws": "8.23.4"
   }
 }

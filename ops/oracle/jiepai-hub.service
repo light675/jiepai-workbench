@@ -1,0 +1,49 @@
+[Unit]
+Description=Jiepai HTTPS project controller
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=simple
+User=jiepai-hub
+Group=jiepai-hub
+WorkingDirectory=/opt/jiepai/v10
+Environment=NODE_ENV=production JIEPAI_REAL=0 JIEPAI_SIMULATE=0 JIEPAI_NOTICES=0 NODE_DISABLE_COMPILE_CACHE=1
+Environment=PATH=/opt/jiepai/bin:/usr/bin:/bin
+Environment=LANG=C.UTF-8
+Environment=JIEPAI_WINDOWS_POLICY=/etc/jiepai/windows-policy.json
+ExecStartPre=/opt/jiepai/bin/node agent/node-setup.cjs check controller /var/lib/jiepai-hub/controller/controller.json
+ExecStart=/opt/jiepai/bin/node agent/hub.cjs start /var/lib/jiepai-hub/controller/controller.json
+UMask=0077
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=8
+TimeoutStopSec=40
+KillMode=mixed
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jiepai-hub
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=768M
+CPUQuota=75%
+TasksMax=128
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
