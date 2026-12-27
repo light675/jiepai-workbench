@@ -22,9 +22,9 @@ function programs(){
     return options.some(file=>{try{return fs.lstatSync(file).isFile();}catch{return false;}});
   }));
 }
-function clean(list,channel,publicList=false){
+function clean(list,channel){
   const out=[];
-  for(const v of list||[]){
+  for(const v of Array.isArray(list)?list:[]){
     try{
       if(channel==='agy'){if(!Roles.agyId(v))continue;}
       else if(channel==='codex'){if(!Roles.codexId(v))continue;}
@@ -33,57 +33,42 @@ function clean(list,channel,publicList=false){
     }catch{/* ignore malformed entries and CLI diagnostics */}
   }
   const names=Array.from(new Set(out));
-  ensure(names.length<=(publicList?32768:8192)&&Buffer.byteLength(JSON.stringify(names))<=(publicList?2*1024:512)*1024,'模型列表过大。');
+  ensure(names.length<=8192&&Buffer.byteLength(JSON.stringify(names))<=512*1024,'模型列表过大。');
   return names;
 }
-// This opt-in metadata endpoint is the catalog documented by OpenCode.
-// Never project API URLs, credentials or suggested commands from its response.
-async function publicCatalog(request=globalThis.fetch){
-  const max=16*1024*1024;
-  const response=await request('https://models.dev/api.json',{
-    method:'GET',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(15000),
-    headers:{Accept:'application/json'}
-  });
-  ensure(response.ok&&response.body&&Number(response.headers.get('content-length')||0)<=max);
-  let length=0;const buffers=[];
-  for await(const chunk of response.body){
-    length+=chunk.length;ensure(length<=max);buffers.push(chunk);
+// Only the paired worker can say which accounts and models it can actually
+// use. A public model registry must never be used as an availability fallback.
+const warnings={
+  UPSTREAM_UNAVAILABLE:'无法读取部分上游模型目录，请检查工作端网络或接口地址。',
+  UPSTREAM_AUTH:'上游账号验证失败，请在工作端核对 API Key 和模型访问权限。',
+  UPSTREAM_EMPTY:'上游没有返回可用模型，请检查账号分组和模型权限。',
+  UPSTREAM_PARTIAL:'部分上游目录读取失败，仅显示本次已核对的模型。',
+  UPSTREAM_FORMAT:'上游返回的模型目录格式不受支持，请核对接口地址。'
+};
+const warning=code=>typeof code==='string'&&Object.hasOwn(warnings,code)?warnings[code]:'';
+// Read-through migration: remove old public entries, never change tool IDs or
+// mutate saved role choices. The next explicit save writes the compact rows.
+function confirmed(row){
+  if(row.publicCatalog===undefined&&row.publicAt===undefined&&row.canPublic===undefined&&row.available===undefined)return row;
+  const {publicCatalog,publicAt,available,canPublic,...current}=row;
+  // Legacy scans reused the previous successful result even after a failed
+  // probe. Only failures of the retired registry left the CLI result current.
+  if(current.reason&&!current.reason.startsWith('公开目录')){
+    return {...current,catalog:[],at:0,reason:'上次工作端探测失败，请重新扫描。'};
   }
-  const data=JSON.parse(Buffer.concat(buffers).toString('utf8'));
-  const ids=[];
-  for(const [p,provider] of Object.entries(data)){
-    if(!/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,79}$/.test(p)||!provider?.models||Array.isArray(provider.models))continue;
-    for(const [id,model] of Object.entries(provider.models)){
-      if(!model||typeof model!=='object'||model.status==='deprecated')continue;
-      const output=model.modalities?.output;
-      if(Array.isArray(output)&&!output.includes('text'))continue;
-      ids.push(p+'/'+id);ensure(ids.length<=32768);
-    }
+  if(publicCatalog||publicAt||available!==undefined){
+    const verified=new Set(Array.isArray(available)?available:[]);
+    current.catalog=(row.catalog||[]).filter(id=>verified.has(id));
+    current.reason='';
   }
-  const names=clean(ids,'opencode',true);
-  ensure(names.length>0);return names.sort();
+  return current;
 }
-async function enrich(row,check,previous,fetchCatalog=publicCatalog){
-  const available=clean(row.fixed?[row.fixed]:check.catalog,row.channel);
-  if(!available.length)throw Object.assign(Error(),{reason:'NO_MODEL'});
+function enrich(row,check){
+  const catalog=clean(row.fixed?[row.fixed]:check.catalog,row.channel);
+  if(!catalog.length)throw Object.assign(Error(),{reason:'NO_MODEL',catalogWarning:check.catalogWarning});
   const version=String(check.version||'').slice(0,48);
-  noCredentials([available,version]);
-  const result={...row,catalog:available,version,at:Date.now(),reason:''};
-  if(!row.publicCatalog||row.remote&&!row.canPublic)return result;
-  result.available=available;
-  try{
-    const upstream=await fetchCatalog();
-    result.catalog=clean([...available,...upstream],row.channel,true);
-    result.publicAt=result.at;
-  }catch{
-    result.reason='公开目录暂不可用，已保留工作端 CLI 的可用模型。';
-    if(previous?.publicAt){
-      result.catalog=clean([...available,...previous.catalog],row.channel,true);
-      result.publicAt=previous.publicAt;
-      result.reason='公开目录刷新失败，已更新工作端 CLI 并保留上次公开目录。';
-    }
-  }
-  return result;
+  noCredentials([catalog,version]);
+  return {...confirmed(row),catalog,version,at:Date.now(),reason:warning(check.catalogWarning)};
 }
 function tools(req){
   const {store,actor,local}=req,result=[];
@@ -99,7 +84,7 @@ function tools(req){
         const id=hash(stable(['remote',d.id,d.revision,cap.policy,a.id,a.quota]));
         result.push({id,nodeId:d.id,nodeName:d.name,remote:true,adapter:a.id,channel:a.type,
           provider:a.quota.provider,account:a.quota.alias,label:title[a.type],mode:a.write?'patch':'read',
-          localOnly:a.terms==='local',dynamic:Roles.catalogRole(a),canPublic:Roles.dynamic(a),live,ready:live,
+          localOnly:a.terms==='local',dynamic:Roles.catalogRole(a),live,ready:live,
           reason:!live?'工作端离线或许可到期':'',fixed:a.model!=='@role'?a.model:''});
       }
     }
@@ -121,7 +106,6 @@ function tools(req){
     result.push({id,nodeId:'local',nodeName:'本机',remote:false,adapter:r.id,channel:r.channel,
       provider:r.provider,account:r.alias,label:localOnly?'Ollama · OpenCode':title[r.channel],
       localOnly,mode:r.mode,dynamic:Roles.dynamic(r)||Roles.codexRole(r)||Roles.agyRole(r),ready,live:ready,reason:why,
-      publicCatalog:r.id==='opencode-catalog'&&Roles.dynamic(r)&&!localOnly,
       fixed:r.model!=='@role'?r.model:''});
   }
   if(cfg?.agyUnavailable)installed.add('agy');
@@ -133,12 +117,11 @@ function tools(req){
 function merged(req,data){
   const sources=tools(req);
   const list=sources.map(s=>{
-    const old=data.scans.find(x=>x.id===s.id);
-    return {...s,selected:!!old,at:old?.at||0,version:old?.version||'',catalog:old?.catalog||[],reason:s.reason||old?.reason||'',
-      ...(s.publicCatalog||s.canPublic&&old?.publicCatalog?{publicCatalog:true,available:old?.available||[],publicAt:old?.publicAt||0}:{})};
+    const match=data.scans.find(x=>x.id===s.id),old=match&&confirmed(match);
+    return {...s,selected:!!old,at:old?.at||0,version:old?.version||'',catalog:s.ready?old?.catalog||[]:[],reason:s.reason||old?.reason||''};
   });
   // Do not silently drop a previous assignment when a laptop is disconnected.
-  for(const old of data.scans)if(!list.some(s=>s.id===old.id))list.push({...old,available:[],selected:true,live:false,ready:false,reason:'工作端已移除或许可有变，请重新扫描。'});
+  for(const old of data.scans)if(!list.some(s=>s.id===old.id))list.push({...confirmed(old),catalog:[],selected:true,live:false,ready:false,reason:'工作端已移除或许可有变，请重新扫描。'});
   return list;
 }
 // The optional agy pin has its own lifetime. Its presence must not change any
@@ -165,11 +148,8 @@ function details(req,source,fresh=false){
 }
 async function scan(req,data,selected,includeUpstream=false){
   const {store}=req,sources=tools(req);
+  // Accept the old request shape without contacting a registry on the controller.
   ensure(typeof includeUpstream==='boolean');
-  let publicRequest;
-  const upstream=()=>publicRequest??=(store.network&&process.platform==='linux'&&
-    process.env.JIEPAI_INTAKE_SOCKET==='/run/jiepai-intake.sock'?
-    require('./project-import.cjs').publicModels('/run/jiepai-intake.sock'):publicCatalog());
   ensure(Array.isArray(selected)&&selected.length<=64&&new Set(selected).size===selected.length&&
     selected.every(id=>sources.some(s=>s.id===id&&s.ready)||data.scans.some(s=>s.id===id)),'请重新核对 AI 工具。');
   if(busy.has(store))reject(409,'SCANNING','正在读取上游模型目录。');
@@ -179,9 +159,9 @@ async function scan(req,data,selected,includeUpstream=false){
     for(const id of selected){
       const row=sources.find(x=>x.id===id);
       if(!row?.ready){
-        outputs.set(id,{...data.scans.find(x=>x.id===id),reason:'工作端不可用，保留上次目录。'});continue;
+        const prev=confirmed(data.scans.find(x=>x.id===id));
+        outputs.set(id,{...prev,catalog:[],at:0,ready:false,live:false,reason:'工作端不可用，请连接后重新扫描。'});continue;
       }
-      if(row.canPublic)row.publicCatalog=includeUpstream;
       const queue=row.remote?row.nodeId:id;
       if(!groups.has(queue))groups.set(queue,[]);
       groups.get(queue).push(row);
@@ -192,13 +172,12 @@ async function scan(req,data,selected,includeUpstream=false){
         for(const row of queues.shift()){
           try{
             const check=row.remote?await store.remoteProbes.catalog(req.actor,row.nodeId,row.adapter):await details(req,row,true);
-            outputs.set(row.id,await enrich(row,check,data.scans.find(x=>x.id===row.id),upstream));
+            outputs.set(row.id,enrich(row,check));
           }catch(e){
-            const prev=data.scans.find(x=>x.id===row.id);
             const reason=row.channel==='agy'&&e.reason==='CHANGE'?'agy 已更新，请在本机重新登记程序指纹后刷新目录。':
-              e.code==='CHECK_WAIT'?'工作端正忙，请稍后刷新。':messages[e.reason]||'目录获取失败，检查程序和登录状态后重试。';
-            const retained=row.canPublic&&!row.publicCatalog?prev?.available||prev?.catalog:prev?.catalog;
-            outputs.set(row.id,{...prev,...row,catalog:retained||[],at:prev?.at||0,version:prev?.version||'',reason});
+              e.code==='CHECK_WAIT'?'工作端正忙，请稍后刷新。':warning(e.catalogWarning||e.details?.catalogWarning||e.reason)||
+                (Object.hasOwn(messages,e.reason)?messages[e.reason]:'目录获取失败，检查程序和登录状态后重试。');
+            outputs.set(row.id,{...row,catalog:[],at:0,version:'',reason});
           }
         }
       }
@@ -238,4 +217,4 @@ async function chat(req,key,memberId,source,team,modelId){
     cfg:{files:[],write:[],expiresAt:cfg.expiresAt,policyHash:cfg.policyHash},
     g:{id:source.id,expires_at:cfg.expiresAt}};
 }
-module.exports={tools,merged,scan,configured,chat,clean,publicCatalog,enrich};
+module.exports={tools,merged,scan,configured,chat,clean,confirmed,enrich};

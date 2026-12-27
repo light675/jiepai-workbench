@@ -60,7 +60,7 @@ function minimal(resource,privateDir,meta={}){
     const file=path.join(privateDir,'opencode.json');
     fs.writeFileSync(file,JSON.stringify(config),{mode:0o600,flag:'wx'});
     env.OPENCODE_CONFIG=file;
-    if(Roles.dynamic(resource)||resource.roleSelected)meta.profile=require('./opencode-profile.cjs').apply(resource,env,config);
+    if(Roles.dynamic(resource)||resource.roleSelected)meta.profile=require('./opencode-profile.cjs').apply(resource,env,config,meta);
   }
   return env;
 }
@@ -233,12 +233,12 @@ function cli({fixture=null}={}){
     const meta={},env=minimal(resource,dir,meta),exe=fake?process.execPath:program(resource);
     const freeOnly=env.JIEPAI_FREE_CATALOG==='1';
     delete env.JIEPAI_FREE_CATALOG;
-    return {env,exe,cwd:dir,profile:meta.profile,freeOnly};
+    return {env,exe,cwd:dir,profile:meta.profile,freeOnly,source:meta.source};
   }
   const mapped=(r,args)=>fake?fixture(r,args):args;
   async function probe(resource,dir,signal){
     const x=spec(resource,dir),codex=resource.channel==='codex',agy=resource.channel==='agy';
-    let catalog;
+    let catalog,catalogWarning;
     const ask=(args,stdoutOnly=false)=>capture(x,mapped(resource,args),signal,stdoutOnly);
     const out=await ask(['--version']);
     const version=(agy?/^(\d+\.\d+\.\d+)\s*$/m:codex?/codex-cli\s+(\d+\.\d+\.\d+)/i:/opencode\s+v?(\d+\.\d+\.\d+)/i).exec(out)?.[1];
@@ -270,6 +270,10 @@ function cli({fixture=null}={}){
       if(Roles.dynamic(resource)){
         catalog=Roles.parse(list);
         if(x.freeOnly)catalog=catalog.filter(Roles.free);
+        if(x.source){
+          const result=await require('./opencode-upstream.cjs').discover(x.source,catalog,signal);
+          catalog=result.catalog;catalogWarning=result.catalogWarning;
+        }
         if(x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&x.env.OPENCODE_CONFIG_CONTENT){
           const local=JSON.parse(x.env.OPENCODE_CONFIG_CONTENT).providers;
           const allowed=new Set(Object.entries(local).flatMap(([id,p])=>Object.keys(p.models).map(name=>id+'/'+name)));
@@ -281,7 +285,7 @@ function cli({fixture=null}={}){
     const st=fs.statSync(x.exe);
     return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])),auth:agy?'Antigravity':codex?'ChatGPT':resource.terms==='local'?'本机服务':catalog?'OpenCode · 按角色选择':'免费资源',
       ...(catalog?{catalog}:{}),...(catalog&&x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&!x.freeOnly&&x.env.OPENCODE_CONFIG_CONTENT?{localOnly:true}:{}),
-      verified:false,fixture:fake};
+      ...catalogWarning?{catalogWarning}:{},verified:false,fixture:fake};
   }
   function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText}){
     const agy=resource.channel==='agy';

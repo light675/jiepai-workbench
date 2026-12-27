@@ -48,9 +48,11 @@ async function main(){
       const sources=Tools.tools(req).filter(x=>x.ready);
       const rows=await Tools.scan(req,{scans:[]},sources.map(s=>s.id));
       const a=rows.find(x=>x.adapter==='opencode-free'),b=rows.find(x=>x.adapter==='opencode-catalog');
-      const result={inspected:before.models,free:a.catalog.length,full:b.catalog.length,connected:b.available.length};
+      const result={inspected:before.models,free:a.catalog.length,full:b.catalog.length,
+        providers:new Set(b.catalog.map(x=>x.split('/')[0])).size};
       console.log(JSON.stringify(result));
-      assert.ok(result.free>0&&result.full>result.free);
+      assert.ok(result.free>0&&result.full>0&&result.providers>0);
+      assert.equal(Object.hasOwn(b,'available'),false);
       assert.deepEqual(fs.readdirSync(root),[]);
     }finally{policy.close();}
   }finally{clean(base);}

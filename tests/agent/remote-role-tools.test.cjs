@@ -94,7 +94,7 @@ test('回环工作端 · 独立配对、按需获取订阅目录，保存后重�
   for(const [i,type] of types.entries()){
     const tool=scanned.scans.find(x=>x.channel===type);
     assert.deepEqual(tool.catalog,catalog[type]);
-    assert.equal(tool.canPublic,type==='opencode');
+    assert.equal(tool.canPublic,undefined);
     roles[i].models=[{tool:tool.id,name:catalog[type].at(-1)}];
   }
   await a.call('/global-team',{expectedRevision:1,config:{roles,teams,defaultTeam,chat:true}});

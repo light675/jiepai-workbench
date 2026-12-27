@@ -140,7 +140,7 @@ function connect({cfg,ca,keys,code='',driver=null,localAddress,save=saveKeys,log
     const endpoint='wss://'+new URL(cfg.origin).host+'/node/v1';
     const ws=socket=new WebSocket(endpoint,{ca,rejectUnauthorized:true,perMessageDeflate:false,followRedirects:false,localAddress,
       minVersion:'TLSv1.2',maxPayload:4*1024*1024,handshakeTimeout:10000,
-      headers:{'x-jiepai-crew-stream':'1'}});
+      headers:{'x-jiepai-crew-stream':'1','x-jiepai-catalog-result':'1'}});
     let issued=false;
     due(12000,()=>ws.terminate());
     ws.on('message',(data,binary)=>{

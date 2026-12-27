@@ -121,25 +121,70 @@ test('V11 角色权限 · 仅四种可增派，继承模型及 ROLE.md，实例�
   const after=await post({expectedRevision:3,selected:[],confirmed:true},'/scan');
   assert.equal(after.roles[0].models.length,0);assert.equal(T.roster(db,key).ids.length,11);
 });
-test('V11 公开目录 · 只取合法上游 ID，联网失败不覆盖真实 CLI 和既往目录，服务器不借用本机上游',async()=>{
-  const catalogue=await Tools.publicCatalog(async(url,opt)=>{
-    assert.equal(url,'https://models.dev/api.json');assert.equal(opt.credentials,'omit');assert.equal(opt.redirect,'error');
-    assert.equal(opt.method,'GET');assert.deepEqual(opt.headers,{Accept:'application/json'});
-    return Response.json({provider:{models:{good:{modalities:{output:['text']}},'../bad':{},retired:{status:'deprecated'},image:{modalities:{output:['image']}}}}});
+test('V11 目录 · 删去旧公共目录，只接受工作端核对过的 ID 与安全诊断',()=>{
+  const verified=['vendor/actual'],catalog=[...verified,'vendor/fake'];
+  const old={id:'test',channel:'opencode',publicCatalog:true,available:verified,publicAt:1,canPublic:true,catalog};
+  assert.deepEqual(Tools.confirmed(old),{id:'test',channel:'opencode',catalog:verified,reason:''});
+  assert.deepEqual(Tools.confirmed({...old,reason:'公开目录刷新失败'}).catalog,verified);
+  assert.deepEqual(Tools.confirmed({...old,reason:'工作端不可用，保留上次目录。'}).catalog,[]);
+  assert.deepEqual(Tools.confirmed({catalog:verified,publicCatalog:false,reason:'工作端不可用'}).catalog,[]);
+  assert.deepEqual(Tools.confirmed({...old,available:null}).catalog,[]);
+  assert.deepEqual(Tools.confirmed({...old,available:['vendor/unknown']}).catalog,[]);
+  for(const [catalogWarning,reason] of Object.entries({
+    UPSTREAM_AUTH:/账号验证/,UPSTREAM_PARTIAL:/部分上游/,UPSTREAM_UNAVAILABLE:/网络/,
+    UPSTREAM_FORMAT:/格式/,UPSTREAM_EMPTY:/没有返回/,untrusted:/^$/
+  })){
+    const row=Tools.enrich(old,{catalog:['vendor/new','../invalid','vendor/new'],catalogWarning});
+    assert.deepEqual(row.catalog,['vendor/new']);assert.match(row.reason,reason);
+    assert.equal(row.publicCatalog,undefined);assert.equal(row.available,undefined);
+  }
+  assert.throws(()=>Tools.enrich(old,{catalog:[],catalogWarning:'UPSTREAM_AUTH'}),{catalogWarning:'UPSTREAM_AUTH'});
+});
+test('V11 刷新 · 旧目录只读迁移，失效首选不再派工、不升备用，账号恢复后沿用原绑定',async t=>{
+  const f=isolated(t),store=storeFixture(t),local=createLocal({store,driver:f.driver,policyFile:f.policyFile,flags:{real:true}});
+  t.after(()=>local.close());
+  const actor={source:'http://127.0.0.1:1',owner:randomUUID()},s=scope(),key=keyOf(actor,s),db=store.db;
+  const req={store,actor,body:s,local};
+  const get=()=>GT.route({...req,method:'GET',url:new URL('http://localhost/')},'/global-team');
+  const post=(body,suffix='')=>GT.route({...req,method:'POST',body},'/global-team'+suffix);
+  const id=(await get()).scans.find(x=>x.channel==='opencode').id;
+  const scan=expectedRevision=>post({expectedRevision,selected:[id],confirmed:true,includeUpstream:true},'/scan');
+  const primary='vendor/test',standby='opencode/fixture-free',both=[primary,standby];
+  let catalog=both;
+  t.mock.method(local.policy,'inspectTool',async()=>{
+    if(!catalog)throw Object.assign(Error('internal'),{catalogWarning:'UPSTREAM_AUTH'});
+    return {catalog,stage:'connected',version:'2.6.7',at:Date.now(),fixture:true};
   });
-  assert.deepEqual(catalogue,['provider/good']);
-  await assert.rejects(Tools.publicCatalog(async()=>new Response('{}',{headers:{'content-length':String(17*1024*1024)}})));
-  const source={channel:'opencode',publicCatalog:true},probe={catalog:['provider/actual']};
-  const row=await Tools.enrich(source,probe,null,async()=>catalogue);
-  assert.deepEqual(row.available,['provider/actual']);
-  assert.deepEqual(row.catalog,['provider/actual','provider/good']);
-  const failed=async()=>{throw Error('offline');};
-  const saved=await Tools.enrich(source,probe,row,failed);
-  assert.deepEqual(saved.available,['provider/actual']);assert.deepEqual(saved.catalog,row.catalog);
-  const offline=await Tools.enrich(source,probe,null,failed);
-  assert.deepEqual(offline.available,['provider/actual']);assert.deepEqual(offline.catalog,['provider/actual']);
-  const remote=await Tools.enrich({...source,remote:true},probe,null,async()=>catalogue);
-  assert.deepEqual(remote.catalog,['provider/actual']);assert.equal(remote.available,undefined);
+  const cfg=config(await scan(0));
+  cfg.chat=true;
+  const saved=cfg.roles[0].models=[{tool:id,name:primary,billing:'accepted'},{tool:id,name:standby}];
+  await post({expectedRevision:1,config:cfg});
+  const {lead}=store.write(()=>GT.apply(req,key));
+  assert.equal(GT.chatAllowed(req,key,lead),true);
+  // Older versions mixed the CLI list and public suggestions in one catalog.
+  const row=db.prepare('SELECT * FROM global_team_libraries').get();
+  const old=JSON.parse(row.data);
+  Object.assign(old.scans[0],{publicCatalog:true,available:[standby],canPublic:true,publicAt:1});
+  const text=JSON.stringify(old),{hash}=require('../../agent/database.cjs');
+  store.write(()=>db.prepare('UPDATE global_team_libraries SET data=?,digest=? WHERE id=?').run(text,hash(text),row.id));
+  assert.deepEqual((await get()).scans.find(x=>x.id===id).catalog,[standby]);
+  assert.equal(db.prepare('SELECT data FROM global_team_libraries').get().data,text);
+  assert.equal(GT.chatAllowed(req,key,lead),false);
+  catalog=[standby];
+  const changed=await scan(2);
+  assert.deepEqual(changed.roles[0].models,saved);assert.equal(GT.chatAllowed(req,key,lead),false);
+  assert.throws(()=>GT.compose(GT.library(req)),{code:'TOOL_CHANGED'});
+  cfg.teams[0].name='新团队';
+  await post({expectedRevision:3,config:cfg});
+  cfg.roles[1].models=[saved[0]];
+  await assert.rejects(post({expectedRevision:4,config:cfg}),{code:'INVALID'});
+  catalog=null;
+  const failed=await scan(4),blocked=failed.scans.find(x=>x.id===id);
+  assert.deepEqual(blocked.catalog,[]);assert.match(blocked.reason,/账号验证/);
+  assert.deepEqual(failed.roles[0].models,saved);assert.equal(GT.chatAllowed(req,key,lead),false);
+  catalog=both;
+  const restored=await scan(5);
+  assert.deepEqual(restored.roles[0].models,saved);assert.equal(GT.chatAllowed(req,key,lead),true);
 });
 test('V11 角色模型 · 计费确认与候选顺序，拒绝重复单例和未发现模型',()=>{
   const a=GT.initial();

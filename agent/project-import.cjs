@@ -125,15 +125,14 @@ function publicReport(url,report){
   if(g.commits.length)ensure(g.commits[0].sha===g.head);
   return report;
 }
-async function servePublic(socket,checkout=clone,models=()=>require('./global-tools.cjs').publicCatalog()){
+async function servePublic(socket,checkout=clone){
   try{
     const request=await receive(socket,512,5000);
-    // The hub has no outbound Internet access. This operation takes no address,
-    // credentials, scope or project data. The helper uses its fixed public URL.
+    // Legacy controllers cannot use the repository intake socket to enumerate
+    // providers. Models are discovered on their authenticated execution node.
     if(request?.kind==='public-models-v1'){
       object(request,['kind']);
-      const catalog=await models();
-      socket.end(JSON.stringify({catalog})+'\n',()=>socket.destroy());
+      socket.end('{"error":"CATALOG_RETIRED"}\n',()=>socket.destroy());
       return;
     }
     object(request,['url']);
@@ -146,17 +145,6 @@ async function servePublic(socket,checkout=clone,models=()=>require('./global-to
     });
     socket.end(JSON.stringify({url,report:publicReport(url,report)})+'\n',()=>socket.destroy());
   }catch{socket.end('{}\n',()=>socket.destroy());}
-}
-async function publicModels(address){
-  const socket=net.createConnection({path:address});
-  const reply=receive(socket,2*1024*1024+128,22000);
-  socket.write('{"kind":"public-models-v1"}\n');
-  const body=await reply.finally(()=>socket.destroy());
-  object(body,['catalog']);
-  ensure(Array.isArray(body.catalog)&&body.catalog.length&&body.catalog.length<=32768);
-  const catalog=require('./global-tools.cjs').clean(body.catalog,'opencode',true);
-  ensure(catalog.length===body.catalog.length);
-  return catalog;
 }
 async function publicCheckout(url,address){
   url=github(url);
@@ -323,7 +311,7 @@ function create({allowed=roots,picker=pick,checkout=clone,reader=require('./impo
     reject(404,'IMPORT_ROUTE','没有此工程操作。');
   };
 }
-module.exports={create,route:create(),github,fetchRow,clone,servePublic,publicCheckout,publicModels};
+module.exports={create,route:create(),github,fetchRow,clone,servePublic,publicCheckout};
 if(require.main===module&&process.platform==='linux'&&process.argv[2]==='--public-github'){
   servePublic(new net.Socket({fd:0,readable:true,writable:true,allowHalfOpen:true}));
 }

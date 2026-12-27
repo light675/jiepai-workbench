@@ -139,9 +139,12 @@ test('agy · 纯文本按首选模型授权，拒绝虚构 ID、旧目录与已�
   cfg.chat=true;await save(4);
   f.ids.shift();
   const updated=await scan(5);
-  assert.deepEqual(updated.roles.find(r=>r.kind==='director').models,lead.models.slice(1));
+  assert.deepEqual(updated.roles.find(r=>r.kind==='director').models,lead.models);
   assert.deepEqual(updated.roles.find(r=>r.kind==='engineer').models,engineer.models);
   await assert.rejects(authorize(),{code:'CHAT_DENIED'});
-  await assert.rejects(save(6),{code:'INVALID'});
+  await save(6);
+  await assert.rejects(post({...s,expectedRevision:7,expectedTeam:team.revision,team:defaultTeam},'/apply'),{code:'TOOL_CHANGED'});
+  engineer.models.push(lead.models[0]);
+  await assert.rejects(save(7),{code:'INVALID'});
   assert.deepEqual(fs.readdirSync(f.folder),[]);
 });

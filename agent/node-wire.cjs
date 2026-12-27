@@ -4,6 +4,10 @@ const {stable}=require('../dist/project-access.js');
 const {ensure,object,choice,string,integer,uuid,noCredentials}=require('./contracts.cts');
 const protocol='jiepai-node-v1';
 const digest=x=>createHash('sha256').update(x).digest('hex');
+// Only these public codes may cross the link. Raw CLI or upstream errors can
+// contain headers, paths or credentials and stay on the executor.
+const catalogWarning=value=>['UPSTREAM_UNAVAILABLE','UPSTREAM_AUTH','UPSTREAM_EMPTY','UPSTREAM_PARTIAL','UPSTREAM_FORMAT'].includes(value)?value:undefined;
+const catalogDigest=adapter=>digest(stable(adapter));
 const random=()=>randomBytes(32).toString('hex');
 const fingerprint=s=>digest(Buffer.from(s,'base64'));
 function publicKey(s){
@@ -113,4 +117,4 @@ function snapshot(x){
     power:require('./device-power.cjs').parse(x.power),
     terminal:choice(x.terminal,['disabled','offline','opening','online','stopping','failed']),since:integer(x.since)};
 }
-module.exports={protocol,digest,random,fingerprint,publicKey,identity,challenge,authentication,readAuth,identifier,label,checksum,list,capabilities,snapshot};
+module.exports={protocol,digest,catalogWarning,catalogDigest,random,fingerprint,publicKey,identity,challenge,authentication,readAuth,identifier,label,checksum,list,capabilities,snapshot};

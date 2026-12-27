@@ -51,9 +51,11 @@ function readiness(req,key,{gt,flags,allowed,memberMode,mode,remote}){
       if(!library.chat)return issue('CHAT_OFF','请在「AI 工具」打开「允许角色使用所选模型对话」并保存。');
       if(!member.models?.length)return issue('APPLY_TEAM','角色已选模型，请将所选团队应用到本项目。');
       const model=team.config.models.find(m=>m.id===member.models[0]);
-      const ref=assigned.find(v=>v.name===model?.name),tool=library.scans.find(s=>s.id===ref?.tool);
-      if(!ref||!tool||tool.nodeId!==(model?.node&&team.config.nodes.find(n=>n.id===model.node)?.type==='remote'?model.node:'local'))
+      const tool=gt.sourceForMember?.(library,team,id)?.source;
+      if(!tool)
         return issue('APPLY_TEAM','项目仍在使用旧模型，请重新应用团队。');
+      if(!tool.catalog.includes(model?.name)&&tool.reason)
+        return issue('MODEL_UNAVAILABLE',tool.reason+' 请刷新 AI 工具目录，或为该角色重新选模。');
       return issue('MODEL_UNAVAILABLE','当前账号不能使用该模型，请刷新 AI 工具目录，重新选模并应用团队。');
     }
     if(projectMode==='paused'||status==='paused')return issue('PAUSED','对话已暂停。发送后会排队，恢复后才会回复。');
@@ -64,10 +66,12 @@ function readiness(req,key,{gt,flags,allowed,memberMode,mode,remote}){
         const s=store.network.clients.get(model.node);
         if(!s?.metrics||s.at<=Date.now()-store.network.lifetime||s.info?.expires<=Date.now())
           return issue('OFFLINE','执行端离线或授权过期，发送后将等待工作端。');
-        const source=library?.scans.find(x=>x.id===library.roles.find(r=>r.kind===member.kind)?.models.find(r=>r.name===model.name)?.tool);
+        const source=library&&gt.sourceForMember?.(library,team,id)?.source;
         if(source&&s.info?.adapters){
           const adapter=s.info.adapters.find(a=>a.id===source.adapter);
-          if(!adapter||adapter.status==='unavailable')return issue('MODEL_UNAVAILABLE','已选工具不可用，请在「AI 工具」刷新目录并核对登录。');
+          if(!adapter||adapter.status==='unavailable'||adapter.model==='@role'&&
+              ['connected','tested'].includes(adapter.status)&&!adapter.catalog?.includes(model.name))
+            return issue('MODEL_UNAVAILABLE','已选工具或模型不可用，请在「AI 工具」刷新目录并核对登录。');
         }
       }
     }

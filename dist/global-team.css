@@ -50,6 +50,13 @@ dialog.gt-window{
 .gt-window input:is([type=checkbox],[type=radio]){width:16px;height:16px;flex:none;accent-color:var(--accent-solid)}
 .gt-window textarea{resize:vertical;line-height:1.65}
 .gt-window .gt-formrow{display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2.3fr) auto;gap:9px;align-items:end;margin:12px 0}
+.gt-window .gt-pickers{display:flex;gap:9px}
+.gt-window .gt-pickers label{flex:1;min-width:0;margin:0}
+.gt-window .gt-pickers label:first-child{flex:2}
+.gt-window .gt-accounts{margin:4px 0 4px 25px}
+.gt-window .gt-accounts summary{font-size:13px;color:var(--accent)}
+.gt-window .gt-counts{font-variant-numeric:tabular-nums}
+.gt-window [data-origin]{margin-top:-4px}
 .gt-window .gt-formrow label{margin:0}
 .gt-window .gt-formrow button{min-height:39px}
 .gt-window .gt-sub{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
@@ -83,6 +90,7 @@ dialog.gt-window{
   .gt-window nav{order:3;flex-basis:100%}
   .gt-window nav button{flex:1}
   .gt-window .gt-formrow{grid-template-columns:minmax(0,1fr) auto}
+  .gt-window .gt-pickers{flex-direction:column}
   .gt-window .gt-formrow label:first-child{grid-column:1/-1}
   .gt-window .gt-source,.gt-window .gt-choice,.gt-window .gt-line{grid-template-columns:minmax(0,1fr) auto;gap:6px}
   .gt-window .gt-choice{grid-template-columns:26px minmax(0,1fr)}

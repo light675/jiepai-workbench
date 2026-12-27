@@ -38,7 +38,7 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   const storageState=storage(cfg,keys.id),{db}=storageState;
   const meters=require('./node-worker.cjs').meters(cfg.state);
   const handles=new Map(),notices=new Map(),watches=new Map();
-  let client,ending=false,done,probing=false;
+  let client,ending=false,done,probing=null;
   const closed=new Promise(resolve=>{done=resolve;});
   const find=id=>db.prepare('SELECT * FROM jobs WHERE id=?').get(id);
   const busy=()=>db.prepare("SELECT id,state,pid,seq,expires,changed FROM jobs WHERE state IN ('preparing','running','stopping','uncertain')").all();
@@ -89,7 +89,7 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
     }else notify(id);
   }
   function finish(){
-    if(!ending||handles.size||!db.isOpen)return;
+    if(!ending||handles.size||probing||!db.isOpen)return;
     for(const t of notices.values())clearTimeout(t);
     storageState.close();done();
   }
@@ -138,15 +138,26 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   function message(msg){
     if(crew.message(msg))return true;
     if(msg.type==='probe-adapter'){
-      object(msg,['type','session','epoch','id','adapter','policy']);
+      object(msg,['type','session','epoch','id','adapter','policy','detail']);
       const source=client,ref={id:uuid(msg.id),adapter:W.identifier(msg.adapter)};
-      const reply=ok=>{if(!ending&&source===client){client.pulse();client.send('adapter-result',{...ref,ok});}};
-      const cap=tools.capabilities();
-      if(!can()||probing||busy().length||crew.count()||cap.policy!==msg.policy||!cap.adapters.find(a=>a.id===msg.adapter&&a.quota))reply(false);
+      const cap=tools.capabilities(),adapter=cap.adapters.find(a=>a.id===msg.adapter&&a.quota);
+      ensure(msg.detail===undefined||(msg.detail===true&&require('./role-models.cjs').dynamic(adapter)));
+      const reply=(result,warning)=>{
+        if(ending||source!==client)return;
+        const ok=['connected','tested'].includes(result?.status);
+        if(msg.detail){
+          if(ok)ref.catalogDigest=W.catalogDigest(result);
+          if(warning)ref.catalogWarning=warning;
+        }
+        client.pulse();client.send('adapter-result',{...ref,ok});
+      };
+      if(!can()||probing||busy().length||crew.count()||cap.policy!==msg.policy||cap.expires<=Date.now()||!adapter)reply();
       else{
-        probing=true;
-        tools.probe(msg.adapter).then(out=>reply(out.adapters.some(x=>x.id===msg.adapter&&['connected','tested'].includes(x.status))),()=>reply(false))
-          .finally(()=>{probing=false;}).catch(()=>{});
+        probing=new AbortController();
+        tools.probe(msg.adapter,probing.signal)
+          .then(out=>reply(out.adapters.find(x=>x.id===msg.adapter),tools.catalogWarning?.(msg.adapter)),
+            ()=>reply(undefined,tools.catalogWarning?.(msg.adapter)))
+          .finally(()=>{probing=null;finish();}).catch(()=>{});
       }
       return true;
     }
@@ -189,12 +200,12 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   const timer=setInterval(monitor,500).unref();
   function close(){
     if(ending)return closed;
-    ending=true;clearInterval(timer);client=null;terminalDriver?.close();monitorPower.close();crew.cancel();
+    ending=true;clearInterval(timer);client=null;probing?.abort();terminalDriver?.close();monitorPower.close();crew.cancel();
     for(const x of busy())stop(x.id,'SHUTDOWN');
     finish();return closed;
   }
   const online=s=>{client=s;terminalDriver?.online(s);};
-  const offline=()=>{client=null;terminalDriver?.offline();crew.cancel();};
+  const offline=()=>{client=null;probing?.abort();terminalDriver?.offline();crew.cancel();};
   const capabilities=()=>({...tools.capabilities(),terminal:terminalDriver&&terminalDriver.state()!=='disabled'?'available':'disabled'});
   return {capabilities,snapshot,online,offline,close,closed,message,inspect:find,stop,monitor};
 }

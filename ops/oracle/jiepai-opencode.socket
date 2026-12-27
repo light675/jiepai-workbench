@@ -1,0 +1,12 @@
+[Unit]
+Description=Jiepai OpenCode provider configuration socket
+[Socket]
+ListenStream=/run/jiepai-opencode.sock
+SocketUser=jiepai-worker
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes
+TriggerLimitIntervalSec=0
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=Jiepai read approved OpenCode provider
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/jiepai/v10
+ExecStart=/opt/jiepai/bin/node /opt/jiepai/v10/agent/opencode-upstream.cjs --provide /home/ubuntu/.config/opencode/opencode.json sub2api
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+Environment=NODE_DISABLE_COMPILE_CACHE=1
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/ubuntu/.config/opencode -/home/ubuntu/.local/share/opencode
+InaccessiblePaths=-/var/lib/jiepai-hub -/var/lib/jiepai-worker
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+RuntimeMaxSec=5
+UMask=0077

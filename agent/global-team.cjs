@@ -96,6 +96,7 @@ function read(db,id){
   if(!row)return initial();
   if(hash(row.data)!==row.digest)reject(409,'LIBRARY_CORRUPT','全局配置校验失败，请核对备份。');
   const data=JSON.parse(row.data);
+  data.scans=data.scans.map(Tools.confirmed);
   for(const role of data.roles)role.permissions??=permissions(role.kind);
   return {...data,revision:row.revision};
 }
@@ -115,7 +116,7 @@ function save(req,data){
     return revision+1;
   });
 }
-function validatePlan(data,input){
+function validatePlan(data,input,{retainMissing=false}={}){
   object(input,['roles','teams','chat','defaultTeam']);
   ensure(typeof input.chat==='boolean'&&Array.isArray(input.roles)&&input.roles.length===kinds.length);
   const missing=new Set(kinds);
@@ -128,11 +129,15 @@ function validatePlan(data,input){
       granted.every(k=>permissions(role.kind).includes(k)),'职责不允许使用所选工具。');
     ensure(Array.isArray(role.models)&&role.models.length<=48,'每个角色最多保留 48 个模型。');
     const seen=new Set();
+    const prior=retainMissing&&data.roles.find(r=>r.kind===role.kind);
     for(const ref of role.models){
       object(ref,['tool','name','billing']);
       const source=data.scans.find(s=>s.id===ref.tool);
       const pair=stable([ref.tool,ref.name]);
-      ensure(source&&source.catalog.includes(ref.name)&&!seen.has(pair),'角色模型重复或未在已确认的工具目录中。');
+      // A refresh must not promote a standby or erase billing decisions. Existing
+      // unresolved references may be deleted or kept, but never newly assigned.
+      const retained=prior&&prior.models.some(x=>x.tool===ref.tool&&x.name===ref.name&&x.billing===ref.billing);
+      ensure(source&&(source.catalog.includes(ref.name)||retained)&&!seen.has(pair),'角色模型重复或未在已确认的工具目录中。');
       seen.add(pair);
       if(source.channel==='opencode'&&!source.localOnly&&!Roles.free(ref.name)){
         choice(ref.billing,source.adapter==='opencode-catalog'?['accepted']:['included','accepted']);
@@ -294,7 +299,7 @@ function readyMembers(req,key,data,team){
   if(!data.chat||!team.enabled||bound?.library!==libraryId(req.actor)||!T.studio(req.store.db,key))return new Set();
   return new Set(team.config.members.filter(m=>pickMember(data,team,m.id)).map(m=>m.id));
 }
-function pickMember(data,team,memberId){
+function sourceForMember(data,team,memberId){
   const m=team.config.members.find(x=>x.id===memberId);
   const model=team.config.models.find(x=>x.id===m?.models[0]);
   if(!model?.enabled)return null;
@@ -303,10 +308,14 @@ function pickMember(data,team,memberId){
   if(!node||!account)return null;
   const role=data.roles.find(x=>x.kind===m.kind);
   const source=data.scans.find(s=>s.channel===model.channel&&s.nodeId===(node.type==='remote'?node.id:'local')&&
-    s.account===account.alias&&s.provider===account.provider&&s.catalog.includes(model.name)&&
+    s.account===account.alias&&s.provider===account.provider&&
     role?.models.some(ref=>ref.tool===s.id&&ref.name===model.name&&(!ref.billing||ref.billing===model.billing?.kind)));
-  if(!source||source.publicCatalog&&!source.available?.includes(model.name))return null;
-  return {source,team,model,node,m};
+  return source?{source,team,model,node,m}:null;
+}
+function pickMember(data,team,memberId){
+  const pick=sourceForMember(data,team,memberId);
+  if(!pick||!pick.source.catalog.includes(pick.model.name))return null;
+  return pick;
 }
 function chatAllowed(req,key,id){return !!selected(req,key,id);}
 async function chatAuth(req,key,id){
@@ -333,8 +342,11 @@ async function localChoice(req,key,id){
   const cfg=p.policy(key),g=p.grant(key,cfg),refs=E.validate(team.config);
   const m=refs.members.get(id),model=refs.models.get(m?.models[0]);
   if(!model)reject(409,'NO_MODEL','请在全局角色库中为此成员选择模型。');
-  const resource=cfg.resources.find(r=>require('./permit.cjs').match(r,model,refs.nodes.get(model.node),refs.accounts.get(model.account)));
-  if(!resource)reject(409,'NO_MODEL','本工作端找不到所选工具。');
+  const pick=pickMember(library(req),team,id);
+  if(!pick||pick.source.remote)reject(409,'NO_MODEL','角色首选模型已不可用，请重新扫描并核对模型。');
+  const resource=Tools.configured(cfg,pick.source);
+  if(!resource||!require('./permit.cjs').match(resource,model,refs.nodes.get(model.node),refs.accounts.get(model.account)))
+    reject(409,'NO_MODEL','本工作端找不到所选工具。');
   let result=p.latest(g.id,resource);
   if(!result||result.stage!=='connected'||result.at<Date.now()-540000){
     const body={...Object.fromEntries(names.map(k=>[k,req.body[k]])),resource:resource.id};
@@ -392,13 +404,16 @@ async function route(req,path){
     object(body,['expectedRevision','selected','confirmed','includeUpstream']);ensure(body.confirmed===true,'请先确认允许读取的 CLI 模型目录。');
     const rows=await Tools.scan(req,data,body.selected,body.includeUpstream);
     const next={...data,scans:rows};
-    for(const r of next.roles)r.models=r.models.filter(ref=>rows.some(x=>x.id===ref.tool&&x.catalog.includes(ref.name)));
+    // Only explicitly deselecting a tool removes its assignments. An incomplete
+    // scan must not silently change the first model, account or supplier.
+    const enabled=new Set(rows.map(row=>row.id));
+    for(const r of next.roles)r.models=r.models.filter(ref=>enabled.has(ref.tool));
     save(req,next);
     return present(req);
   }
   if(path==='/global-team'){
     object(body,['expectedRevision','config']);
-    validatePlan(data,body.config);
+    validatePlan(data,body.config,{retainMissing:true});
     save(req,{...data,...body.config});
     return present(req);
   }
@@ -412,4 +427,4 @@ async function route(req,path){
   }
   reject(404,'NOT_FOUND','团队操作不存在。');
 }
-module.exports={route,library,initial,roleMd,expand,apply,allows,selected,readyMembers,chatAllowed,chatAuth,recheckChat,localChoice,compose,validatePlan};
+module.exports={route,library,initial,roleMd,expand,apply,allows,selected,sourceForMember,readyMembers,chatAllowed,chatAuth,recheckChat,localChoice,compose,validatePlan};

@@ -16,8 +16,8 @@ async function main(){
     const sources=Tools.tools(req).filter(x=>x.ready);
     const rows=await Tools.scan(req,{scans:[]},sources.map(s=>s.id));
     const statuses=Object.entries(require('../agent/cli.cjs').messages);
-    const summary=rows.map(x=>({tool:x.localOnly?'ollama':x.publicCatalog?'opencode-catalog':x.channel,models:x.available?.length??x.catalog.length,
-      ...(x.publicCatalog?{catalog:x.catalog.length}:{}),ok:!!x.at&&!x.reason,
+    const summary=rows.map(x=>({tool:x.localOnly?'ollama':x.channel==='opencode'?x.adapter:x.channel,models:x.catalog.length,
+      ...(x.channel==='opencode'?{providerCount:new Set(x.catalog.map(id=>id.split('/')[0])).size}:{}),ok:!!x.at&&!x.reason,
       ...(x.reason?{failure:statuses.find(([,v])=>v===x.reason)?.[0]||'CHECK'}:{})}));
     console.log(JSON.stringify(summary));
     if(!summary.length||summary.some(r=>!r.ok))process.exitCode=1;

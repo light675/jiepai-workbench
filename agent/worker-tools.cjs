@@ -102,10 +102,14 @@ function authorized(cfg){
         const deadline=AbortSignal.timeout(Math.max(1,Math.min(60000,cfg.expires-Date.now())));
         const result=await driver.probe(a.resource,root,signal?AbortSignal.any([deadline,signal]):deadline);
         signal?.throwIfAborted();
+        deadline.throwIfAborted();
         details.set(a.id,result);
+        // Validate while we can still discard a bad directory. Otherwise a
+        // malformed upstream response poisons every subsequent heartbeat.
+        if(id)return capabilities();
       }catch(e){
         signal?.throwIfAborted();
-        details.set(a.id,{version:null});
+        details.set(a.id,{version:null,catalogWarning:W.catalogWarning(e?.catalogWarning)||W.catalogWarning(e?.reason)});
         if(signal)throw e;
       }
       finally{fs.rmSync(root,{recursive:true,force:true,maxRetries:3});}
@@ -191,6 +195,7 @@ function authorized(cfg){
     return require('./crew-peer.cjs').runText({tools,details,state,driver},packet,signal,
       Math.min(timeout,expires-Date.now()),options);
   }
-  return {capabilities,probe,validate,execute,rules,chat};
+  const catalogWarning=id=>W.catalogWarning(details.get(id)?.catalogWarning);
+  return {capabilities,probe,validate,execute,rules,chat,catalogWarning};
 }
 module.exports={authorized,limits,resources};

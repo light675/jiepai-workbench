@@ -10,7 +10,7 @@ function privateDir(dir){
   ensure(process.platform==='win32'||!(fs.statSync(p).mode&0o077));
   return p;
 }
-function materialize(profile,model,env,config){
+function materialize(profile,model,env,config,native=new Set()){
   object(profile,['providers','loginData','localOnly','freeOnly']);
   if(profile.freeOnly!==undefined){
     ensure(profile.freeOnly===true&&!profile.loginData&&!profile.localOnly&&!Object.keys(profile.providers||{}).length);
@@ -63,7 +63,7 @@ function materialize(profile,model,env,config){
         ensure(!/[\r\n{}]/.test(string(entry.key,8192)));
         settings.apiKey=entry.key;
       }
-      custom[id]={package:'@opencode/ai/providers/openai-compatible',settings,models};
+      custom[id]={package:native.has(id)?'@opencode/ai/providers/openai':'@opencode/ai/providers/openai-compatible',settings,models};
     }
   }
   if(profile.localOnly===true){
@@ -72,13 +72,15 @@ function materialize(profile,model,env,config){
   }
   if(Object.keys(custom).length)env.OPENCODE_CONFIG_CONTENT=JSON.stringify({...config,providers:custom});
 }
-function apply(resource,env,config){
+function apply(resource,env,config,meta){
   const file=resource.profileFile||process.env.JIEPAI_OPENCODE_PROFILE;
-  if(!file)return;
+  if(!file&&process.env.JIEPAI_OPENCODE_BRIDGE!=='1')return;
   try{
-    ensure(path.isAbsolute(file));
-    privateDir(path.dirname(file));
-    const data=require('./hub.cjs').privateFile(file,true,512*1024);
+    if(file){
+      ensure(path.isAbsolute(file));
+      privateDir(path.dirname(file));
+    }
+    const data=file?require('./hub.cjs').privateFile(file,true,512*1024):Buffer.from('{"providers":{}}');
     const profile=JSON.parse(data.toString('utf8').replace(/^\uFEFF/,''));
     const digest=require('node:crypto').createHash('sha256').update(data);
     if(resource.installedLocal){
@@ -86,7 +88,37 @@ function apply(resource,env,config){
       profile.providers.localbench.models=resource.installedLocal;
       digest.update(JSON.stringify(resource.installedLocal));
     }
-    materialize(profile,resource.model,env,config);
+    // Only the explicitly installed catalog adapter or a dedicated worker
+    // imports provider data. Never let a project inject executable settings.
+    const native=new Set();
+    if(meta&&!profile.localOnly&&!profile.freeOnly&&!profile.loginData){
+      const source=require('./opencode-upstream.cjs');
+      const inherited=source.read(resource,profile);
+      if(inherited)digest.update(JSON.stringify(inherited));
+      const managed=Object.create(null),plain=Object.create(null);
+      for(const [id,item] of Object.entries(profile.providers||{})){
+        if(inherited?.invalid||inherited?.replaced?.includes(id))continue;
+        if(!item.endpoint||!item.key){plain[id]=item;continue;}
+        ensure(source.safeId(id));
+        managed[id]={endpoint:source.endpoint(item.endpoint),key:source.key(item.key)};
+      }
+      if(inherited||Object.keys(managed).length){
+        const providers=Object.assign(managed,inherited?.providers);
+        const selected=resource.model.split('/')[0];
+        if(resource.model==='@role'){
+          // Query each provider directly, without copying API keys to the
+          // catalog CLI, its temporary directory or any returned metadata.
+          meta.source={providers,issue:inherited?.issue,replaced:inherited?.replaced};
+        }else if(Object.hasOwn(providers,selected)){
+          const p=providers[selected],name=resource.model.slice(selected.length+1).split('#')[0];
+          ensure(source.validateModel(selected,name)&&(!p.only||p.only.includes(name))&&!p.except?.includes(name));
+          if(p.openai)native.add(selected);
+          plain[selected]={endpoint:p.endpoint,models:[name],...p.key?{key:p.key}:{}};
+        }else ensure(!inherited?.invalid&&!inherited?.replaced?.includes(selected));
+        profile.providers=plain;
+      }
+    }
+    materialize(profile,resource.model,env,config,native);
     return digest.digest('hex');
   }catch{
     throw Object.assign(Error('请在工作端核对 OpenCode 专用账号配置与权限。'),{reason:'PROFILE'});

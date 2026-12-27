@@ -57,8 +57,7 @@ function profile(models,n){
   return value;
 }
 const freeProfile={freeOnly:true,providers:{}};
-// Independently selectable, credential-free upstream channel. The existing
-// free-only profile remains restricted. Never inherit a user's OpenCode home.
+// Keep the installed profile empty. Resolve approved CLI providers at probe and execution time.
 const catalogProfile={providers:{}};
 function catalogResource(base,dir){
   return {...base,id:'opencode-catalog',alias:'上游全目录',profileFile:path.join(dir,'catalog.json')};

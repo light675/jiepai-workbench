@@ -5,6 +5,7 @@ const {names}=require('./records.cjs');
 const N=()=>require('./nodes.cjs');
 const {quotaId,providerAccount}=require('./resource-policy.cjs');
 const {hash}=require('./database.cjs');
+const W=require('./node-wire.cjs');
 function sources(db,key,actor){
   const found=[];
   const nodes=db.prepare(`SELECT DISTINCT d.* FROM devices d JOIN node_access a ON a.device=d.id
@@ -63,11 +64,19 @@ function create(store,network){
     }finally{if(s.probe?.id===id)close(s);}
   }
   function message(s,m){
-    object(m,['type','session','epoch','id','adapter','ok']);
+    object(m,['type','session','epoch','id','adapter','ok','catalogWarning','catalogDigest']);
     const p=s.probe;
     if(!p||p.id!==m.id)return;
     ensure(p.source.adapter===m.adapter&&typeof m.ok==='boolean');
     const adapter=s.info.adapters.find(a=>a.id===m.adapter);
+    if(p.detail){
+      ensure(m.catalogWarning===W.catalogWarning(m.catalogWarning)&&(m.ok||m.catalogDigest===undefined));
+      p.catalogWarning=m.catalogWarning;
+      // The worker pulses capabilities first. Never acknowledge a previous
+      // connected snapshot if the updated heartbeat did not arrive.
+      if(m.ok&&(!adapter||m.catalogDigest!==W.catalogDigest(adapter)))return p.resolve(false);
+      p.catalogDigest=m.catalogDigest;
+    }else ensure(m.catalogWarning===undefined&&m.catalogDigest===undefined);
     p.resolve(m.ok&&['connected','tested'].includes(adapter?.status)&&s.info.policy===p.source.policy);
   }
   function results(key,quota,available=sources(db,key,admin)){
@@ -93,13 +102,20 @@ function create(store,network){
     const a=s.info.adapters.find(x=>x.id===adapter&&x.quota&&['codex','opencode','agy'].includes(x.type));
     ensure(a,'未找到已配对的 AI 工具。');
     const id=randomUUID(),slot=Promise.withResolvers(),source={adapter,policy:s.info.policy};
-    s.probe={id,source,resolve:slot.resolve,timer:setTimeout(()=>close(s),62000).unref()};
+    // Opt in only with a compatible peer. Old workers, subscription tools and
+    // ordinary project probes keep their original frame shape.
+    const detail=s.catalogResult&&require('./role-models.cjs').dynamic(a);
+    const pending=s.probe={id,source,detail,resolve:slot.resolve,timer:setTimeout(()=>close(s),62000).unref()};
     try{
-      ensure(network.send(s,'probe-adapter',{id,adapter,policy:source.policy}));
+      ensure(network.send(s,'probe-adapter',{id,adapter,policy:source.policy,...(detail?{detail:true}:{})}));
       const ok=await slot.promise;
-      if(!db.isOpen||!ok||clients.get(s.id)!==s||s.info.policy!==source.policy)reject(409,'PROBE_FAILED','工作端未返回有效目录。');
+      const warning=pending.catalogWarning?{catalogWarning:pending.catalogWarning}:undefined;
+      const current=s.info.adapters.find(x=>x.id===adapter);
+      if(!db.isOpen||!ok||clients.get(s.id)!==s||s.info.policy!==source.policy||s.info.expires<=Date.now()||
+         !current||detail&&W.catalogDigest(current)!==pending.catalogDigest)
+        reject(409,'PROBE_FAILED','工作端未返回有效目录。',warning);
       network.assertCurrent(s);
-      return s.info.adapters.find(x=>x.id===adapter);
+      return {...current,...warning};
     }finally{if(s.probe?.id===id)close(s);}
   }
   return {probe,results,message,close,catalog};

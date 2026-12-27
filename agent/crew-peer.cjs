@@ -140,7 +140,7 @@ function remoteChoice(req,key,memberId,gt){
   ensure(cold||['connected','tested'].includes(adapter.status),'工作端未确认模型目录，请重新扫描。');
   // A stored selection can route the first request after a restart. The worker
   // must still probe this exact adapter and validate the slug before inference.
-  const catalog=cold?(pick.source.available||pick.source.catalog):adapter.catalog;
+  const catalog=cold?pick.source.catalog:adapter.catalog;
   const item=refs.models.get(model.id);
   ensure(item.name===pick.model.name&&!item.endpoint,'请使用执行端已确认的模型来源。');
   let selected={model:model.name,terms:adapter.terms};
