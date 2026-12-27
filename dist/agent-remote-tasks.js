@@ -26,6 +26,7 @@ const AgentRemoteTasks=(()=>{
       pair([['运行状态',jobs[r.status]],['执行者',member(r.member)],['绑定',ways[p.strategy]],['设备',device?.name||'等待分配'],
         ['进程号',r.remote.pid||'无'],['已核实退出',r.remote.confirmed?'是':'尚未核实'],['设备代次',r.remote.epoch||'—'],['时限',when(p.deadline)]])+
       (device?.roleSelected||p.options[0]?.roleSelected?note('角色选用的 OpenCode 模型 · '+(device||p.options[0]).model):'')+
+      ((device||p.options[0])?.fallback?note('原首选 · '+(device||p.options[0]).fallback.from+' · '+(device||p.options[0]).fallback.reason):'')+
       note(r.reason)+
       '<div class="co-line">'+(active(r)?btn('askJob','核对原作业')+(!r.needsStop?btn('cancelJob','停止并核对','','ag-danger'):''):'')+
       (r.retryable?btn('retryJob','核对后重派'):'')+(r.remote.receipt?btn('proof','下载已核验回执'):'')+'</div>'+
@@ -57,10 +58,10 @@ const AgentRemoteTasks=(()=>{
       return show('确认节点派工',title(snapshot.context.task.title)+
         pair([['范围',ways[p.strategy]],['截止',when(p.deadline)],['成员',member(p.member)],['候选数',p.options.length]])+
         note(p.transfer+'。'+p.returns)+note('当前判断 · '+selection.reason)+
-        p.options.map((x,i)=>row(x.name+' · '+x.node.slice(0,8),x.label+' · '+x.model+' · '+x.timeout+' 秒 · 授权至 '+when(x.expires)+
+        p.options.map((x,i)=>row(x.name+' · '+x.node.slice(0,8),x.label+' · '+x.model+(x.fallback?'（首选 '+x.fallback.from+' 额度不足，已切换）':'')+' · '+x.timeout+' 秒 · 授权至 '+when(x.expires)+
           (x.terms==='paid'?' · 按量计费，单次封顶 '+x.cents+' 美分':x.terms==='included'?' · 已确认账号内含':''),
           h.tag(selection.trace[i]?.eligible?'当前可用':'需等待',selection.trace[i]?.eligible))).join('')+
-        (p.options.some(x=>x.roleSelected)?note('确认后将按角色所选模型发送任务和文件。额度不足或模型不可用时停止，不会自动换用其他模型。'):'')+
+        (p.options.some(x=>x.roleSelected)?note('请确认上方最终模型。提交后不再切换模型或自动重试。'):'')+
         (selection.trace.some(x=>x.reasons?.length)?note([...new Set(selection.trace.flatMap(x=>x.reasons))].join('；')):'')+
         title('将交给设备的清单')+p.options[0].manifest.map(f=>row(f.name,f.size+' 字节 · '+f.sha256,h.tag(p.write.includes(f.name)?'修改副本':'只读'))).join('')+
         raw('委派目标、任务与计划依据',{task:snapshot.context,scope:p.context,goal:key.goal,acceptance:key.acceptance})+

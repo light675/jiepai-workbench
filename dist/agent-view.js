@@ -328,7 +328,8 @@ const AgentViews=(()=>{
   }
   function render(m){
     const hasSide=m.panel!=='closed';
-    const issue=m.sample?'':m.issue||(!m.health?'正在连接本机运行服务…':m.health.reason||'');
+    const issue=m.sample?'':m.issue||(!m.health?'正在连接本机运行服务…':m.health.reason||
+      (m.health.localProfileIssue?'本机执行配置已过期或不可用。请重新核对许可，项目仍可正常编辑。':''));
     const info=(m.sample?'':storageWarning || (!storedValue?'这是未保存的示例。保存后可整理任务和记录会话，也可直接查看 ZTransfer 样例。':''));
     const reset=!m.sample&&m.health?.accessReset&&!m.resetRead?'已恢复或升级主控。请先核对旧执行与挂起工单，再重新授权或配对。':'';
     const control=dispatchStatus(m);
@@ -337,6 +338,7 @@ const AgentViews=(()=>{
         '<span class="ag-separator"></span><span class="ag-stage" title="'+esc(m.phase||'全部阶段')+'">'+esc(m.phase||'全部阶段')+'</span>'+
         (m.sample?'<small>阶段模式 · 手动</small>':AgentCycles.ribbon(m.cycle))+'</div><div>'+
         (!m.sample?act('coop','协作','layers','ag-quiet','data-id="queue" title="派工、会话与专题会" aria-label="协作"')+
+          (m.health?.capabilities?.real&&!m.health?.hub?act('coop','本机工具','layers','ag-quiet','data-id="breakdownResources" title="启用或核对本机模型与文件目录"'):'')+
           act('team','团队与资源','agent','ag-quiet','title="团队与资源" aria-label="团队与资源"')+
           act('sample','ZTransfer 样例','book','ag-quiet')+act('history','运行记录','clock','ag-quiet','title="运行记录" aria-label="运行记录"'):
           '<small>独立样例 · 不写入个人数据</small>'+act('reset-replay','重置样例','swap','ag-quiet'))+

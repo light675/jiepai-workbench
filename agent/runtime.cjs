@@ -112,7 +112,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
   }
   function health(){
     return {ready:!!store,version:store?.version??null,configured:flags,...store?.restored?{accessReset:true}:{},
-      ...hub?{hub:true}:{},...env.JIEPAI_ENGINE_CONFIG?{engineering:true}:{},
+      ...hub?{hub:true}:{},...env.JIEPAI_ENGINE_CONFIG?{engineering:true}:{},...env.JIEPAI_PROFILE_ISSUE==='1'?{localProfileIssue:true}:{},
       capabilities:{simulate:!!store && flags.simulate,real:!!store&&!!local?.enabled()},code:errorCode??null,reason:messages[errorCode]||''};
   }
   function authorize(req,origin) {

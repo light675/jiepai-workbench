@@ -39,8 +39,8 @@ function route(req) {
     const result=req.local.route(req,path);req.calls.stopChannel(scope(actor,req.body));return result;
   }
   if(path==='/execution'||path.startsWith('/execution/'))return req.local.route(req,path);
-  const teams=path.match(/^\/teams(?:\/(roster|export|preview|import|probe))?$/);
-  if(teams&&(!teams[1]||method==='GET'&&['roster','export'].includes(teams[1])||method==='POST'&&['preview','import','probe'].includes(teams[1])))
+  const teams=path.match(/^\/teams(?:\/(roster|export|preview|import|probe|defaults))?$/);
+  if(teams&&(!teams[1]||method==='GET'&&['roster','export'].includes(teams[1])||method==='POST'&&['preview','import','probe','defaults'].includes(teams[1])))
     return teamRoute(req,scope(actor,method==='GET'?Object.fromEntries(url.searchParams):req.body),teams[1]);
   if(method==='GET'){
     if(path==='/events')return events(req);

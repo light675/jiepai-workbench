@@ -176,6 +176,7 @@ const AgentDiscussion=(()=>{
         const p=await post('/calls/preview',body),requestId=crypto.randomUUID();
         show('核对实际输入',title(label)+note((p.plan.fixture?'隔离替身 · ':'')+p.bytes+' 字节 · '+
           (p.terms==='local'?'本机模型服务':'将提交给指定的外部模型服务')+(p.plan.upperCents?' · 按量计费，单次封顶 '+p.plan.upperCents+' 美分':''),'ag-warning')+
+          (p.plan.fallback?note('首选 '+p.plan.fallback.from+' 额度不足，本次将使用 '+p.plan.model):'')+
           raw('全文',p.input,true)+raw('授权来源与清单',p.plan)+check('approve','已核对本次调用和内容范围','yes'),
           {},'确认调用一次',async data=>{
             if(!data.has('approve'))throw Error('请先核对输入。');

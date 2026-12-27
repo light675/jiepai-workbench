@@ -73,7 +73,7 @@ function verify(req,key,id){
   if(r.plan){
     const plan=JSON.parse(r.plan),selected=plan.files.map(x=>x.name);
     try{
-      const policy=local.policy,cfg=policy.policy();
+      const policy=local.policy,cfg=policy.policy(key);
       policy.grant(key,cfg);
       ensure(selected.every(x=>cfg.files.includes(x)));
       const grant=db.prepare('SELECT g.policy_hash FROM execution_grants g JOIN local_executions e ON e.grant_id=g.id WHERE e.run_id=?').get(r.id);

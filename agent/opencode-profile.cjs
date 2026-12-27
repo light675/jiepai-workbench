@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {ensure,object,string}=require('./contracts.cts');
 const {folder}=require('./workbox.cjs');
-const {identifier}=require('./role-models.cjs');
+const {identifier,free}=require('./role-models.cjs');
 const safeId=k=>/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,79}$/.test(k)&&!['constructor','prototype','__proto__'].includes(k);
 function privateDir(dir){
   const p=folder(dir);
@@ -11,7 +11,13 @@ function privateDir(dir){
   return p;
 }
 function materialize(profile,model,env,config){
-  object(profile,['providers','loginData','localOnly']);
+  object(profile,['providers','loginData','localOnly','freeOnly']);
+  if(profile.freeOnly!==undefined){
+    ensure(profile.freeOnly===true&&!profile.loginData&&!profile.localOnly&&!Object.keys(profile.providers||{}).length);
+    ensure(model==='@role'||free(model),'本机免费通道仅允许已确认的免费模型。');
+    env.JIEPAI_FREE_CATALOG='1';
+    env.OPENCODE_DISABLE_MODELS_FETCH='1';
+  }
   if(profile.localOnly===true){
     ensure(!profile.loginData);
     env.OPENCODE_DISABLE_MODELS_FETCH='1';
@@ -74,10 +80,27 @@ function apply(resource,env,config){
     privateDir(path.dirname(file));
     const data=require('./hub.cjs').privateFile(file,true,512*1024);
     const profile=JSON.parse(data.toString('utf8').replace(/^\uFEFF/,''));
+    const digest=require('node:crypto').createHash('sha256').update(data);
+    if(resource.installedLocal){
+      ensure(profile.localOnly===true&&profile.providers?.localbench&&Object.keys(profile.providers).length===1);
+      profile.providers.localbench.models=resource.installedLocal;
+      digest.update(JSON.stringify(resource.installedLocal));
+    }
     materialize(profile,resource.model,env,config);
-    return require('node:crypto').createHash('sha256').update(data).digest('hex');
+    return digest.digest('hex');
   }catch{
     throw Object.assign(Error('请在工作端核对 OpenCode 专用账号配置与权限。'),{reason:'PROFILE'});
   }
 }
-module.exports={apply,materialize};
+// Only project operator-approved model IDs, never the profile or environment, are exposed to the editor.
+function directory(resource){
+  if(!resource.profileFile||resource.terms!=='role')return {};
+  const env={};
+  apply(resource,env,{});
+  if(env.JIEPAI_FREE_CATALOG==='1')return {freeOnly:true};
+  if(env.OPENCODE_DISABLE_MODELS_FETCH!=='1'||!env.OPENCODE_CONFIG_CONTENT)return {};
+  const providers=JSON.parse(env.OPENCODE_CONFIG_CONTENT).providers;
+  const catalog=Object.entries(providers).flatMap(([k,v])=>Object.keys(v.models).map(name=>k+'/'+name));
+  return {localOnly:true,catalog};
+}
+module.exports={apply,materialize,directory};

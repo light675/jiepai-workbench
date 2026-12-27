@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$Lab,
     [ValidateSet('app','demo','conflict','tampered','early','invalid','cloud','profile')][string]$Mode='app',
     [string]$ProfilePath,
+    [switch]$ExpectLocalExecution,
     [string]$Link
 )
 Set-StrictMode -Version Latest
@@ -120,7 +121,7 @@ function Read-OwnHealth {
     $marker=[regex]::Match($page.Content,'name="jiepai-runtime" content="([a-f0-9]{64})"')
     Assert-DesktopTest $marker.Success '缺少运行标识'
     $response=Invoke-RestMethod -Uri ($Origin+'/api/agent/health') -NoProxy -TimeoutSec 3 -Headers @{'x-jiepai-client'=$marker.Groups[1].Value}
-    Assert-DesktopTest ($response.ready -and $response.version -eq 10 -and !$response.configured.real -and ($response.configured.simulate -eq ($Mode -eq 'demo'))) '服务权限错误'
+    Assert-DesktopTest ($response.ready -and $response.version -eq 10 -and ($response.configured.real -eq [bool]$ExpectLocalExecution) -and ($response.capabilities.real -eq [bool]$ExpectLocalExecution) -and ($response.configured.simulate -eq ($Mode -eq 'demo'))) '服务权限错误'
     $Result.grants=$response.configured
 }
 Assert-DesktopTest (Test-SandboxFree) '未占用已有实例使用的端口'

@@ -41,7 +41,7 @@ function preview(req,key,item,raw){
   ensure(item.criteria.length===item.write.length&&item.write.every(n=>
     item.criteria.some(x=>x.file===n&&['equals','sha256'].includes(x.kind))),
     '请为每个写入文件分别核准唯一一份完整的目标正文或 SHA-256 摘要。');
-  const input=local.policy.policy(),ref=store.engine?.selectLocal(key,input.root,item.files,item.write);
+  const input=local.policy.policy(key),ref=store.engine?.selectLocal(key,input.root,item.files,item.write);
   check(ref,'请先关联执行目录与工程来源。');
   const test=string(raw.test,48),expected=safeText(string(raw.expected,300).trim());
   const repair=safeText(string(raw.repair,560).trim());
@@ -106,7 +106,7 @@ function current(req,c,item,step,now){
   const at=Math.max(now,Date.now());
   check(!step.manualReview&&at<Math.min(c.spec.deadline,item.deadline||Infinity,d.expires),
     '授权到期或用户已修改任务，请接管后重新核对。');
-  const config=local.policy.policy(),grant=local.policy.grant(c.key,config);
+  const config=local.policy.policy(c.key),grant=local.policy.grant(c.key,config);
   check(!local.driver.fixture&&item.candidates.every(v=>v.policy===config.policyHash&&v.grant===grant.id&&!v.fixture&&v.terms==='local'));
   const result=program(store,c.key,d.source,d.test);
   check(result.cfg.digest===d.grant&&result.script.digest===d.script);

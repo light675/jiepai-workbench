@@ -95,7 +95,7 @@ namespace Jiepai {
                     if(!SafePage(e.Uri)||!Alive(current)||epoch!=serviceEpoch)e.Cancel=true;
                 };
                 core.FrameNavigationStarting+=(sender,e)=>e.Cancel=true;
-                core.NewWindowRequested+=(sender,e)=>e.Handled=true;
+                core.NewWindowRequested+=(sender,e)=>ProjectWindow(core,epoch,e);
                 core.PermissionRequested+=(sender,e)=>e.State=CoreWebView2PermissionState.Deny;
                 core.WindowCloseRequested+=(sender,e)=>Queue(()=>RequestExit(false,false));
                 core.DownloadStarting+=SaveDownload;
@@ -120,10 +120,15 @@ namespace Jiepai {
                         var result=await core.ExecuteScriptAsync("!!(document.getElementById('content') && typeof syncRoute==='function' && typeof hasEdits==='function')");
                         if(!Alive(current)||epoch!=serviceEpoch)return;
                         if(result!="true"){Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});return;}
+                        if(opt.Profile!=null){
+                            await core.ExecuteScriptAsync("if(window.JiepaiPeer)window.JiepaiPeer.enable()");
+                            if(!Alive(current)||epoch!=serviceEpoch)return;
+                        }
                         loaded=true;
                         cover.Visible=false;
                         WorkspaceLoaded();
                         FocusContent();
+                        AcceptProject();
                         WatchTheme();
                         await SetTitleColor(core);
                     }catch{

@@ -201,13 +201,15 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
     ['读数','使用供应方可核对的请求次数，估计和未知分别标记。额度耗尽时请保留任务，探测并核对新读数后继续。'],
     ['预算','单次、每日、会议和累计预算同时生效。并发和关键任务预留按账号生效。模拟、替身与实际调用分开。'],
     ['结算','进程退出结果不明时保留预留。点击项目流水，可核对派发依据和候选评估。']];
-  SECTION_GUIDES['agent-hosting']=['项目托管','只有显式切换的项目才会改由运行服务保存。',
+  SECTION_GUIDES['agent-hosting']=['项目托管',AgentClient.hub?
+    '新建时选择服务器可自动托管。已有项目需要单独核对和启用。':'只有显式切换的项目才会改由运行服务保存。',
     ['切换前','核对当前项目的原始内容和未完成作业。原件留在本机，其他项目仍由原浏览器保存。'],
     ['托管中','个人界面与 Agent 共用一份主本。关闭标签页不影响服务。离线、修订不一致或来源待核对时，保留草稿并刷新。'],
     ['退回','先导出最新项目并重新选择该文件核对。附加依赖、任务运行和授权信息需单独保留。']];
   if(AgentClient.hub){
     SECTION_GUIDES['hub-project']=['项目数据位置','登录主控后，尚未托管的项目仍保存在这台电脑的当前浏览器中。',
-      ['开始托管','进入「项目托管」后，点「检查当前项目」才会把该项目内容发给服务器核对。请事先移除密码和密钥。'],
+      ['新建项目','选择「服务器」并创建后，只发送新项目的记录，自动核对、预备和启用托管。本机保留初始副本，不上传工程文件。'],
+      ['已有项目','在「项目托管」中点「检查当前项目」会把该项目内容发给服务器核对。请事先移除密码和密钥。'],
       ['确认切换','核对项目和任务，备份并预备，再确认启用。服务器随后保存修改，本机仍保留切换前的原件。'],
       ['待核对','切换中、断线或修订不一致时，请在原浏览器重新核对主本。其他项目不会一起迁移。']];
     SECTION_GUIDES['windows-history']=['Windows 测试记录','这里仅展示当前托管项目的 Windows 隔离样例记录。',
@@ -1200,6 +1202,7 @@ function hasEdits() {
   return baselines.has(editor) && baselines.get(editor)!==editorValues(editor);
 }
 function leaveEditor(next) {
+  if (dialog.querySelector('form[data-creating]')) return;
   if (!hasEdits()) return next();
   if (discardEdits.open) return;
   const editor = dialog.querySelector('form');
@@ -1220,6 +1223,7 @@ discardEdits.addEventListener('close',()=>{
   if (!discardEdits.open) discardEdits.querySelector('[data-discard]').onclick = null;
 });
 dialog.addEventListener('cancel',event=>{
+  if (dialog.querySelector('form[data-creating]')) return event.preventDefault();
   if (hasEdits()) {
     event.preventDefault();
     leaveEditor(()=>dialog.close());
@@ -1616,6 +1620,254 @@ function showProjects() {
     (visible[next] || query).focus();
   };
 }
+// Only the paired desktop calls enable(). No native object, credentials, or other
+// workspace data is exposed. The one-shot URL carries just a random request id.
+const projectPeer = (() => {
+  let enabled=false, outbound=null, receiving=false;
+  const receipts=new Map(), uncertainIds=new WeakMap();
+  const validId=id=>typeof id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id);
+  const empty=a=>Array.isArray(a)&&!a.length;
+  const object=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).every(k=>keys.includes(k));
+  const fields=['id','name','description','role','start','due','tasks','requirements','defects'];
+  const taskFields=['id','number','title','phase','start','due','parent','dependency','status','priority','completedOn','progressLog','description','milestone'];
+  function checked(project,nonce){
+    const text=JSON.stringify(project);
+    if (!text || new TextEncoder().encode(text).length>256*1024)
+      throw Error('新项目超过 256 KiB，请精简草稿或直接在目标窗口新建。');
+    if (/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|github_pat_)[\w-]{12,}|(?:api[_ -]?key|password|authorization|access[_ -]?token|密钥|密码)\s*[:=]\s*\S+|\bBearer\s+[\w./+-]{10,})/i.test(text))
+      throw Error('新项目可能含有密钥或密码，请移除后再交给另一窗口。');
+    const p=JSON.parse(text);
+    const invalid=()=>{throw Error('只可交接本次新建的项目和未开始的任务，请核对草稿。');};
+    if (!object(p,fields)||!fields.every(k=>Object.hasOwn(p,k))||!validId(p.id)||p.id===nonce||
+        !Object.hasOwn(ROLES,p.role)||!Array.isArray(p.tasks)||p.tasks.length>256||!empty(p.requirements)||!empty(p.defects)) invalid();
+    try {validateWorkspace({version:3,selected:p.id,projects:[p]});} catch {invalid();}
+    if (p.name.length>80 || p.description.length>6000) invalid();
+    const extra=ROLES[p.role].extra||[], allowed=taskFields.concat(extra.map(([k])=>k));
+    const ids=new Set([p.id]), roots=new Set();
+    for (const [index,t] of p.tasks.entries()) {
+      if (!object(t,allowed)||!validId(t.id)||ids.has(t.id)||t.id===nonce||t.number!==index+1||
+          t.status!=='todo'||t.priority!=='P2'||t.completedOn!==''||t.description!==''||!empty(t.progressLog)||
+          t.title.length>120||t.phase.length>60||(t.parent&&(!roots.has(t.parent)||t.dependency))||
+          (t.dependency&&!roots.has(t.dependency))) invalid();
+      for(const [key,,spec] of extra){
+        if(Object.hasOwn(t,key)&&(t[key].length>80||Array.isArray(spec)&&!spec.includes(t[key]))) invalid();
+      }
+      ids.add(t.id);
+      if(!t.parent)roots.add(t.id);
+    }
+    // Check the live view and the immutable personal copies of hosted records.
+    for(const w of [state,storedValue&&JSON.parse(storedValue)]){
+      if(w&&w.projects.some(old=>ids.has(old.id)||Object.keys(KINDS).some(k=>old[k].some(row=>ids.has(row.id)))))invalid();
+    }
+    return p;
+  }
+  function enable(){
+    enabled=AgentClient.enabled===true&&ProjectAccess.coordinated()&&typeof crypto.randomUUID==='function';
+    return enabled;
+  }
+  function take(nonce){
+    const request=outbound;
+    if (!request || request.nonce!==nonce || !request.project || Date.now()>=request.expires ||
+        !request.form.isConnected || !dialog.open || pendingSync || !request.form.hasAttribute('data-creating')) return null;
+    const project=request.project;
+    request.project=null;
+    return project;
+  }
+  function finish(nonce,status){
+    if (!outbound||nonce!==outbound.nonce||!['ok','pending','busy','error','offline','uncertain'].includes(status)) return false;
+    if (Date.now()>=outbound.expires) status='uncertain';
+    if ((status==='ok'||status==='pending')&&outbound.project) return false;
+    const request=outbound;
+    clearTimeout(request.timer);
+    outbound=null;
+    if (status==='uncertain') uncertainIds.set(request.form,request.id);
+    request.resolve(status);
+    return true;
+  }
+  function send(form,project){
+    if (!enabled||receiving||outbound||!dialog.open||!form.matches('#project-form[data-edit=false],#planner-preview'))return 'busy';
+    if (!AgentClient.hub&&navigator.onLine===false)return 'offline';
+    if (!navigator.userActivation?.isActive)throw Error('请通过创建按钮或保存快捷键确认跨窗口新建。');
+    const nonce=crypto.randomUUID();
+    const payload=checked({...project,id:uncertainIds.get(form)||project.id},nonce);
+    return new Promise(resolve=>{
+      const timer=setTimeout(()=>finish(nonce,'uncertain'),75000);
+      outbound={nonce,form,project:payload,id:payload.id,timer,resolve,expires:Date.now()+75000};
+      try {window.open('/#jp-create-'+nonce,'_blank');}
+      catch {finish(nonce,'error');}
+    });
+  }
+  function remember(nonce,status){
+    receipts.set(nonce,status);
+    if (status!=='working')setTimeout(()=>receipts.delete(nonce),180000);
+    return status;
+  }
+  async function saveReceived(nonce,project){
+    let status='error';
+    try {
+      const next=structuredClone(state);
+      next.projects.push(project);
+      next.selected=project.id;
+      modal('正在接收新项目','<form id="peer-progress" data-creating aria-busy="true"><div class="dialog-body" role="status">正在保存新项目…</div></form>');
+      dialog.querySelector('[data-action=close]').disabled=true;
+      status=await saveCreatedProject(next,AgentClient.hub,()=>{
+        const label=dialog.querySelector('#peer-progress [role=status]');
+        if(label)label.textContent='正在核对并启用服务器托管…';
+      });
+    } catch {
+      if (state.projects.some(p=>p.id===project.id))status=AgentClient.hub?'pending':'ok';
+    } finally {
+      receiving=false;
+      remember(nonce,status);
+      if (dialog.querySelector('#peer-progress'))dialog.close();
+    }
+    if (status==='error')return toast('接收未完成。原窗口保留了新建表单。');
+    if (!dialog.open&&state.selected===project.id) {
+      ganttOffset=0;
+      route('overview');
+      toast(status==='pending'?hostingPendingMessage:'已创建项目 · '+(AgentClient.hub?'服务器已托管':'本机工作区'));
+    }
+  }
+  function receive(nonce,project){
+    if (!enabled||!validId(nonce))return 'error';
+    if (receipts.has(nonce))return receipts.get(nonce)==='working'?'busy':'error';
+    if (receiving||outbound||pendingSync||drag||document.querySelector('dialog[open],form[data-edited=true]')||
+        (view==='agent'&&(AgentSpace.isReplay()||[...content.querySelectorAll('textarea')].some(el=>el.value.trim()))))
+      return remember(nonce,'busy');
+    try {
+      if (storageWarning||protectedExample||localStorage.getItem(STORAGE_KEY)!==storedValue||
+          AgentClient.hub&&!AgentHosting.canCreateOnServer()) return remember(nonce,'error');
+      const draft=checked(project,nonce);
+      receiving=true;
+      remember(nonce,'working');
+      saveReceived(nonce,draft);
+      return 'accepted';
+    } catch {return remember(nonce,'error');}
+  }
+  function networkChanged(){
+    const field=dialog.querySelector('select[name=saveLocation][data-paired]');
+    if (!field||AgentClient.hub||field.form.hasAttribute('data-creating')) return;
+    const online=navigator.onLine!==false;
+    let server=field.querySelector('option[value=server]');
+    if (!server&&online) {
+      server=new Option('服务器 · 甲骨文','server');
+      field.add(server,0);
+    }
+    if (server)server.disabled=!online;
+    // Never silently change the destination already selected by the user.
+    field.disabled=!online&&field.value==='local';
+    field.form.querySelector('#destination-note').textContent=!online&&field.value==='server'?
+      '当前离线。请等待连接恢复，或改选本机工作区。':projectLocationNote(field.value);
+  }
+  window.addEventListener('offline',networkChanged);
+  window.addEventListener('online',networkChanged);
+  const status=nonce=>receipts.get(nonce)||'error';
+  Object.defineProperty(window,'JiepaiPeer',{value:Object.freeze({enable,take,finish,receive,status})});
+  return {paired:()=>enabled,send};
+})();
+const hostingPendingMessage='本机已保留副本。服务器托管尚未确认，请在「项目托管」中核对后继续。';
+function projectLocationNote(value) {
+  if (value==='server') return '创建后自动托管新项目和任务，本机保留初始副本。不上传工程文件，请勿填写密钥。';
+  if (projectPeer.paired())return AgentClient.hub?
+    '将在独立的「节拍（本机）」窗口创建，项目和任务仅保存到本机工作区。':
+    (navigator.onLine===false?'当前离线。':'')+'仅保存在本机工作区，不会自动上传。';
+  if (AgentClient.hub) return (AgentHosting.canCreateOnServer() ? '' : '服务器暂不可用。') +
+    '仅保存在此入口的本机存储中，不会自动上传。可稍后在「项目托管」中切换。';
+  return '仅保存在当前入口。需要服务器时，请先从桌面版切换到「甲骨文」再新建。';
+}
+function projectLocationField(preferred) {
+  const paired = projectPeer.paired();
+  const available = AgentClient.hub ? AgentHosting.canCreateOnServer() : paired && navigator.onLine!==false;
+  const destination = available && (preferred==='server'||!preferred&&AgentClient.hub) ? 'server' : 'local';
+  const options = (available ? option('server','服务器 · 甲骨文',destination) : '') +
+    option('local',paired ? '本机 · 独立工作区' : '仅本机',destination);
+  return '<div class="hs-destination"><label class="field"><span>保存位置</span>' +
+    '<select name="saveLocation" aria-describedby="destination-note"' + (available ? '' : ' disabled') +
+    (paired ? ' data-paired' : '') + '>' + options + '</select></label><p id="destination-note" aria-live="polite">' +
+    projectLocationNote(destination) + '</p></div>';
+}
+// A local commit always precedes server activation. A missing acknowledgement
+// leaves a recoverable copy and must not invite a second insertion.
+async function saveCreatedProject(next,server,onHosting) {
+  const projectId=next.selected;
+  if (!await persist(next)) return 'error';
+  let scope=null;
+  if (server) {
+    try {
+      onHosting();
+      scope=await AgentHosting.hostNewProject(projectId,storedValue);
+    } catch {return 'pending';}
+  }
+  if (!pendingSync && state.selected===projectId && (server || !AgentClient.hub) && window.JiepaiProjectCreated) {
+    try {
+      if (!server && AgentClient.enabled) scope=await AgentWorkflow.ensure(projectId);
+      await window.JiepaiProjectCreated?.({projectId,location:server?'server':'local',scope});
+    } catch { /* Team setup is optional and does not change the project's save result. */ }
+  }
+  return 'ok';
+}
+function peerFailure(form,status) {
+  if (status==='uncertain') {
+    const warning=document.createElement('div');
+    warning.className='sync-warning';
+    warning.setAttribute('role','alert');
+    warning.dataset.peerCheck='';
+    warning.textContent='未收到保存结果，请先检查目标工作区，避免重复创建。';
+    const retry=document.createElement('button');
+    retry.type='button';retry.className='button';retry.textContent='已确认未保存，允许重试';
+    retry.onclick=()=>{warning.remove();if(!pendingSync)form.querySelector('[type=submit]').disabled=false;};
+    warning.append(retry);
+    form.querySelector('.dialog-body').prepend(warning);
+    form.querySelector('[type=submit]').disabled=true;
+    warning.scrollIntoView({block:'nearest'});
+    return;
+  }
+  formError(form,({
+    busy:'目标窗口正在编辑或处理其他操作。请先保留并关闭那里的草稿，再重试。',
+    offline:'服务器暂不可用。请检查甲骨文连接，或改选本机。'
+  })[status]||'目标工作区未能接收项目。请核对连接和保存位置后重试，草稿已保留。');
+}
+async function createNewProject(form,next,count=0) {
+  if (form.hasAttribute('data-creating') || form.querySelector('[data-peer-check]') || pendingSync || !form.isConnected) return;
+  const project = next.projects.find(p=>p.id===next.selected);
+  if (!project||state.projects.some(p=>p.id===project.id)) return formError(form,'项目已存在，请核对当前项目。');
+  const destination = form.elements.saveLocation;
+  const server = destination.value==='server';
+  const transfer = projectPeer.paired() && destination.hasAttribute('data-paired') && server!==AgentClient.hub;
+  const submit = form.querySelector('[type=submit]');
+  const label = submit.textContent;
+  const controls = [...dialog.querySelectorAll('input:enabled,select:enabled,textarea:enabled,button:enabled')];
+  form.setAttribute('data-creating','');
+  form.setAttribute('aria-busy','true');
+  controls.forEach(el=>el.disabled=true);
+  submit.textContent = transfer?'等待目标窗口…':'正在保存…';
+  let status;
+  try {
+    // No await before send(): WebView2 requires the original user gesture.
+    status=transfer ? await projectPeer.send(form,project) :
+      await saveCreatedProject(next,server,()=>{submit.textContent='正在托管…';});
+  } catch (error) {
+    return formError(form,error.message||'未能保存项目，请核对后重试。');
+  } finally {
+    form.removeAttribute('data-creating');
+    form.removeAttribute('aria-busy');
+    controls.forEach(el=>el.disabled=false);
+    submit.textContent = label;
+    if (pendingSync && form.isConnected) showSyncWarning();
+  }
+  if (!form.isConnected || !dialog.open) return;
+  if (status!=='ok' && status!=='pending') {
+    if (transfer) return peerFailure(form,status);
+    return formError(form,'未能保存到本机，请检查存储空间和工作区状态。草稿已保留。');
+  }
+  dialog.close();
+  if (transfer) return toast(status==='pending'?'目标窗口已保存副本，请在甲骨文窗口核对托管状态。':
+    server?'项目已在甲骨文窗口创建并托管。':'项目已在独立的本机工作区创建。');
+  ganttOffset = 0;
+  route(status==='ok' && count && VIEWS.tree ? 'tree' : 'overview');
+  toast(status==='pending' ? hostingPendingMessage :
+    '已创建项目' + (count ? '，共 ' + count + ' 项任务' : '') + (server ? ' · 服务器已托管' : ' · 仅本机'));
+}
 function showProjectForm(edit) {
   const project = edit ? currentProject() : {};
   const role = project.role || activeRole();
@@ -1623,12 +1875,14 @@ function showProjectForm(edit) {
     dateFields(edit ? project.start : today(),project.due) +
     field('职业界面',select('role',roleOptions(role)),edit) +
     (edit ? '' : field('项目模板',select('template',option('empty','空白项目') + option('starter',ROLES[role].template)))) +
+    (edit ? '' : projectLocationField()) +
     field('项目说明',textarea('description',project.description,'记录目标和交付范围'),true);
   const remove = edit ? (state.projects.length>1 ? button('删除项目','delete-project','','danger') : '') :
     button('AI 建项目','planner','ai','ghost push-left','data-mode="project"');
   modal(edit ? '编辑项目' : '新建项目',formBody('project-form',fields,remove + cancelButton() + submitButton(edit ? '保存项目' : '创建项目'),'data-edit="' + edit + '"'));
 }
 async function submitProject(form) {
+  if (form.hasAttribute('data-creating') || pendingSync) return;
   const data = new FormData(form);
   const name = data.get('name').trim();
   const description = data.get('description').trim();
@@ -1646,15 +1900,12 @@ async function submitProject(form) {
     if (data.get('template') === 'starter') applyTemplate(project);
     next.projects.push(project);
     next.selected = project.id;
+    return createNewProject(form,next);
   }
   if (!await persist(next)) return formError(form,'保存失败。请检查浏览器存储空间后重试。');
   dialog.close();
-  if (edit) render();
-  else {
-    ganttOffset = 0;
-    route('overview');
-  }
-  toast(edit ? '已更新项目' : '已创建项目');
+  render();
+  toast('已更新项目');
 }
 function searchHits(term,all,type) {
   if (!term) return [];
@@ -2181,6 +2432,10 @@ document.addEventListener('input',event => {
   }
 });
 document.addEventListener('change',event => {
+  if (event.target.matches('.hs-destination [name="saveLocation"]')) {
+    event.target.form.querySelector('#destination-note').textContent = projectLocationNote(event.target.value);
+    return;
+  }
   if (event.target.matches('#project-form [name="role"]')) {
     const template = event.target.form.elements.template;
     if (template) template.options[1].textContent = ROLES[event.target.value].template;

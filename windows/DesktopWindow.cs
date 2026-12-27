@@ -150,7 +150,7 @@ namespace Jiepai {
             if(!Visible)Show();
             if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
             if(ready&&!loaded&&view==null&&!bootCancel&&!recovering)RestoreContent();
-            BringToFront();Activate();FocusContent();
+            BringToFront();Activate();FocusContent();AcceptProject();
         }
         void HideForWork(bool busy) {
             if(!opt.Legacy)Hide();

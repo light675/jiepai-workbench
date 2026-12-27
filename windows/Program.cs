@@ -15,8 +15,8 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyProduct("节拍项目工作台")]
 [assembly: AssemblyCopyright("Copyright © 2026 light675")]
 [assembly: AssemblyDescription("节拍 · Windows 桌面工作台")]
-[assembly: AssemblyVersion("10.3.0.0")]
-[assembly: AssemblyFileVersion("10.3.0.0")]
+[assembly: AssemblyVersion("10.4.0.0")]
+[assembly: AssemblyFileVersion("10.4.0.0")]
 
 namespace Jiepai {
     internal sealed class Options {
@@ -67,7 +67,10 @@ namespace Jiepai {
                seen.Contains("--agent")&&seen.Contains("--project"))throw new ArgumentException();
         }
         public string Message(){
-            return new JavaScriptSerializer().Serialize(new {mode=Mode,grants=Grants.ToArray()});
+            // The local button and the local shortcut share the same private, operator-provisioned profile.
+            string personal=!Cloud && Profile!=null && !Grants.Contains("--execution")
+                ? Path.Combine(Profile,"local","execution.json") : null;
+            return new JavaScriptSerializer().Serialize(new {mode=Mode,grants=Grants.ToArray(),personal=personal});
         }
     }
     internal static class Program {

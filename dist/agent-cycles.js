@@ -74,7 +74,7 @@ const AgentCycles=(()=>{
       for(const x of r.matches){
         const who=u.m.roster.find(t=>t.id===x.member);
         if(x.reason||!who||!author(u.m,who))continue;
-        const label=[who.name,r.channel,x.name||r.model,r.account,r.mode==='patch'?'改副本':'只读',r.terms==='local'?'本机':x.cents?'单次封顶 '+x.cents+' 美分':'外部模型'].join(' · ');
+        const label=[who.name,r.channel,x.name||r.model,r.account,r.mode==='patch'?'改副本':'只读',(x.terms||r.terms)==='local'?'本机':x.cents?'单次封顶 '+x.cents+' 美分':'外部模型'].join(' · ');
         opts.push({value:{member:x.member,model:x.model,resource:r.id,checkId:r.check.id},label,mode:r.mode,terms:x.terms||r.terms});
       }
     }

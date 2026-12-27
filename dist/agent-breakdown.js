@@ -118,19 +118,28 @@ const AgentBreakdown=(()=>{
     const {post,get,show,note,btn,route,title}=u;
     const info=await get('/execution');
     const go=()=>route('breakdownResources');
+    if(!info.authorized&&info.spaces){
+      return show('启用本机工作区',AgentLocal.approval(info)+btn('team','团队与资源'),{},'启用并核对目录',async (fd,form)=>{
+        await AgentLocal.activateSpace(u.m,info,fd.has('space'),()=>form.isConnected&&dialog.open&&u.valid());
+        if(form.isConnected&&dialog.open&&u.valid())return go();
+      });
+    }
     if(!info.authorized){
       const form=info.available?'<label>本次授权码<input name="code" type="password" autocomplete="new-password" required maxlength="128"></label>':'';
       return show('本机资源与预检',note(info.reason||'本项目还没有本机授权。')+
         note('在执行端配置只读资源，选择已有的本机模型与允许使用的文件，再启动本机执行。这里仅填写限时授权码。不要输入 API Key。')+
-        form+btn('team','团队与资源'),{},info.available?'确认绑定本项目':'',async f=>{
-          await post('/execution/activate',{code:f.get('code')});return go();
+        form+btn('team','团队与资源'),{},info.available?'确认绑定本项目':'',async (f,el)=>{
+          const code=f.get('code').trim();el.elements.code.value='';
+          await post('/execution/activate',{code});return go();
         });
     }
     return show('本机资源与预检',title(info.label,btn('team','团队与资源'))+
       note('核实程序、账号和已配置模型。预检不会发送当前目标。总设计师应选只读资源，并配置相应节点和成员权限。')+
-      info.resources.map(r=>'<section class="co-entry">'+title(r.matches.find(x=>x.member===u.m.lead)?.name||(r.terms==='role'?'OpenCode · 按角色选择':r.model),btn('probe','检查程序与模型',r.id))+
+      (info.spaces?note('本机独立目录 · '+info.location)+note('当前授权到 '+u.when(info.expiresAt)+'，已发现 '+info.files.length+' 个文本文件。授权期间可以随时撤销。'):'')+
+      info.resources.map(r=>'<section class="co-entry">'+title(AgentLocal.toolName(r),btn('probe','检查程序与模型',r.id))+
+        (r.check?.catalog?note('模型目录 · '+r.check.catalog.length+' 项，前往「团队与资源」选用。'):'')+
         note(r.channel+' · '+r.id+' · '+(r.mode==='read'?'只读':'隔离改动')+' · '+(r.check?r.check.stage==='failed'?r.check.reason:'已预检 · '+u.when(r.check.at):'待检查'))+
-        note(r.matches.some(x=>x.member===u.m.lead&&!x.reason)?'有匹配的总设计师':'总设计师尚未匹配，请检查团队配置')+'</section>').join('')+
+        note(r.matches.some(x=>x.member===u.m.lead&&!x.reason)?'总设计师 · '+(r.matches.find(x=>x.member===u.m.lead&&!x.reason).name||r.model):'总设计师尚未分配此工具')+'</section>').join('')+
       btn('lead','回到总设计师对话')+btn('revoke','撤销本机执行授权'),
       {lead:()=>u.exit('talk',u.m.lead),probe:async id=>{
         await post('/execution/probe',{resource:id},{signal:AbortSignal.timeout(62000)});return go();

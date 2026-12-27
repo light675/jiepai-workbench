@@ -27,7 +27,7 @@ function candidates(req,c,item,b){
   const {local}=req;
   return item.candidates.map(v=>{
     try{
-      const cfg=local.policy.policy(),g=local.policy.grant(c.key,cfg);
+      const cfg=local.policy.policy(c.key),g=local.policy.grant(c.key,cfg);
       if(g.id!==v.grant||cfg.policyHash!==v.policy||!!local.driver.fixture!==v.fixture)
         reject(409,'PERMISSION','执行授权已变更，请重新核对。');
       const resource=cfg.resources.find(x=>x.id===v.resource);
@@ -216,7 +216,7 @@ function refreshCandidate(req,c,item,step,after,now){
   const locks=store.refreshing||(store.refreshing=new Set());
   if(locks.has(c.key))return;
   try{
-    const cfg=local.policy.policy(),g=local.policy.grant(c.key,cfg);
+    const cfg=local.policy.policy(c.key),g=local.policy.grant(c.key,cfg);
     for(const v of item.critical?item.candidates.slice(0,1):item.candidates){
       if(v.grant!==g.id||v.policy!==cfg.policyHash||(!c.spec.network&&v.terms!=='local'))continue;
       const resource=cfg.resources.find(r=>r.id===v.resource);

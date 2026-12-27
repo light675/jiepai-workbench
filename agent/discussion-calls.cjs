@@ -115,6 +115,7 @@ function createCalls(store,local){
     const limits=rights.models.find(x=>x.id===model.id);
     const plan={node:model.node,quota:limits.quota,model:resource.model,member,teamRevision:body.teamRevision,
       timeoutMs:Math.min(resource.timeoutSec*1000,rights.limits.minutes*60000),manifest,fixture:driver.fixture,version:check.version};
+    if(auth.fallback)plan.fallback=auth.fallback;
     if(resource.terms==='paid')plan.upperCents=resource.cents;
     if(breakdown)plan.breakdown=true;
     const proof=hash(stable([key,g.id,check.id,plan,input,channel,revision]));

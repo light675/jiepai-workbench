@@ -72,4 +72,4 @@ function launch({exe,args,cwd,env,stdin='',timeoutMs,onLine=()=>{},onPid=()=>{},
   cp.stdin.end(stdin,'utf8');
   return {pid:cp.pid,cancel,done};
 }
-module.exports={launch,alive};
+module.exports={launch,alive,terminate};

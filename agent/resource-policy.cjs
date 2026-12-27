@@ -77,7 +77,7 @@ function validate(team){
   object(team,['name','members','nodes','accounts','models','tools','parallel','tokens','minutes','cents']);
   string(team.name,80);budget(team);
   const members=inventory(team.members,['kind','role','name','description','color','avatar','persona','parent','proxy','temporary','candidate',
-    'grants','models','nodes','toolIds','parallel','tokens','minutes','cents']);
+    'grants','models','nodes','toolIds','parallel','tokens','minutes','cents','fallback']);
   const nodes=inventory(team.nodes,['name','type','grants','parallel','enabled']);
   const accounts=inventory(team.accounts,['provider','alias']);
   const models=inventory(team.models,['name','channel','account','node','endpoint','enabled','parallel','billing']);
@@ -109,6 +109,7 @@ function validate(team){
     string(m.description,1000);string(m.avatar,12,true);string(m.persona,2000,true);choice(m.color,Object.keys(R.colors));
     bool(m.temporary);bool(m.candidate);ensure(!(m.candidate&&m.temporary),'临时成员不能成为接管候选。');
     for(const k of ['parent','proxy'])if(m[k]!=='')uuid(m[k]);
+    if(m.fallback!==undefined)bool(m.fallback);
     budget(m);permissions(m.grants,R.maximum(m.kind));
     set(m.nodes,id=>pick(nodes,id));
     set(m.models,id=>{

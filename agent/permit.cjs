@@ -31,7 +31,7 @@ function executable(file,channel,pin){
   if(pin&&binaryHash(abs)!==pin)reject(403,'CHANGE','CLI 文件已变化，请重新签发授权。');
   return abs;
 }
-function resource(x){
+function resource(x,spaces=false){
   object(x,['id','channel','model','provider','alias','mode','exe','endpoint','timeoutSec','terms','binaryHash','profileFile']);
   if(x.profileFile!==undefined){
     ensure(Roles.dynamic(x)&&path.isAbsolute(string(x.profileFile,1024)),'专用账号文件只允许在工作端指定绝对路径。');
@@ -40,7 +40,7 @@ function resource(x){
   if(x.binaryHash!==undefined)ensure(/^[0-9a-f]{64}$/.test(x.binaryHash));
   ensure(/^[a-z][a-z0-9-]{0,50}$/.test(string(x.id,51)));
   choice(x.channel,channels);choice(x.mode,['read','patch']);integer(x.timeoutSec,5,1800);
-  if(!Roles.dynamic(x))ensure(/^[A-Za-z0-9][a-zA-Z0-9_./:+#-]{0,158}$/.test(string(x.model,160))&&!x.model.includes('..'),'模型标识无效。');
+  if(!Roles.dynamic(x)&&!(spaces===true&&Roles.codexRole(x)))ensure(/^[A-Za-z0-9][a-zA-Z0-9_./:+#-]{0,158}$/.test(string(x.model,160))&&!x.model.includes('..'),'模型标识无效。');
   string(x.alias,60);string(x.provider,60);string(x.exe,1024);string(x.endpoint,300,true);
   noCredentials([x.alias,x.provider,x.endpoint,x.model]);
   if(x.channel==='codex'){
@@ -60,7 +60,7 @@ function resource(x){
   return {...x,exe:path.resolve(x.exe)};
 }
 function validate(input,storage){
-  object(input,['label','root','files','write','resources','expiresAt','codeHash']);
+  object(input,['label','root','files','write','resources','expiresAt','codeHash','spaces']);
   noCredentials(input.label);
   const label=string(input.label,80),base=folder(input.root);
   ensure(!inside(root,base)&&!inside(base,root),'授权目录与工作台源码必须分开。');
@@ -69,7 +69,13 @@ function validate(input,storage){
   const files=input.files.map(pathName);
   ensure(Array.isArray(input.write)&&input.write.every(n=>files.includes(n)));
   ensure(Array.isArray(input.resources)&&input.resources.length>0&&input.resources.length<=32);
-  const resources=input.resources.map(resource);
+  const resources=input.resources.map(x=>resource(x,input.spaces===true));
+  if(input.spaces!==undefined){
+    ensure(input.spaces===true&&path.basename(base)==='workspaces'&&input.files.length===1&&
+      input.files[0]==='README.md'&&!input.write.length&&resources.every(x=>x.mode==='read'&&
+        (x.channel==='codex'||Roles.dynamic(x)&&x.profileFile)),
+      '独立工作区只允许按项目分隔的只读资源。');
+  }
   for(const r of resources)if(r.profileFile)ensure(!inside(root,r.profileFile)&&!inside(base,r.profileFile)&&(!storage||!inside(storage,r.profileFile)),
     '专用账号文件不得在源代码、运行数据或已授权的工程目录内。');
   ensure(resources.every(r=>path.isAbsolute(input.resources.find(i=>i.id===r.id).exe)&&!inside(base,r.exe)&&(!storage||!inside(storage,r.exe))));
@@ -78,14 +84,14 @@ function validate(input,storage){
   const expiresAt=integer(input.expiresAt,1);
   if(expiresAt<=Date.now())reject(403,'GRANT_EXPIRED','本机授权已过期。');
   ensure(/^[0-9a-f]{64}$/.test(string(input.codeHash,64)),'请先在执行端生成一次性授权码。');
-  return {label,root:base,files,write:input.write,resources,expiresAt,codeHash:input.codeHash,policyHash:hash(stable(input))};
+  return {label,root:base,files,write:input.write,resources,expiresAt,codeHash:input.codeHash,policyHash:hash(stable(input)),...(input.spaces?{spaces:true}:{})};
 }
 function issue(input,minutes=60){
-  object(input,['label','root','files','write','resources']);
+  object(input,['label','root','files','write','resources','spaces']);
   const code=randomBytes(24).toString('hex');
-  const permit={...input,expiresAt:Date.now()+integer(minutes,1,10080)*60000,codeHash:hash(code)};
+  const permit={...input,expiresAt:Date.now()+integer(minutes,1,input.spaces?129600:10080)*60000,codeHash:hash(code)};
   const cfg=validate(permit);
-  inspect(cfg.root,cfg.files);
+  if(!cfg.spaces)inspect(cfg.root,cfg.files);
   permit.resources=cfg.resources.map(r=>{
     const exe=executable(r.exe,r.channel,r.binaryHash);
     return {...r,exe,binaryHash:binaryHash(exe)};
@@ -99,6 +105,8 @@ function config(file,storage){
     folder(path.dirname(file));
     const policy=validate(JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'')),storage);
     ensure(!inside(policy.root,file),'授权文件请保存在工程目录之外。');
+    if(policy.spaces)ensure(path.dirname(file)===path.dirname(policy.root)&&
+      policy.resources.every(x=>x.binaryHash),'独立工作区需要同目录的已签发程序许可。');
     return policy;
   }catch(error){
     if(error.expose)throw error;
@@ -106,7 +114,7 @@ function config(file,storage){
   }
 }
 function match(x,model,node,account){
-  return node.type==='local'&&node.enabled&&model.enabled&&model.channel===x.channel&&(Roles.dynamic(x)||model.name===x.model)&&
+  return node.type==='local'&&node.enabled&&model.enabled&&model.channel===x.channel&&(Roles.dynamic(x)||Roles.codexRole(x)||model.name===x.model)&&
     model.endpoint===x.endpoint&&normalize(account.provider)===normalize(x.provider)&&normalize(account.alias)===normalize(x.alias);
 }
 if(require.main===module){

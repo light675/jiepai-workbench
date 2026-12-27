@@ -2,6 +2,8 @@
 // '@role' is only a host capability. It must never reach the external program.
 const {object,string,choice,integer,ensure,reject,noCredentials}=require('./contracts.cts');
 const marker='@role';
+const codexRole=r=>r.channel==='codex'&&r.terms==='subscription'&&r.model===marker;
+const codexId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(s)&&!s.includes('..');
 const dynamic=r=>r?.terms==='role'&&(r.type||r.channel)==='opencode'&&r.model===marker;
 const pattern=/^[A-Za-z0-9][A-Za-z0-9_.+-]*\/[\p{L}\p{N}_.+:@~ -]+(?:\/[\p{L}\p{N}_.+:@~ -]+)*(?:#[A-Za-z0-9_.+:@-]+)?$/u;
 function identifier(s){
@@ -45,8 +47,47 @@ function select(model,catalog,limits){
   if(free(name))return {model:name,terms:'free'};
   reject(409,'TERMS','请在角色设置核对该 OpenCode 模型的账号计费方式，未发起调用。');
 }
+// Only a definite quota refusal or a reported, exhausted balance may promote a standby.
+// No switch after the caller has confirmed the proof, even if a provider returns 429 mid-run.
+function ordered({db,actor,member,account,candidates,catalog,limits,localOnly=false}){
+  const {quotaId,providerAccount}=require('./resource-policy.cjs');
+  const {balance}=require('./capacity.cjs');
+  const now=Date.now();
+  function option(m){
+    ensure(!m.endpoint,'按角色选模使用执行端的 OpenCode 服务配置，请移除模型资源中的接口地址。');
+    let selected;
+    if(localOnly){
+      if(!listed(catalog,identifier(m.name)))reject(409,'NO_MODEL','本机模型不在已核验的本地目录。');
+      selected={model:m.name,terms:'local'};
+    }else selected=select(m,catalog,limits);
+    return {item:m,selected,quota:quotaId(actor,providerAccount(account,m.name))};
+  }
+  if(!candidates.length)reject(403,'MODEL_DENIED','请先在团队中配置当前角色的模型。');
+  if(candidates[0].channel==='codex'){
+    const item=candidates[0];
+    if(!codexId(item.name)||!catalog.includes(item.name))reject(409,'NO_MODEL','本机 Codex 账号未列出该模型，请重新核对目录。');
+    return {item,quota:quotaId(actor,account),selected:{model:item.name,terms:'subscription'}};
+  }
+  const preferred=option(candidates[0]);
+  if(!member.fallback||candidates.length<2||localOnly)return preferred;
+  const initial=balance(db,preferred.quota,now);
+  if(!initial.blocked)return preferred;
+  const sample=db.prepare('SELECT locked FROM quota_samples WHERE quota=? AND revision=?').get(preferred.quota,initial.revision);
+  if(!sample?.locked&&!(initial.kind==='reported'&&initial.remaining===0&&!initial.active))return preferred;
+  for(const model of candidates.slice(1)){
+    if(model.node!==preferred.item.node||model.billing?.kind==='metered'||model.endpoint||!listed(catalog,model.name)||
+       (!free(model.name)&&model.billing?.kind!=='included'))continue;
+    let next;
+    try{next=option(model);}catch(e){if(e.expose)continue;throw e;}
+    if(!['free','included'].includes(next.selected.terms)||next.quota===preferred.quota)continue;
+    const alt=balance(db,next.quota,now);
+    if(alt.blocked||alt.revision&&alt.active>=alt.parallel)continue;
+    return {...next,fallback:{from:preferred.item.name,reason:initial.reason}};
+  }
+  return preferred;
+}
 function resolve(resource,selected){
-  ensure(dynamic(resource)&&selected.model!==marker);
+  ensure((dynamic(resource)||codexRole(resource))&&selected.model!==marker);
   return {...resource,...selected,roleSelected:true};
 }
 function confirm(resource,report){
@@ -55,4 +96,4 @@ function confirm(resource,report){
   if(report!==resource.model&&report!==target&&report!==short&&report!==resource.model.slice(resource.model.indexOf('/')+1))
     throw Object.assign(Error('OpenCode 回报的模型与角色选择不一致。'),{reason:'MODEL_MISMATCH'});
 }
-module.exports={marker,dynamic,identifier,free,listed,parse,declaration,select,resolve,confirm};
+module.exports={marker,dynamic,codexRole,codexId,identifier,free,listed,parse,declaration,select,ordered,resolve,confirm};

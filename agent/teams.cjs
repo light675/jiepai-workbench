@@ -66,6 +66,8 @@ function summary(db,actor,key,team,detail=false){
   if(detail){
     result.versions=db.prepare('SELECT revision,action,enabled,saved_at AS at FROM team_versions WHERE scope=? ORDER BY revision DESC').all(key);
     result.config=team.config;result.quotas=[];
+    const d=state(db,defaultsKey(actor));
+    result.defaults={revision:d.revision,enabled:d.enabled,name:d.enabled?d.config.name:''};
   }
   if(!team.config||!detail&&!team.enabled)return result;
   const config=team.config,refs=validate(config);
@@ -108,6 +110,72 @@ function importTemplate(data){
   validate(config);
   return config;
 }
+// A non-project namespace is never accepted by scope(). This keeps defaults in the
+// versioned backup stream without turning a template into an executable project or a grant.
+const defaultsKey=actor=>'defaults/v1/'+hash(stable([actor.owner,actor.source]));
+function duplicate(template,current=null){
+  const config=structuredClone(template);
+  const available=[...(current?.members||[])];
+  const ids=new Map();
+  for(const m of config.members){
+    const index=available.findIndex(x=>x.kind===m.kind&&(x.kind!=='custom'||x.role===m.role));
+    const existing=index<0?null:available.splice(index,1)[0];
+    ids.set(m.id,existing?.id||randomUUID());
+    // Private instructions, history and project-specific assignments stay in their original project.
+    m.persona=existing?.persona||'';
+    m.description=existing?.description||R.roles[m.kind][1];
+  }
+  for(const m of config.members){
+    m.id=ids.get(m.id);
+    for(const k of ['parent','proxy'])if(m[k])m[k]=ids.get(m[k]);
+  }
+  validate(config);
+  return config;
+}
+function initialize(req,key,cfg=null){
+  const {store:{db},actor}=req;
+  const current=state(db,key);
+  if(current.revision)return current;
+  const d=state(db,defaultsKey(actor));
+  let config=d.enabled?duplicate(d.config):null;
+  if(!d.revision&&cfg?.spaces)config=require('./local-spaces.cjs').starter(cfg);
+  if(!config)return current;
+  validate(config);
+  checkRelease(db,req,key,current,config,true);
+  publish(db,actor,key,config,true,1,d.enabled?'inherit':'local');
+  return state(db,key);
+}
+function defaultsRoute(req,key,fields){
+  const {store,actor,body}=req,{db}=store;
+  object(body,[...fields,'action','expectedRevision','expectedDefault']);
+  const action=choice(body.action,['set','apply','clear','initialize']);
+  return store.write(()=>{
+    const savedKey=defaultsKey(actor);
+    const d=state(db,savedKey),current=state(db,key);
+    if(action==='initialize'){
+      let cfg;
+      if(!d.revision&&!current.revision&&!store.network&&req.local?.enabled())cfg=req.local.policy.policy(key);
+      const next=initialize(req,key,cfg);
+      return {revision:next.revision,enabled:next.enabled,created:!current.revision&&!!next.revision};
+    }
+    if(current.revision!==integer(body.expectedRevision)||d.revision!==integer(body.expectedDefault))
+      reject(409,'TEAM_CHANGED','项目团队或全局默认已变化，请重新打开团队设置。');
+    if(action==='apply'){
+      if(!d.enabled)reject(409,'NO_DEFAULT','暂未设置新项目默认团队。');
+      const next=duplicate(d.config,current.config);
+      checkRelease(db,req,key,current,next,true);
+      publish(db,actor,key,next,true,current.revision+1,'apply');
+    }else{
+      if(action==='set'&&!current.enabled)reject(409,'NO_TEAM','请先保存并启用团队。');
+      if(action==='clear'&&!d.enabled)reject(409,'NO_DEFAULT','没有已启用的全局默认。');
+      const config=action==='set'?duplicate(current.config):R.preset('custom');
+      const payload=stable(config);
+      db.prepare('INSERT INTO team_versions(scope,revision,enabled,payload,digest,action,saved_at) VALUES(?,?,?,?,?,?,?)')
+        .run(savedKey,d.revision+1,Number(action==='set'),payload,hash(payload),action,Date.now());
+    }
+    return summary(db,actor,key,state(db,key),true);
+  });
+}
 function teamRoute(req,key,operation){
   const {store,actor,body,url}=req,db=store.db;
   const fields=['instance','generation','projectId'];
@@ -120,6 +188,7 @@ function teamRoute(req,key,operation){
     }
     return summary(db,actor,key,team,operation!=='roster');
   }
+  if(operation==='defaults')return defaultsRoute(req,key,fields);
   if(operation==='import'){
     object(body,[...fields,'template']);return {config:importTemplate(body.template)};
   }
@@ -154,4 +223,4 @@ function teamRoute(req,key,operation){
     return summary(db,actor,key,state(db,key),true);
   });
 }
-module.exports={state,roster,reserve,fixedMembers,teamRoute,portable,importTemplate,summary};
+module.exports={state,roster,reserve,fixedMembers,teamRoute,portable,importTemplate,summary,initialize};

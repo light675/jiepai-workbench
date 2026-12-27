@@ -47,7 +47,7 @@ function minimal(resource,privateDir,meta={}){
     env.OPENCODE_DISABLE_PROJECT_CONFIG='true';
     env.OPENCODE_DISABLE_CLAUDE_CODE='1';
     const config={permissions:[{action:'*',resource:'*',effect:'deny'}]};
-    if(resource.terms==='local'){
+    if(resource.terms==='local'&&!resource.roleSelected){
       // The local Ollama provider needs no remote model catalogue. This is not a system firewall.
       for(const key of Object.keys(env))if(/^(?:https?|no)_proxy$/i.test(key))delete env[key];
       env.NO_PROXY='localhost,127.0.0.1';
@@ -180,7 +180,9 @@ function cli({fixture=null}={}){
   const fake=!!fixture;
   function spec(resource,dir){
     const meta={},env=minimal(resource,dir,meta),exe=fake?process.execPath:program(resource);
-    return {env,exe,cwd:dir,profile:meta.profile};
+    const freeOnly=env.JIEPAI_FREE_CATALOG==='1';
+    delete env.JIEPAI_FREE_CATALOG;
+    return {env,exe,cwd:dir,profile:meta.profile,freeOnly};
   }
   const mapped=(r,args)=>fake?fixture(r,args):args;
   async function probe(resource,dir,signal){
@@ -198,16 +200,21 @@ function cli({fixture=null}={}){
     if(codex){
       const login=await ask(['login','status']);
       if(!/Logged in using ChatGPT/i.test(login))throw failure('LOGIN');
-      const catalog=await ask(['debug','models']);
+      const raw=await ask(['debug','models'],true);
       let entries;
-      try{entries=JSON.parse(catalog.slice(catalog.indexOf('{'),catalog.lastIndexOf('}')+1)).models;}catch{throw failure('CAPABILITY');}
-      if(!Array.isArray(entries)||!entries.some(m=>m.slug===resource.model))throw failure('NO_MODEL');
+      try{entries=JSON.parse(raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1)).models;}catch{throw failure('CAPABILITY');}
+      if(!Array.isArray(entries))throw failure('NO_MODEL');
+      if(Roles.codexRole(resource)){
+        catalog=[...new Set(entries.map(m=>m?.slug).filter(Roles.codexId))];
+        if(!catalog.length||catalog.length>8192)throw failure('NO_MODEL');
+      }else if(!entries.some(m=>m?.slug===resource.model))throw failure('NO_MODEL');
     }else if(resource.terms==='local'&&!fake){
       if(!await installed(resource,signal))throw failure('NO_MODEL');
     }else{
       const list=await ask(['models','--standalone'],true);
       if(Roles.dynamic(resource)){
         catalog=Roles.parse(list);
+        if(x.freeOnly)catalog=catalog.filter(Roles.free);
         if(x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&x.env.OPENCODE_CONFIG_CONTENT){
           const local=JSON.parse(x.env.OPENCODE_CONFIG_CONTENT).providers;
           const allowed=new Set(Object.entries(local).flatMap(([id,p])=>Object.keys(p.models).map(name=>id+'/'+name)));
@@ -218,11 +225,13 @@ function cli({fixture=null}={}){
     }
     const st=fs.statSync(x.exe);
     return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])),auth:codex?'ChatGPT':resource.terms==='local'?'本机服务':catalog?'OpenCode · 按角色选择':'免费资源',
-      ...(catalog?{catalog}:{}),
+      ...(catalog?{catalog}:{}),...(catalog&&x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&!x.freeOnly&&x.env.OPENCODE_CONFIG_CONTENT?{localOnly:true}:{}),
       verified:false,fixture:fake};
   }
   function start({resource,version,dir,signal,input,onPid,emit,timeoutMs}){
-    if(Roles.dynamic(resource)||resource.roleSelected&&!Roles.listed(version.catalog,Roles.identifier(resource.model)))throw failure('NO_MODEL');
+    if(Roles.dynamic(resource)||Roles.codexRole(resource)||resource.roleSelected&&
+       (resource.channel==='codex'?(!Roles.codexId(resource.model)||!version.catalog?.includes(resource.model)):
+        !Roles.listed(version.catalog,Roles.identifier(resource.model))))throw failure('NO_MODEL');
     const x=spec(resource,dir);
     const st=fs.statSync(x.exe);
     if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])))throw failure('CHANGE');

@@ -6,6 +6,32 @@ const AgentLocal=(()=>{
   const terms={local:'本机 Ollama',subscription:'已有 ChatGPT 登录',free:'免费模型',role:'按角色选择 OpenCode',included:'账号内含',paid:'按量计费'};
   const when=ms=>new Date(ms).toLocaleString('zh-CN',{hour12:false});
   const line=(label,value)=>'<p><b>'+esc(label)+'</b>'+esc(value)+'</p>';
+  const toolName=r=>r.localOnly?'OpenCode · 本机 Ollama':r.channel==='codex'?'Codex CLI · '+r.account:
+    r.freeOnly?'OpenCode · 免费模型':r.channel+' · '+r.account;
+  function approval(data){
+    return '<h3>本机独立工作区</h3><p>仅此项目可以使用下方目录。授权有效期最长七天，可随时撤销。不会读取其他项目。</p>'+
+      '<pre class="ag-evidence" style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(data.location)+'</pre>'+
+      '<p>在这里放入供模型查看的文本文件。每次提交前可核对所选文件和全文，原文件只读。</p>'+
+      '<p>将核对 '+esc(data.resources.map(toolName).join('、'))+' 的程序、登录及模型目录。核对不会向模型发送任务或调用推理。</p>'+
+      '<label class="ex-check"><input type="checkbox" name="space" required>允许本项目使用独立目录并检查以上工具</label>'+
+      '<p role="status" data-local-progress></p>';
+  }
+  async function activateSpace(m,data,approved,live){
+    if(!approved)throw Error('请先核对本机工作区和工具清单。');
+    const s=await flow.ensure(m.project.id);
+    if(!live()||s.projectId!==m.scope?.projectId||s.generation!==m.scope.generation||s.instance!==m.scope.instance)throw Error('工作区已变更，请重新核对。');
+    await api('/execution/activate',{...s,confirmed:true,space:data.challenge});
+    if(!live())return;
+    const roster=await api('/teams/roster?'+new URLSearchParams(s));
+    if(!live())return;
+    AgentTeam.apply(m,roster);
+    for(const [i,target] of data.resources.entries()){
+      if(!live())return;
+      const output=dialog.querySelector('[data-local-progress]');
+      if(output)output.textContent='核对目录 '+(i+1)+' / '+data.resources.length+' · '+toolName(target);
+      await api('/execution/probe',{...s,resource:target.id},{signal:AbortSignal.timeout(62000)});
+    }
+  }
   function details(r){
     const x=r.local,plan=x.plan,d=r.artifact?.diff;
     const usage=x.stats?.usage;
@@ -13,6 +39,7 @@ const AgentLocal=(()=>{
       '<pre class="ex-plus">'+esc(p.after)+'</pre>').join('');
     return '<details class="ag-evidence ex-receipt" open><summary>'+esc((x.fixture?'进程替身':'本机 CLI')+' · '+modes[x.mode])+'</summary>'+
       '<p>'+esc(plan.channel+' '+(x.version||'')+' · '+plan.nodeName)+'</p>'+
+      (plan.fallback?'<p>首选额度不足 · '+esc(plan.fallback.from)+'，已使用已确认的备用模型。</p>':'')+
       '<p>指定模型 · '+esc(x.model)+'</p><p>程序回报 · '+esc(x.stats?.reportedModel||'未返回独立模型名')+'</p>'+
       '<p>'+esc(plan.label)+' · '+esc(x.workspace)+'</p>'+
       '<p>结束状态 · '+esc(x.outcome||'未收到回执')+' · 退出码 '+esc(x.exitCode??'未知')+'</p>'+
@@ -42,13 +69,16 @@ const AgentLocal=(()=>{
     const before=previous?.input;
     let values={goal:before?.goal||m.previewDrafts['task:'+id]?.goal||task.context.task.description||task.context.task.title,
       acceptance:before?.acceptance.map(x=>x.check).join('\n')||m.previewDrafts['task:'+id]?.acceptance||'核对「'+task.context.task.title+'」的交付结果'};
-    let data=await api('/execution'+query),resourceId=data.resources?.find(x=>x.channel===previous?.executor)?.id||data.resources?.[0]?.id;
-    let chosen=previous?.member||'',frozen,requestId,revoking=false;
-    let chosenFiles=previous?.local?.plan?.files.map(f=>f.name),chosenWrite=previous?.local?.plan?.write;
+    const prior=previous?.local?.plan;
+    let data=await api('/execution'+query),resourceId=data.resources?.find(x=>x.id===prior?.resource)?.id||
+      data.resources?.find(x=>x.channel===previous?.executor)?.id||data.resources?.[0]?.id;
+    let chosen=previous?.member||'',frozen,requestId,revoking=false,inputRevision=0;
+    let chosenFiles=prior?.files.map(f=>f.name),chosenWrite=prior?.write;
     const current=()=>data.resources?.find(x=>x.id===resourceId);
-    const label=x=>x.channel+' · '+(x.terms==='role'?'按角色选择':x.model)+' · '+modes[x.mode];
-    const status=x=>x?.stage==='tested'?'已实测':x?.stage==='fixture'?'仅进程替身':x?.stage==='failed'?'不可用 · '+x.reason:
-      x?.stage==='connected'?'节点已核对，尚未完成交付':'仅配置，未核对';
+    if(prior&&data.spaces&&(!current()?.localOnly||prior.resource!==resourceId||prior.terms!=='local'))chosenFiles=[];
+    const label=x=>toolName(x)+' · '+(x.model==='@role'?'按角色选择':x.model)+' · '+modes[x.mode];
+    const status=x=>x?.stage==='failed'?'不可用 · '+x.reason:x&&Date.now()-x.at>=600000?'预检已过期，请重新核对程序与模型':
+      x?.stage==='tested'?'已实测':x?.stage==='fixture'?'仅进程替身':x?.stage==='connected'?'节点已核对，尚未完成交付':'仅配置，未核对';
     function now(){
       const s=flow.scope();
       if(!form.isConnected||!dialog.open||s?.generation!==scope.generation||s.instance!==scope.instance||s.projectId!==scope.projectId||pendingSync)
@@ -56,7 +86,19 @@ const AgentLocal=(()=>{
     }
     modal('本机 CLI · '+task.context.task.title,'<form id="ag-local" class="ag-form" autocomplete="off"></form>');
     const form=dialog.querySelector('#ag-local');
-    async function refresh(){data=await api('/execution'+query);now();resourceId=current()?.id||data.resources?.[0]?.id;render();}
+    async function refresh(){
+      const next=await api('/execution'+query);now();
+      if(next.authorized&&next.teamRevision!==m.teamRevision){
+        const roster=await api('/teams/roster'+query);now();AgentTeam.apply(m,roster);
+      }
+      const before=current();
+      data=next;resourceId=current()?.id||data.resources?.[0]?.id;
+      const after=current();
+      if(data.spaces&&(!data.authorized||['id','channel','provider','account','localOnly'].some(k=>before?.[k]!==after?.[k]))){
+        chosenFiles=null;chosenWrite=null;
+      }
+      render();
+    }
     function render(){
       const a=current(),c=a?.check,roster=m.roster;
       const candidates=a?.matches.filter(r=>!r.reason)||[];
@@ -69,7 +111,9 @@ const AgentLocal=(()=>{
         '<p>通过执行端授权文件指定目录、文件、程序和模型。任务只能使用明示的文件清单。模型不获得命令行工具，改动由服务核对原文后写入独立副本。</p></details>';
       let content=data.fixture?'<p class="ag-warning">验收环境 · 进程替身，不代表真实模型联调。</p>':'';
       let submit='',disabled=false;
-      if(!data.authorized){
+      if(!data.authorized&&data.spaces){
+        content+=approval(data);submit='启用并核对目录';
+      }else if(!data.authorized){
         content+='<p class="ag-warning">'+esc(data.reason||'请先取得本机授权。')+'</p>'+
           '<p>请在节点运行 <code>node agent/permit.cjs</code> 生成限时授权，在启动服务前指定独立授权文件。请勿输入 API Key 或登录密码。</p>';
         if(data.available){
@@ -77,12 +121,13 @@ const AgentLocal=(()=>{
           submit='绑定本项目';
         }
       }else if(revoking){
-        content+='<p>撤销后会停止本项目的本机运行。历史结果与独立副本保留。再次使用需要节点签发新授权。</p>'+btn('keep','保留授权');
+        content+='<p>撤销后会停止本项目的本机运行。历史结果与独立副本保留。'+(data.spaces?'可重新确认启用。':'再次使用需要节点签发新授权。')+'</p>'+btn('keep','保留授权');
         submit='确认撤销';
       }else if(frozen){
         const v=frozen.view,p=v.plan;
         content+='<h3>最后核对 · '+esc(modes[p.mode])+'</h3><div class="ag-facts">'+
           line('项目',m.project.name)+line('成员',roster.find(r=>r.id===p.member)?.name||'未知')+
+          (p.fallback?line('已切换备用模型',p.fallback.from+' · '+p.fallback.reason):'')+
           line('程序',p.channel+' '+c.version)+line('指定模型',p.model)+line('调用范围',terms[p.terms]+(p.upperCents?' · 单次封顶 '+p.upperCents+' 美分':'')+' · '+p.nodeName)+
           line('输入内容',p.inputBytes+' 字节，'+p.files.length+' 个文件')+line('允许改动',p.write.join('、')||'无')+
           (p.engineering?line('工程交付',p.engineering.kind+' · '+(p.engineering.branch||'文件快照')+' · '+p.engineering.baseline.slice(0,12)):'')+
@@ -102,19 +147,21 @@ const AgentLocal=(()=>{
       }else{
         content+='<div class="ag-line"><strong>'+esc(data.label)+'</strong>'+btn('revoke','撤销本机授权')+'</div>'+
           '<small>授权至 '+esc(when(data.expiresAt))+' · 可读 '+data.files.length+' 个文件</small>'+
+          (data.spaces?'<details class="ag-evidence"><summary>查看项目目录与文件规则</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(data.location)+'</pre><p>仅显示此目录首层的 README.md 和至多 47 个可用文本文件，每个不超过 96 KiB。添加文件后可重新读取。</p>'+btn('reload','重新读取文件')+'</details>':'')+
           '<label>授权模型与运行方式<select name="resource">'+data.resources.map(x=>option(x.id,label(x),resourceId)).join('')+'</select></label>'+
-          '<div class="ag-facts">'+line('账号别名',a.provider+' · '+a.account)+line('来源',a.endpoint||terms[a.terms])+
+          '<div class="ag-facts">'+line('账号别名',a.provider+' · '+a.account)+line('来源',a.localOnly?'本机 Ollama · 仅回环':a.endpoint||terms[a.terms])+
           line('检查',status(c)+(c?.version?' · '+c.version:''))+
-          line('读取上限',data.files.join('、'))+line('写入上限',a.mode==='patch'?data.write.join('、'):'无')+'</div>'+
-          '<details class="ag-evidence"><summary>本次文件范围 · 可以缩小授权</summary>'+data.files.map(name=>
+          (a.check?.catalog?line('已发现模型',a.check.catalog.length+' 项'):'')+
+          line('读取上限',data.spaces?(a.localOnly?'仅发送下方勾选文件':'外部通道，请重新勾选要发送的文件'):data.files.join('、'))+line('写入上限',a.mode==='patch'?data.write.join('、'):'无')+'</div>'+
+          '<details class="ag-evidence"'+(data.spaces&&!a.localOnly?' open':'')+'><summary>本次文件范围 · 可以缩小授权</summary>'+data.files.map(name=>
             '<div class="co-file"><label class="ex-check"><input type="checkbox" name="files" value="'+esc(name)+'" '+
-            ((chosenFiles||data.files).includes(name)?'checked':'')+'>读取 '+esc(name)+'</label>'+
+            ((chosenFiles||(data.spaces?(a.localOnly?['README.md']:[]):data.files)).includes(name)?'checked':'')+'>读取 '+esc(name)+'</label>'+
             (a.mode==='patch'&&data.write.includes(name)?'<label class="ex-check"><input type="checkbox" name="write" value="'+esc(name)+'" '+
             ((chosenWrite||data.write).includes(name)?'checked':'')+'>副本写入</label>':'')+'</div>').join('')+'</details>'+
           '<div class="ag-actions">'+btn('probe','核对程序与模型')+btn('team','团队与资源')+'</div>'+
           (candidates.length?'<label>可用成员<select name="member">'+candidates.map(y=>{
             const m=roster.find(z=>z.id===y.member);
-            return option(y.member,m?m.name+' · '+m.role+(y.name?' · '+y.name:''):'请刷新团队',chosen);
+            return option(y.member,m?m.name+' · '+m.role+(y.name?' · '+y.name:'')+(y.fallback?' · 备用':''):'请刷新团队',chosen);
           }).join('')+'</select></label>':'<p class="ag-warning">请在团队中匹配上述接入方式、模型标识、服务地址和账号。授权本机节点读取，外部调用需联网，修改需副本写入权。</p>')+
           a.matches.filter(x=>x.reason).map(x=>'<small>'+esc((roster.find(r=>r.id===x.member)?.name||'成员')+' · '+x.reason)+'</small>').join('')+
           '<label>本次目标<textarea name="goal" required maxlength="4000" rows="2" '+(previous?'readonly':'')+'>'+esc(values.goal)+'</textarea></label>'+
@@ -130,8 +177,9 @@ const AgentLocal=(()=>{
     }
 
     form.oninput=e=>{
+      inputRevision++;
       const k=e.target.name;
-      if(k==='resource'){resourceId=e.target.value;render();}
+      if(k==='resource'){resourceId=e.target.value;if(data.spaces)chosenFiles=null;render();}
       if(k==='member')chosen=e.target.value;
       if(k==='files'||k==='write'){
         const row=e.target.closest('.co-file');
@@ -158,6 +206,7 @@ const AgentLocal=(()=>{
       if(action==='edit'){frozen=null;return render();}
       if(action==='keep'){revoking=false;return render();}
       if(action==='revoke'){revoking=true;return render();}
+      if(action==='reload')return perform(refresh);
       if(action==='probe')perform(async()=>{
         now();
         const target=resourceId;
@@ -172,6 +221,11 @@ const AgentLocal=(()=>{
       if(m.busy||pendingSync||form.querySelector('[type=submit]')?.disabled)return;
       perform(async()=>{
         now();
+        if(!data.authorized&&data.spaces){
+          await activateSpace(m,data,form.elements.space.checked,()=>form.isConnected&&dialog.open&&!pendingSync);
+          if(form.isConnected&&dialog.open){now();await refresh();}
+          return;
+        }
         if(!data.authorized){
           const code=form.elements.code.value.trim();
           form.elements.code.value='';
@@ -199,16 +253,20 @@ const AgentLocal=(()=>{
         }
         const resource=current(),member=resource.matches.find(x=>x.member===chosen&&!x.reason);
         if(!member||!resource.check)throw Error('请先核对资源与成员授权。');
+        const version=inputRevision,entry=new FormData(form),files=entry.getAll('files'),write=entry.getAll('write');
+        if(!files.length)throw Error('请在「本次文件范围」中选择要发送的文件。');
+        const checkInput=()=>{now();if(version!==inputRevision)throw Error('输入范围已变化，请重新预览。');};
         const b=await flow.freezeInput(task,{goal:values.goal,acceptance:values.acceptance.split('\n').map(x=>x.trim()).filter(Boolean)});
+        checkInput();
         if(previous&&(previous.bindingId!==b.bindingId||previous.revision!==b.expectedRevision))throw Error('原任务已更新，请按最新修订新建委派。');
         const fields={...b,resource:resource.id,model:member.model,member:member.member,teamRevision:data.teamRevision,checkId:resource.check.id,
-          files:new FormData(form).getAll('files'),write:new FormData(form).getAll('write')};
+          files,write};
         const view=await api('/execution/preview',fields);
-        now();frozen={view,fields};requestId=crypto.randomUUID();
+        checkInput();frozen={view,fields};requestId=crypto.randomUUID();
         render();
       });
     };
     render();
   }
-  return Object.freeze({open,reconcile,details});
+  return Object.freeze({open,reconcile,details,approval,activateSpace,toolName});
 })();

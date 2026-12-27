@@ -18,6 +18,13 @@ const AgentWorkflow=(()=>{
       return scope(projectId,await access.ensureSource(storedValue));
     });
   }
+  if(AgentClient.enabled)window.JiepaiProjectCreated=async({projectId,location,scope:created})=>{
+    if(!created||!projectId||created.projectId!==projectId||location!==(AgentClient.hub?'server':'local'))return;
+    const latest=scope(projectId);
+    if(!latest||latest.instance!==created.instance||latest.generation!==created.generation)return;
+    if(AgentClient.hub&&!AgentHosting.here(projectId))return;
+    return api('/teams/defaults',{...created,action:'initialize'});
+  };
   function preview(taskId){
     const projectId=state.selected;
     const context=access.context(state,projectId,taskId);

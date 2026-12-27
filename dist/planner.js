@@ -368,6 +368,7 @@ window.showPlanner = (() => {
     const roots = mode === 'tasks' ? currentProject().tasks.filter(item => !item.parent) : [];
     const fields = (isNew ?
       field('项目名称', input('projectName', plan.name, 'required maxlength="80" autofocus'), true) +
+      projectLocationField(ctx.saveLocation) +
       field('项目说明', textarea('description', plan.description, '目标与范围'), true) +
       '<fieldset class="planner-dates" data-date-scope>' + dateFields(start, projectEnd) + '</fieldset>' :
       '<strong class="planner-target">' + esc(target) + '</strong>') +
@@ -384,14 +385,17 @@ window.showPlanner = (() => {
     const form = dialog.querySelector('#planner-preview');
     explicitAction(form);
     bindReview(form,ctx);
-    form.querySelector('[data-plan="back"]').onclick = () =>
+    form.querySelector('[data-plan="back"]').onclick = () => {
+      if (isNew) ctx.saveLocation = form.elements.saveLocation.value;
       compose({...ctx},{plan:true, form, scroll:dialog.scrollTop});
+    };
     form.addEventListener('invalid', event => {
       const details = event.target.closest('.planner-task');
       if (details) details.open = true;
     }, true);
     form.onsubmit = async event => {
       event.preventDefault();
+      if (form.hasAttribute('data-creating')) return;
       if (pendingSync) return fail(form,syncNotice);
       try { await apply(form, ctx); }
       catch (error) {
@@ -449,11 +453,20 @@ window.showPlanner = (() => {
     }
     const count = project.tasks.length - before;
     if (!count) throw Error('至少保留一项任务。');
+    if (isNew) {
+      // A provider may echo a credential in a generated field. Never forward
+      // that value to a different workspace, even if it looks like plain text.
+      const target=form.elements.saveLocation;
+      if (target.hasAttribute('data-paired') && (target.value==='server')!==AgentClient.hub &&
+          connection.key.length>=8 && JSON.stringify(project).includes(connection.key))
+        throw Error('草稿中包含本次接口的密钥，请移除后再交给另一窗口。');
+      return createNewProject(form,validateWorkspace(next),count);
+    }
     if (!await persist(validateWorkspace(next))) throw Error('保存失败，请检查本地存储。草稿已保留。');
     dialog.close();
     ganttOffset = 0;
     route(ctx.taskId || !VIEWS.tree ? 'tasks' : 'tree');
-    toast((isNew ? '已创建项目，共 ' : '已添加 ') + count + ' 项任务');
+    toast('已添加 ' + count + ' 项任务');
   }
 
   return (mode = 'project', taskId = '') => {
@@ -470,7 +483,7 @@ window.showPlanner = (() => {
     const start = draft?.start.value || today();
     const due = draft?.due.value || limit;
     compose({mode, target, role: draft?.role.value || activeRole(), projectId: project.id, taskId: parent?.id || '', parentDone: parent?.status === 'done',
-      goal, start, due: due && due >= start ? due : ''},
+      goal, start, due: due && due >= start ? due : '', saveLocation:draft?.saveLocation.value},
       original ? {form:original,dirty:hasEdits(),scroll:dialog.scrollTop} : null);
   };
 })();

@@ -8,7 +8,7 @@ const AgentHosting=(()=>{
   // A synchronous desktop read can only report a previously validated snapshot.
   // The controller still verifies host, revision, device, task and user on every request.
   const verified=new Map();
-  let checkedLedger=false;
+  let checkedLedger=false,sessionExpired=false;
   const equal=(a,b)=>stable(a)===stable(b);
   const clone=x=>JSON.parse(JSON.stringify(x));
   const stop=message=>{throw Object.assign(Error(message),{hosting:true});};
@@ -66,8 +66,8 @@ const AgentHosting=(()=>{
     const {kind,host}=locationState();
     const [label,note]={
       active:['服务器 · 已托管','当前主本 r'+host?.revision+'，本机保留切换前的原件。'],
-      personal:['这台电脑 · 未托管','当前项目保存在本机浏览器。'],
-      example:['未保存的示例','新建或保存项目后可选择托管。'],
+      personal:['这台电脑 · 未托管','仅保存在当前入口。如需转到服务器，请打开「项目托管」。'],
+      example:['未保存的示例','新建时可选择服务器或仅本机。'],
       prepared:['托管待确认','已预备服务器主本，尚未启用。'],
       draining:['服务器 · 退回中','主本已冻结，请完成退回核对。'],
       pending:['数据位置待核对','请检查登录、网络和项目托管状态。']
@@ -162,7 +162,7 @@ const AgentHosting=(()=>{
     const items=(await openLedger()||[]).filter(x=>x.op!==item.op);
     if(!remove)items.push(item);
     await openLedger('active',items,backup);
-    mirror(items);
+    try{mirror(items);}catch(error){checkedLedger=false;throw error;}
   }
   // Never allow an older tab to re-enable the personal source, even if its storage event has not arrived.
   async function check(raw=storedValue,repair=false){
@@ -322,7 +322,7 @@ const AgentHosting=(()=>{
     if(hub){
       window.addEventListener('offline',()=>{verified.clear();status();});
       window.addEventListener('online',()=>refresh(true));
-      window.addEventListener('jiepai-session-expired',()=>{verified.clear();status();});
+      window.addEventListener('jiepai-session-expired',()=>{sessionExpired=true;verified.clear();status();});
     }
     window.addEventListener('storage',e=>{
       if(hub&&[marker,pulse,P.sourceKey,null].includes(e.key)){verified.clear();status();}
@@ -345,16 +345,36 @@ const AgentHosting=(()=>{
     if(!p||!original)stale();
     return {project:original,version:raw.version,rawDigest:await sha(JSON.stringify(p))};
   }
-  async function inspect(s){
+  async function inspect(s,expected){
     const body=await P.exclusive(async()=>{
       await check();
       const data=await capture(s);
+      if(expected!==undefined&&(storedValue!==expected||pendingSync||!canCreateOnServer()))stale();
       if(here(s.projectId)||!equal(data.project,currentProject()))stale();
       return data;
     });
     const result=await send(s,'inspect',body);
     if(result.summary.digest!==await checksum(body.project)||result.rawDigest!==body.rawDigest)stale();
     return result;
+  }
+  function canCreateOnServer(){
+    return hub&&!sessionExpired&&navigator.onLine!==false&&P.coordinated();
+  }
+  // Called only for an explicit server destination on a newly saved project.
+  // Never enqueue an upload on reconnect or infer success from the local copy.
+  async function hostNewProject(id,expected){
+    if(!canCreateOnServer()||pendingSync||state.selected!==id||expected!==storedValue)stale();
+    const s=await AgentWorkflow.ensure(id);
+    const preview=await inspect(s,expected);
+    if(!canCreateOnServer()||pendingSync||preview.blockers.length)stale();
+    const prepared=await prepare(s,preview);
+    await validate(prepared,id);
+    if(!canCreateOnServer()||pendingSync)stale();
+    // prepare() durably records the original and request id before sending.
+    // On a lost reply the ordinary hosting panel reconciles that same request.
+    await switchTo(s,{...prepared,proof:preview.proof},'activate');
+    if(state.selected!==id||locationState().host?.id!==prepared.id)stale();
+    return s;
   }
   async function prepare(s,a){
     return P.exclusive(async()=>{
@@ -423,7 +443,7 @@ const AgentHosting=(()=>{
       if(item?.id!==h.id||await checksum(b.project)!==item.base||h.proof!==item.proof)stale();
       const v=await send(s,op,{...ref(h),confirmed:true,proof:h.proof,rawDigest:item.rawDigest});
       if(op==='activate'){
-        if(v.status!=='active'||v.digest!==item.base)stale();
+        if(v.status!=='active'||v.digest!==item.base||v.rawDigest!==item.rawDigest)stale();
         await accept(v,item);
       }else{
         if(v.status!=='aborted')stale();
@@ -574,5 +594,6 @@ const AgentHosting=(()=>{
       '<div class="co-line">'+btn('original','下载切换前单项目')+btn('return','导出并退回')+btn('use','使用最新修订','','ag-primary')+'</div>',
       {original:()=>backupFile(s),log:()=>route('hostLog'),return:()=>route('hostExport'),use:()=>done('已读取主本 r'+h.revision)});
   }
-  return Object.freeze({start,status,project,personal,check,has,here,persist,operation,preventRestore,exportNow,settings,render:renderPanel,refresh,overview,history});
+  return Object.freeze({start,status,project,personal,check,has,here,persist,operation,preventRestore,exportNow,settings,render:renderPanel,refresh,overview,history,
+    canCreateOnServer,hostNewProject});
 })();

@@ -99,7 +99,7 @@ function presence(server,port,notify){
 // The checker reads the entire engine tree before the service or its database is opened.
 function verifyEngine(app){
   const proof=require(path.join(app,'agent/integrity.cjs')).check(app);
-  if(proof.version!=='10.3.0'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
+  if(proof.version!=='10.4.0'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
      typeof proof.commit!=='string'||!(/^[a-f0-9]{40}$/.test(proof.commit))||/^0+$/.test(proof.commit))throw Error('PACKAGE');
   return proof;
 }
@@ -151,6 +151,17 @@ function main(){
       cfg=config(args.mode,args.grants,process.env.LOCALAPPDATA||os.homedir(),engine);
       options=cfg.options;
       env=engine.environment(options);
+      if(args.mode==='app'&&!options.execution&&typeof args.personal==='string'&&path.isAbsolute(args.personal)&&
+         path.basename(args.personal)==='execution.json'&&path.basename(path.dirname(args.personal))==='local'&&fs.existsSync(args.personal)){
+        try{
+          const permit=lib('agent/permit.cjs').config(args.personal,options.dir);
+          if(!permit.spaces)throw Error('PROFILE');
+          env=engine.environment({...options,execution:args.personal});
+        }catch{
+          // Expired or moved local CLI profiles must never prevent users opening their personal projects.
+          env.JIEPAI_PROFILE_ISSUE='1';
+        }
+      }
     }catch{return fail('CONFIG');}
     // The legacy local web service only initializes its database once bind succeeds.
     try{

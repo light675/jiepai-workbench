@@ -86,7 +86,7 @@ function attachment(req,key,fields){
 function authorizedFiles(req,key,names){
   if(!names.length)return [];
   owner(req.actor);
-  const p=req.local.policy,cfg=p.policy();p.grant(key,cfg);
+  const p=req.local.policy,cfg=p.policy(key);p.grant(key,cfg);
   for(const name of names)if(!cfg.files.includes(pathName(name)))reject(403,'FILE_DENIED','文件未在当前授权清单内。');
   return inspect(cfg.root,names).manifest;
 }

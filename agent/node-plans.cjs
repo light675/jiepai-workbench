@@ -32,12 +32,15 @@ function available(req,key,id,cap,a,member,team,write){
   base.limit=rights.limits.tokens;
   if(a.model){
     const candidates=rights.models.filter(m=>m.node===id&&m.channel===a.type&&m.quota===quota&&m.status==='configured');
-    const model=Roles.dynamic(a)?candidates[0]:candidates.find(m=>m.name===a.model);
+    let model=Roles.dynamic(a)?candidates[0]:candidates.find(m=>m.name===a.model);
     if(Roles.dynamic(a)){
       if(!model)reject(403,'MODEL_DENIED','请先在「团队成员」为该角色指定这台设备的 OpenCode 模型。');
-      const saved=team.config.models.find(m=>m.id===model.id);
-      ensure(!saved.endpoint,'按角色选模使用执行端的 OpenCode 服务配置，请移除模型资源中的接口地址。');
-      Object.assign(base,Roles.select(saved,a.catalog,rights.limits),{roleSelected:true,quota:E.quotaId(req.actor,E.providerAccount(a.quota,saved.name))});
+      const saved=new Map(team.config.models.map(m=>[m.id,m]));
+      const pick=Roles.ordered({db:req.store.db,actor:req.actor,member,account:a.quota,catalog:a.catalog,
+        limits:rights.limits,candidates:candidates.map(x=>saved.get(x.id))});
+      model=candidates.find(m=>m.id===pick.item.id);
+      Object.assign(base,pick.selected,{roleSelected:true,quota:pick.quota});
+      if(pick.fallback)base.fallback=pick.fallback;
     }
     if(!model)deny();
     base.modelId=model.id;base.max=Math.min(base.max,model.parallel);
