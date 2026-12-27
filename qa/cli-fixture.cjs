@@ -27,12 +27,14 @@ process.stdin.on('end',()=>{
   if(scenario==='slow'){setTimeout(()=>{},30000);return;}
   if(scenario==='tool'){send({type:'tool_use',part:{type:'tool',tool:'shell'}});return;}
   const output={summary:'替身产物，用于校验参数与状态',file:'src/retry.cjs',evidence:'return 1;',edits:[]};
-  if(!codex)output.edits=[{file:output.file,before:'return 1;',after:'return 3;'}];
+  if(!codex||scenario==='codex-patch')output.edits=[{file:output.file,before:'return 1;',after:'return 3;'}];
   if(scenario==='proof')output.evidence='not in file';
   if(scenario==='badfile')output.edits[0].file='../other.cjs';
   if(scenario==='sensitive')output.summary='Bearer '+'test-credential-'.repeat(3);
   if(scenario==='stderr')console.error('Bearer '+'test-credential-'.repeat(3));
-  const text=JSON.stringify(output);
+  const text=JSON.stringify(scenario==='breakdown'?{summary:'替身提案',tasks:[
+    {title:'前置协议',phase:'一',after:0,acceptance:'检查编号'},{title:'重连实现',phase:'二',after:1,acceptance:'独立重连复验'}
+  ]}:output);
   if(codex){
     send({type:'item.completed',item:{type:'agent_message',text}});
     if(scenario!=='partial')send({type:'turn.completed',usage:{input_tokens:13,output_tokens:11}});

@@ -41,6 +41,8 @@ function create(store,settings){
   }
   function reasonFor(row,p){
     if(!enabled())return '主控已关闭派工。';
+    const withdrawn=store.automation&&require('./rule-scheduler.cjs').revoked(store,row.scope,row.id);
+    if(withdrawn)return withdrawn;
     if(row.deadline<=Date.now())return '工作时限到达。';
     const control=R.controlMode(db,row.scope);
     if(control==='stopped'||control==='paused'&&row.step==='offered')return '项目已暂停或停止。';
@@ -311,6 +313,6 @@ function create(store,settings){
       if(!enabled())cancel(r,'已关闭远端派工。');
     }
   });
-  return {route,message,control,pulse,changed,reconcile,lost,command};
+  return {route,message,control,pulse,changed,reconcile,lost,command,enabled};
 }
 module.exports={create};

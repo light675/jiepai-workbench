@@ -10,13 +10,13 @@ const {journal,sub}=require('./journal.cjs');
 const {review}=require('./reviews.cjs');
 const {verify}=require('./coordinator.cjs');
 const D=require('./dependencies.cjs'),H=require('./hosted.cjs'),C=require('./cycle-model.cjs');
-function result(req,c,step,item,r){
+function result(req,c,step,item,r,{candidate=false}={}){
   const db=req.store.db;
   const test=(x,pass,actual)=>({id:x.id,kind:x.kind,label:x.label,pass,actual});
   const base={run:r.id,round:step.round,plan:step.plan||'',revision:step.revision,prior:step.previous||null,mode:c.spec.mode,
     simulated:c.spec.simulated,executor:r.executor,author:r.member,version:r.version,artifact:r.artifact_digest,status:r.status,
     proof:r.dispatch_digest,engine:r.change_state||null,model:r.plan?JSON.parse(r.plan).model:null,
-    decisions:[],checks:[],score:0,pass:false};
+    decisions:[],checks:[],score:0,pass:false,...step.inspection?{inspection:step.inspection}:{}};
   if(r.status==='failed'||r.status==='cancelled')return {...base,reason:r.reason||'执行未成功',outcome:r.outcome||r.status};
   if(r.stale_reason||r.retired_at||r.decision==='needs_recheck'||r.snapshot_id!==step.snapshot||
       !r.artifact||hash(r.artifact)!==r.artifact_digest||r.status!=='succeeded'||!r.dispatch_context||hash(r.dispatch_context)!==r.dispatch_digest)
@@ -29,7 +29,8 @@ function result(req,c,step,item,r){
   if(r.decision==='rejected')return {...base,reason:r.review_reason||'成果已被退回',outcome:'rejected'};
   if(!c.spec.simulated&&context.prerequisites.some(p=>p.source==='simulation'))
     return {...base,reason:'模拟前置不能作为实机证据',hold:true};
-  if(r.change_id){
+  if(candidate)ensure(item.delivery&&r.change_id&&r.decision==='pending'&&item.criteria.every(x=>['equals','sha256'].includes(x.kind)));
+  if(r.change_id&&!candidate){
     if(r.change_state!=='merged')return {...base,reason:'等待工程测试、审计、签署和正式合并，不自动改动源工程。',pending:true};
     const change=require('./changesets.cjs').change(db,c.key,r.id);
     const matrix=require('./assurance.cjs').matrix(db,change,r);
@@ -129,7 +130,7 @@ function recheck(db,c){
 function report(req,c,phase,final=false){
   const db=req.store.db,{h,p,idx,affected,extra}=recheck(db,c);
   const list=c.data.steps.filter(x=>x.phase<=phase);
-  const items=[];
+  const items=[],engineering=[],details=[];
   for(const step of list){
     if(step.status!=='passed'||affected.has(step.task)||!step.accounted)reject(409,'GATE_INCOMPLETE','存在未通过或需要复核的任务。');
     const row=db.prepare('SELECT * FROM cycle_attempts WHERE cycle_id=? AND id=?').get(c.id,step.accounted);
@@ -150,6 +151,22 @@ function report(req,c,phase,final=false){
       const plan=JSON.parse(latest.plan),box=path.join(req.store.folder,'jobs',latest.id,'work');
       require('./workbox.cjs').unchanged(box,plan.files.map(f=>f.name),evidence.diff.digest);
     }
+    if(latest.change_id||evidence.engineering){
+      if(!latest.change_id||!evidence.engineering)reject(409,'STABLE_CHANGED','缺少独立工程验收依据。');
+      engineering.push({run:latest,proof:evidence.engineering});
+    }
+    const audit=evidence.inspection;
+    let rule=null;
+    if(audit?.approval&&audit.approval===evidence.engineering?.approval&&['approved','recheck'].includes(audit.state)){
+      const verdict=db.prepare("SELECT actor,decision FROM assurance WHERE id=? AND change_id=? AND kind='director'").get(audit.approval,latest.id);
+      if(verdict?.actor!=='rule:director'||verdict.decision!=='approve'||audit.before!=='fail'||audit.after!=='pass')
+        reject(409,'STALE_EVIDENCE','无法确认预授权判定来源，请复核原有测试及签署。');
+      rule={id:audit.id,script:audit.script,baseline:audit.before,candidate:audit.after};
+      if(audit.state==='recheck')rule.rechecked=true;
+    }
+    details.push({task:step.task,run:evidence.run,round:evidence.round,executor:evidence.executor,author:evidence.author,
+      files:evidence.diff?.changed||[],citation:evidence.diff?.citation||null,test:evidence.engineering?.tests||[],
+      audit:evidence.engineering?.audit||null,approval:evidence.engineering?.approval||null,...rule?{rule}:{}});
     const dependencies=[...idx.needs.get(step.task)];
     for(const id of dependencies){
       const pred=D.latestRun(db,c.actor,c.s,id);
@@ -164,8 +181,13 @@ function report(req,c,phase,final=false){
   if(final&&c.spec.mode==='project'&&p.tasks.some(t=>idx.parents.has(t.id)&&t.status!=='done'))
     reject(409,'PARENT','母任务需要在项目中单独确认。');
   const criteria=c.spec.acceptance;
+  const sources=require('./delivery-proof.cjs').confirm(req.store,c.key,engineering);
+  const business=Object.fromEntries(['tasks','requirements','defects'].map(k=>[k,{
+    total:p[k].length,done:p[k].filter(x=>x.status==='done').length,
+    remaining:p[k].filter(x=>x.status!=='done').map(x=>({id:x.id,number:x.number,task:x.task||null}))
+  }]));
   return {scope:final?'final':'phase',mode:c.spec.mode,simulated:c.spec.simulated,phase,revision:c.revision,
     goal:c.spec.goal,criteria,limits:c.spec.limits,host:h.id,hostRevision:h.revision,projectDigest:H.revision(db,h).digest,
-    changes:c.spec.changes,items,verified:items.length>0,source:'预设规则与原始证据；业务签收由用户单独登记'};
+    changes:c.spec.changes,items,details,sources,business,verified:items.length>0,source:'预设规则与原始证据。业务签收由用户单独登记。'};
 }
 module.exports={result,record,recheck,report};

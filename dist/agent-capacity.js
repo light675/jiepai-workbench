@@ -10,6 +10,12 @@ const AgentCapacity=(()=>{
   const stamp=v=>v?new Date(v+':00+08:00').getTime():null;
   const number=(fd,key)=>fd.get(key)===''?null:Number(fd.get(key));
   const percent=n=>n===null?'—':(100*n).toFixed(1)+'%';
+  const faults={quota:'额度',access:'权限与授权',network:'连接与租期',timeout:'超时',resource:'资源',changed:'基准变化',validation:'核验',process:'进程',other:'未分类'};
+  const filter=fd=>{
+    const query={};
+    for(const [name,value] of fd)if(value)query[name]=['from','to'].includes(name)?String(stamp(value)):value;
+    return query;
+  };
   const input=(key,title,value='',min=0,max=1000000000000,required=false)=>'<label>'+esc(title)+
     '<input type="number" inputmode="numeric" step="1" name="'+key+'" value="'+esc(value??'')+'" min="'+min+'" max="'+max+'"'+(required?' required':'')+'></label>';
   const time=(key,title,value)=>'<label>'+esc(title)+'<input type="datetime-local" name="'+key+'" value="'+date(value)+'"></label>';
@@ -91,6 +97,22 @@ const AgentCapacity=(()=>{
         });
     }
 
+    if(name==='capExport'){
+      const opts=JSON.parse(id),result=await get('/capacity/export-preview',opts);
+      const csv=result.format==='csv';
+      return show('脱敏评测导出',title('本地文件 · '+result.rows+' 组',btn('format',csv?'切换 JSON':'切换 CSV'))+
+        note('使用当前筛选范围，仅包含匿名组号、汇总计数、比率、毫秒、Token 与费用分。未知值在 CSV 中留空，在 JSON 中写为 null。')+
+        note('可作为 Future AGI 数据集的输入。节拍不主动上传。小样本仍可能被间接识别，分享前请复核。','hs-warn')+
+        raw('本机组号对照 · 不随文件导出',result.local)+raw('将要导出的全部内容',result.text,true)+note('SHA-256 · '+result.digest)+
+        check('checked','我已核对分组和文件内容。',1),{
+          format:()=>route('capExport',JSON.stringify({...result.query,format:csv?'json':'csv'}))
+        },'保存 '+result.format.toUpperCase(),async f=>{
+          AgentPlanner.checked(f);
+          const data=await post('/capacity/export',{query:result.query,proof:result.proof,confirmed:true});
+          if(data.digest!==result.digest||data.text!==result.text)throw Error('数据发生变化，请重新核对。');
+          AgentPlanner.download('jiepai-evaluation-'+data.digest.slice(0,10)+'.'+data.format,data.text);
+        });
+    }
     if(name==='capStats'){
       const opts=id?JSON.parse(id):{group:'model',all:'0'};
       const summary=await get('/capacity/stats',opts);
@@ -103,16 +125,17 @@ const AgentCapacity=(()=>{
         return '<section class="co-entry">'+title(name+' · '+(v.simulated?'模拟或替身':'执行端'))+
           note('结算 '+v.samples+' · 在途 '+v.held+' · 成功率 '+percent(v.rate)+' · 首验通过 '+percent(v.firstRate)+'（'+v.firstPass+' / '+v.firstReview+'） · 返工 '+v.rework)+
           note('平均耗时 '+(v.averageMs===null?'—':(v.averageMs/1000).toFixed(1)+' 秒')+' · Token '+disp(v.tokens)+' · 费用 '+(v.cents===null?'未知':v.cents+' 分'))+
+          note('只采纳进度 '+v.progressOnly+' · 已回写完成 '+v.completed+' · 待验收 '+v.pendingReview+' · 待复核 '+v.recheck+' · 回写冲突或失败 '+v.writeConflict)+
+          (v.failed?note('失败 '+v.failed+' 次　'+Object.entries(v.faults).map(([k,n])=>(faults[k]||k)+' '+n).join(' · '),'hs-warn'):'')+
           raw('计数与未知项目',v)+'</section>';
       }).join('');
       return show('执行统计',pair(field('group','分组',group,opts.group),scope)+pair(kinds,field('difficulty','任务难度',[['','全部'],...grades],opts.difficulty||''))+
         pair(time('from','起点 · 上海时间',Number(opts.from)),time('to','终点 · 不含',Number(opts.to)))+
-        note('成功率按执行结果统计。首验只计有明确结论的初次交付。用量或费用缺少任一实测值时，总量显示未知。模拟单列。')+
-        (rows||empty('此范围还没有资源记录。')),{},'应用筛选',async fd=>{
-          const query={};
-          for(const [name,value] of fd)if(value)query[name]=['from','to'].includes(name)?String(stamp(value)):value;
-          return route('capStats',JSON.stringify(query));
-        });
+        pair(field('origin','执行来源',[['','全部'],['real','仅执行端'],['simulated','仅模拟或替身']],opts.origin||''),
+          '<div class="co-line">'+btn('exportStats','预览脱敏导出')+'</div>')+
+        note('成功率按已结算执行计算。首验只计初次完成验收和驳回，只采纳进度另列。返工按有关联的后续执行计数。用量或费用缺少实测值时，总量显示未知。')+
+        (rows||empty('此范围还没有资源记录。')),{exportStats:(_,form)=>route('capExport',JSON.stringify({...filter(new FormData(form)),format:'csv'}))},
+        '应用筛选',async fd=>route('capStats',JSON.stringify(filter(fd))));
     }
     const pools=data.pools.map(a=>'<section class="co-entry">'+title(a.provider+' · '+a.alias,btn('account','账号预算 · r'+a.budget.revision,a.quota)+btn('read','登记读数',a.quota))+
       note(precision[a.kind]+' · 已用 '+disp(a.used)+' · 可用 '+disp(a.remaining)+' · 在途 '+a.active+' / '+disp(a.parallel)+

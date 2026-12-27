@@ -206,6 +206,8 @@ function inspect(store,actor,key,job,now=Date.now()){
   const verified=b.kind==='reported'&&b.remaining>0;
   const settings=constraints(db,actor,key,{...job,verified},job.local?measurements(store,now):job.metrics,now);
   const reasons=settings.reasons;
+  const limit=require('./automation-policy.cjs').capacity(store,key,job,now);
+  if(limit)reasons.push(limit);
   if(b.blocked)reasons.push(b.reason);
   if(b.revision){
     if(b.active>=b.parallel)reasons.push('账号并发已满');
@@ -289,24 +291,42 @@ function stats(db,actor,key,f){
   for(const filter of ['kind','difficulty','model','role','node']){
     if(f[filter]){where.push('h.'+filter+'=?');args.push(string(f[filter]));}
   }
+  if(f.origin){
+    choice(f.origin,['simulated','real']);where.push('h.simulated=?');args.push(f.origin==='simulated'?1:0);
+  }
   const rows=db.prepare(`SELECT h.scope,h.role,h.model,h.node,h.kind,h.difficulty,h.simulated,h.state,h.outcome,h.actual_tokens,h.actual_cents,
-    h.spent_ms,h.requested_at,h.task,r.previous_id,v.decision,st.reason AS stale
-    FROM capacity_holds h LEFT JOIN runs r ON r.id=h.work LEFT JOIN reviews v ON v.run_id=r.id
-    LEFT JOIN stale_runs st ON st.run_id=r.id WHERE `+where.join(' AND ')+' ORDER BY h.requested_at').all(...args);
+    h.spent_ms,h.requested_at,r.previous_id,v.decision,st.reason AS stale,ap.action,ap.status applied,ap.settled_note,
+    json_extract(e.detail,'$.outcome') code,ca.round,cs.parent
+    FROM capacity_holds h LEFT JOIN runs r ON r.id=h.work AND r.owner=h.owner AND h.kind IN ('execution','remote')
+    LEFT JOIN artifacts a ON a.run_id=r.id LEFT JOIN reviews v ON v.run_id=r.id AND v.artifact_version=a.version
+    LEFT JOIN applications ap ON ap.review_id=v.id LEFT JOIN changesets cs ON cs.id=r.id
+    LEFT JOIN cycle_attempts ca ON ca.run_id=r.id LEFT JOIN quota_events e ON e.seq=h.settle_seq AND e.ref=h.id
+    LEFT JOIN stale_runs st ON st.run_id=r.id WHERE `+where.join(' AND ')+' ORDER BY h.requested_at,h.id').iterate(...args);
   const bins=new Map();
   for(const r of rows){
     const bucket=stable([r[group],r.simulated]);
     if(!bins.has(bucket))bins.set(bucket,{name:r[group],simulated:!!r.simulated,samples:0,held:0,released:0,succeeded:0,failed:0,cancelled:0,
-      accepted:0,rejected:0,firstReview:0,firstPass:0,rework:0,spentMs:0,knownCents:0,unknownCents:0,knownTokens:0,unknownTokens:0});
+      accepted:0,rejected:0,firstReview:0,firstPass:0,rework:0,spentMs:0,knownCents:0,unknownCents:0,knownTokens:0,unknownTokens:0,
+      faults:{},progressOnly:0,pendingReview:0,recheck:0,writeConflict:0,completed:0});
     const b=bins.get(bucket);
     if(r.state!=='settled'){b[r.state]++;continue;}
     b.samples++;b[r.outcome]++;b.spentMs+=r.spent_ms;
+    if(r.outcome==='failed'){
+      const code=require('./evaluation.cjs').failure(r.code);
+      b.faults[code]=(b.faults[code]||0)+1;
+    }
     if(r.actual_tokens===null)b.unknownTokens++;else b.knownTokens+=r.actual_tokens;
     if(r.actual_cents===null)b.unknownCents++;else b.knownCents+=r.actual_cents;
-    if(r.previous_id)b.rework++;
-    if(r.stale||!['accepted','rejected'].includes(r.decision))continue;
+    const repeat=!!(r.previous_id||r.parent||r.round>1);
+    if(repeat)b.rework++;
+    if(r.stale||r.settled_note||r.decision==='needs_recheck'){b.recheck++;continue;}
+    if(r.decision==='pending'){b.pendingReview++;continue;}
+    if(!['accepted','rejected'].includes(r.decision))continue;
     b[r.decision]++;
-    if(!r.previous_id){b.firstReview++;if(r.decision==='accepted')b.firstPass++;}
+    if(['failed','conflict'].includes(r.applied))b.writeConflict++;
+    if(r.action==='progress'){b.progressOnly++;continue;}
+    if(r.action==='complete'&&r.applied==='applied')b.completed++;
+    if(!repeat){b.firstReview++;if(r.decision==='accepted'&&r.action==='complete')b.firstPass++;}
   }
   const ratio=(n,d)=>d?Number((n/d).toFixed(4)):null;
   return {group,from,to,items:[...bins.values()].map(b=>({...b,rate:ratio(b.succeeded,b.samples),firstRate:ratio(b.firstPass,b.firstReview),
@@ -337,9 +357,11 @@ function route(req,path){
   if(method==='GET'){
     if(path==='/capacity')return view(req,key);
     if(path==='/capacity/stats')return stats(store.db,actor,key,fields);
+    if(path==='/capacity/export-preview')return require('./evaluation.cjs').preview(req,key,fields);
   }else{
     if(path==='/capacity/rules')return policies(req,key);
     if(path==='/capacity/sample')return sample(req,key);
+    if(path==='/capacity/export')return require('./evaluation.cjs').exportFile(req,key);
   }
   reject(404,'CAPACITY','无此额度操作。');
 }

@@ -103,6 +103,9 @@ function diffText(from,to,changes){
     return {name,line:i+1,binary:false,old:old.slice(0,4000),next:text.slice(0,4000),truncated:old.length>4000||text.length>4000};
   });
 }
+function requiresReview(name){
+  return /(^|\/)(?:api|contracts?|migrations?|schema|interfaces?|public|protocols?|dependencies|db|package(-lock)?\.json|requirements\.txt|go\.mod|Cargo\.toml)(?:[./_-]|$)|\.(?:sql|proto|graphql|idl)$/i.test(name);
+}
 function freeze(store,key,row){
   const {s,cfg}=store.engine.authorized(key,row.source_id,'propose');
   const v=files.paths(store,row.id);
@@ -122,7 +125,7 @@ function freeze(store,key,row){
   files.clone(v.work,v.sealed,manifest);
   files.checkSame(manifest,files.manifest(v.sealed,s));
   const gitData=row.branch?git.commit(cfg,s,v.work,row.branch,row.base,names,v.sealed):null;
-  const sensitive=names.filter(x=>/(^|\/)(?:api|contracts?|migrations?|schema|interfaces?|public|protocols?|dependencies|db|package(-lock)?\.json|requirements\.txt|go\.mod|Cargo\.toml)(?:[./_-]|$)|\.(?:sql|proto|graphql|idl)$/i.test(x));
+  const sensitive=names.filter(requiresReview);
   const snapshot={manifest,changed,patch,git:gitData,sensitive,base:row.base.digest};
   return {...snapshot,digest:hash(stable(snapshot))};
 }
@@ -368,4 +371,4 @@ function stageLocal(store,job,box){
   for(const name of row.paths)files.stage(v.work,name,files.read(box.work,name));
   return freeze(store,job.key,row);
 }
-module.exports={route,change,show,log,current,verify,insert,prepare,activeRow,capture,stageLocal,recover,diffText};
+module.exports={route,change,show,log,current,verify,insert,prepare,activeRow,capture,stageLocal,recover,diffText,requiresReview};

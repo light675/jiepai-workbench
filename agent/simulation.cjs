@@ -118,11 +118,15 @@ function control(req) {
   const key=scope(actor,body),mode=choice(body.mode,['open','paused','stopped']);
   return store.write(()=>{
     const before=controlMode(db,key);
+    if(mode==='open'&&db.prepare("SELECT 1 FROM project_guards WHERE owner=? AND source=? AND mode='stopped'").get(actor.owner,actor.source))
+      reject(409,'EMERGENCY','全局派发已停止。请先在「控制与席位」核实并解除全局限制，再单独恢复项目。');
     if(before==='stopped' && mode==='paused')reject(409,'STOPPED','恢复前请先核对紧急停止。');
     const now=Date.now();
     db.prepare('INSERT INTO controls(scope,mode,changed_at,actor) VALUES(?,?,?,?) ON CONFLICT(scope) DO UPDATE SET mode=excluded.mode,changed_at=excluded.changed_at,actor=excluded.actor')
       .run(key,mode,now,actor.owner);
     if(mode!=='open')store.reviewer?.cancel(key);
+    if(mode==='stopped'&&store.automation)require('./automation-policy.cjs').freeze(store,key,'项目已紧急停止。',actor);
+    if(mode==='stopped')store.notices?.freeze(key,'项目已紧急停止。');
     if(mode==='stopped')require('./cycles.cjs').interrupt(store,key,'项目已紧急停止，保留全部轮次，不自动恢复。');
     const items=db.prepare(joined+` WHERE r.owner=? AND b.source=? AND b.instance=? AND b.generation=? AND b.project_id=? AND r.status IN `+liveStatus)
       .all(actor.owner,actor.source,body.instance,body.generation,body.projectId);

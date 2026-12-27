@@ -23,7 +23,8 @@ function provision(dir,origin,cert,name){
 }
 function readOptions(file){
   const cfg=JSON.parse(privateFile(path.resolve(file),true));
-  object(cfg,['origin','ca','name','keys','state','expires','parallel','roots','adapters','terminal','reconnect','limits']);
+  object(cfg,['origin','ca','name','keys','state','expires','parallel','roots','adapters','terminal','reconnect','limits','telemetry']);
+  ensure(cfg.telemetry===undefined||typeof cfg.telemetry==='boolean');
   ensure(new URL(cfg.origin).origin===cfg.origin&&new URL(cfg.origin).protocol==='https:');
   W.label(cfg.name);integer(cfg.expires);integer(cfg.parallel,1,12);
   ensure(typeof cfg.reconnect==='boolean');

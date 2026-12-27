@@ -241,7 +241,8 @@ const AgentSpace=(()=>{
     if(!storedValue)reasons.push('未保存的示例无法派发，请先点击工作空间顶部「保存当前示例」。');
     if(storageWarning)reasons.push(storageWarning);
     if(!m.health?.capabilities.simulate || m.issue)reasons.push(m.issue||m.health?.reason||'未开启模拟执行。请启用 JIEPAI_SIMULATE 后重新启动。');
-    if(m.control!=='open')reasons.push('请先恢复项目派发。');
+    if(m.cooperation?.global==='stopped')reasons.push('请先在「控制与席位」核对全局停止');
+    else if(m.control!=='open')reasons.push('请先恢复项目派发。');
     const form=formShell('委派预览 · 模拟','ag-dispatch',
       (m.health?.configured?.real?'<button type="button" class="ag-btn" id="ag-use-local">转到本机 CLI · 单独核对授权</button>':'')+
       (reasons.length?'<div class="ag-warning" role="alert">'+esc(reasons.join('。'))+'</div>':'')+previewScope(p)+
@@ -352,10 +353,11 @@ const AgentSpace=(()=>{
         if(id!=='chat' && m.panel==='list')m.panel='closed';
         if(id==='chat' && m.panel==='closed'){m.panel='list';m.forcePanel=false;}
         break;
+      case 'reset-read':m.resetRead=true;paint(m);return;
       case 'team':
         if(!m.sample)return perform(m,()=>AgentTeam.open(m,id,work=>perform(m,work)));
         return;
-      case 'coop':case 'ask':case 'attachment':case 'change':case 'nodeJob':
+      case 'coop':case 'ask':case 'attachment':case 'change':case 'nodeJob':case 'breakdownAsk':case 'breakdownNew':
         if(m.sample)return;
         return perform(m,()=>AgentCollab.open(m,action==='coop'?id:action,action==='coop'?'':id,
           {valid:()=>current===m&&view==='agent',paint:()=>paint(m,true),go:(a,k)=>handle(m,a,k),perform:fn=>perform(m,fn)}));
@@ -419,7 +421,7 @@ const AgentSpace=(()=>{
         api('/controls',{...m.scope,mode:'stopped'}).then(result=>{
           if(current!==m)return;
           m.control=result.mode;
-          m.notice='项目已停止派发，已取消 '+result.stopped+' 项模拟运行。'+(result.pending?'仍在等待 '+result.pending+' 项确认。':'');
+          m.notice='';
           paint(m);pull(m);
         }).catch(error=>showError(m,error));
         return;

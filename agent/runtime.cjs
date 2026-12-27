@@ -58,9 +58,13 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     if(!store)return;
     if(manualClock)store.testClock=now;
     tick(store,flags,now);
+    store.automation?.pulse({store,local,calls,flags},now);
     require('./queue.cjs').pulse({store,local,calls,flags},now);
-    require('./cycles.cjs').pulse({store,local,calls,flags},now);
+    store.candidateTests?.begin();
+    try{require('./cycles.cjs').pulse({store,local,calls,flags},now);}
+    finally{store.candidateTests?.end();}
     store.remoteJobs?.pulse(now);
+    store.notices?.pulse(now,manualClock);
     store.lastPulse=now;
     if(now-lastCheckpoint>=30000){
       require('./checkpoints.cjs').periodic(store,now);
@@ -71,6 +75,14 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     if(!flags.enabled || store)return;
     try {
       store=open({dir});
+      if(store.version>=10){
+        store.candidateTests=require('./candidate-check.cjs').create();
+        store.automation=require('./rule-scheduler.cjs').create(store,env,manualClock);
+        if(!flags.simulate&&env.JIEPAI_NOTICES!=='0')
+          store.oracle=require('./oracle-bot.cjs').open(env.JIEPAI_ORACLE_CONFIG,store.folder);
+        store.notices=require('./notifications.cjs').create(store,env);
+        store.restored=require('./recovery-fence.cjs').apply(store);
+      }
       require('./coordinator.cjs').recover(store);
       store.engine=require('./engineering.cjs').createEngineering(store,env.JIEPAI_ENGINE_CONFIG);
       store.apiShapes=require('./api-shapes.cjs').create(store,env);
@@ -99,7 +111,8 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     }
   }
   function health(){
-    return {ready:!!store,version:store?.version??null,configured:flags,...hub?{hub:true}:{},...env.JIEPAI_ENGINE_CONFIG?{engineering:true}:{},
+    return {ready:!!store,version:store?.version??null,configured:flags,...store?.restored?{accessReset:true}:{},
+      ...hub?{hub:true}:{},...env.JIEPAI_ENGINE_CONFIG?{engineering:true}:{},
       capabilities:{simulate:!!store && flags.simulate,real:!!store&&!!local?.enabled()},code:errorCode??null,reason:messages[errorCode]||''};
   }
   function authorize(req,origin) {
@@ -137,7 +150,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     if(hub&&req.url==='/hub/console/v1')return store.terminals.upgrade(req,socket,head,hub.session(req));
     stream.upgrade(req,socket,head,hub?.origin);
   }
-  const close=()=>{ clearInterval(timer);disconnect();store?.terminals?.close();store?.network?.close();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.close();store=null; };
+  const close=()=>{ clearInterval(timer);disconnect();store?.candidateTests?.close();store?.notices?.close();store?.terminals?.close();store?.network?.close();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.automation?.close();store?.close();store=null; };
   const monitor=()=>store?require('./supervision.cjs').summary(store):null;
   return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,monitor,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))

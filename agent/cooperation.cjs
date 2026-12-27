@@ -16,8 +16,13 @@ function stopAll(req){
   const keys=new Set();
   if(mode==='stopped'){
     store.write(()=>{
+      if(store.notices)for(const row of db.prepare('SELECT DISTINCT scope FROM notice_targets WHERE owner=? AND source=? AND enabled=1').all(actor.owner,actor.source))
+        store.notices.freeze(row.scope,'全局已紧急停止。');
       const rows=db.prepare("SELECT scope FROM hosted_projects WHERE owner=? AND source=? AND status='active'").all(actor.owner,actor.source);
-      for(const {scope:key} of rows)require('./cycles.cjs').interrupt(store,key,'全局紧急停止，保留全部轮次，不自动恢复。');
+      for(const {scope:key} of rows){
+        if(store.automation)require('./automation-policy.cjs').freeze(store,key,'全局已紧急停止。',actor);
+        require('./cycles.cjs').interrupt(store,key,'全局紧急停止，保留全部轮次，不自动恢复。');
+      }
     });
     const rows=db.prepare('SELECT DISTINCT owner,source,instance,generation,project_id FROM bindings WHERE owner=? AND source=?').all(actor.owner,actor.source);
     for(const x of rows){

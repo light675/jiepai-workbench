@@ -12,6 +12,8 @@ V8 增加[项目托管与自主迭代](docs/项目托管与自主迭代.md)、�
 
 V9 提供可单独启动的 [HTTPS 主控与多设备协作](docs/部署与设备管理.md)。按项目批准工作区与工具，可用 Windows 和 Ubuntu 设备处理同一项目，一份账号额度只计一次。普通配对不开放 SSH。交互式终端、受限文件通道和 Agent 临时请求均须另行授权。
 
+V10 提供 [Windows x64 启动与备份指南](开始使用.md)、[自动化与通知](docs/自动化与通知.md)、[ZTransfer 演示与验收矩阵](docs/验收与演示.md)和[第三方许可与评测](docs/第三方声明与评测.md)。可把目标整理成一组待确认任务，查看独立测试、审计与交付记录，下载签收摘要。在本机 Git 上，适用范围很窄的逐文件预授权须由用户另行确认。自动化和真实通知均需要显式授权。
+
 ![日间模式下的项目概览，展示进度曲线、月历和待办任务](docs/overview.png)
 
 <details>
@@ -22,6 +24,8 @@ V9 提供可单独启动的 [HTTPS 主控与多设备协作](docs/部署与设�
 </details>
 
 ## 快速启动
+
+Windows x64 启动包解压后双击 `Start-Jiepai-Agent.cmd`。源码版在新副本运行 `npm.cmd ci --ignore-scripts --omit=dev` 后，执行 `node agent/desktop.cjs --web`。协作端口默认为 17642，演练专用入口 `Start-Jiepai-Demo.cmd` 使用 17643。它们和原个人版分别保存项目。以下 `npm start` 保留原个人版行为。
 
 建议使用 Node.js 24。下载或克隆仓库后，在仓库根目录运行以下命令。个人模式只用 Node.js 内置模块，无需构建前端。
 

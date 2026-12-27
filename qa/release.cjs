@@ -4,9 +4,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const root=path.resolve(__dirname,'..');
-const manifest=['docs/部署与设备管理.md','docs/node.example.json','docs/terminal.example.json','docs/tunnel.example.json','docs/gate.example.json','docs/xterm-LICENSE.txt','docs/授权接口分析.md','docs/项目托管与自主迭代.md','docs/工程交付.md','docs/engineering.example.json','docs/知识与交接.md','docs/ws-LICENSE.txt','LICENSE','README.md','docs/运行与恢复.md','docs/开发记录.md','docs/execution.example.json','docs/overview.png','docs/tree.png','Start-Jiepai-Edge.ps1','package.json','package-lock.json','edge-server.cjs','ai-service.cjs',
+const manifest=['开始使用.md','docs/自动化与通知.md','docs/验收与演示.md','docs/ZTransfer-示例.json','docs/ZTransfer/断线测试.cjs','docs/ZTransfer/起点/src/server.cfg','docs/ZTransfer/起点/src/client.cfg','docs/ZTransfer/起点/protocol.md','docs/ZTransfer/起点/recovery.md','Start-Jiepai-Agent.cmd','Start-Jiepai-Demo.cmd','Start-Jiepai-Web.cmd','docs/第三方声明与评测.md','docs/部署与设备管理.md','docs/node.example.json','docs/terminal.example.json','docs/tunnel.example.json','docs/gate.example.json','docs/xterm-LICENSE.txt','docs/授权接口分析.md','docs/项目托管与自主迭代.md','docs/工程交付.md','docs/engineering.example.json','docs/知识与交接.md','docs/ws-LICENSE.txt','LICENSE','README.md','docs/运行与恢复.md','docs/开发记录.md','docs/execution.example.json','docs/overview.png','docs/tree.png','Start-Jiepai-Edge.ps1','package.json','package-lock.json','edge-server.cjs','ai-service.cjs',
   ...['index.html','app.js','data.js','dates.js','planner.js','planner.css','roles.css','roles.js','style.css','tree.css','tree.js',
-    'project-access.js','agent-client.js','agent-workflow.js','agent-demo.js','agent-roster.js','agent-view.js','agent-team.js','agent-local.js','agent-stream.js','agent-queue.js','agent-discussion.js','agent-meet.js','agent-collab.js','collaboration.css','agent-knowledge.js','agent-handover.js','knowledge.css','agent-engineering.js','agent-approval.js','engineering.css','agent-hosting.js','hosting.css','agent-capacity.js','agent-supervision.js','agent-cycles.js','agent-api-shapes.js','agent-nodes.js','agent-remote-tasks.js','agent-terminals.js','nodes.css','agent-space.js','agent.css'].map(f=>'dist/'+f),
+    'project-access.js','agent-client.js','agent-workflow.js','agent-demo.js','agent-roster.js','agent-view.js','agent-team.js','agent-local.js','agent-stream.js','agent-queue.js','agent-discussion.js','agent-meet.js','agent-collab.js','collaboration.css','agent-knowledge.js','agent-handover.js','knowledge.css','agent-engineering.js','agent-approval.js','engineering.css','agent-hosting.js','hosting.css','agent-capacity.js','agent-supervision.js','agent-cycles.js','agent-api-shapes.js','agent-nodes.js','agent-remote-tasks.js','agent-terminals.js','nodes.css','agent-planner.js','agent-rules.js','automation.css','agent-notifications.js','agent-breakdown.js','agent-receipt.js','agent-space.js','agent.css'].map(f=>'dist/'+f),
   ...['runtime.cjs','contracts.cts','database.cjs','maintenance.cjs','bindings.cjs','migrations/001-runtime.sql','migrations/002-simulation.sql',
     'migrations/003-teams.sql','teams.cjs','resource-policy.cjs',
     'cli.cjs','managed-process.cjs','permit.cjs','workbox.cjs','local-policy.cjs','local-runs.cjs','migrations/004-execution.sql',
@@ -26,6 +26,15 @@ const manifest=['docs/部署与设备管理.md','docs/node.example.json','docs/t
     'console.js','console.html',
     'remote-probes.cjs',
     'node-setup.cjs',
+    'schedule.cjs','migrations/010-automation.sql',
+    'automation-policy.cjs','device-power.cjs','project-signals.cjs','rule-language.cjs','rule-evidence.cjs','rule-model.cjs','rule-scheduler.cjs',
+    'recovery-fence.cjs','notice-content.cjs','notice-contract.cts','notice-simulator.cjs','notice-routes.cjs','notice-outbox.cjs','notice-delivery.cjs','notifications.cjs',
+    'evaluation.cjs',
+    'desktop.cjs','integrity.cjs',
+    'breakdowns.cjs',
+    'delivery-proof.cjs',
+    'oracle-remote.cjs','oracle-ssh.cjs','oracle-bot.cjs',
+    'bounded-delivery.cjs','verified-merge.cjs','candidate-check.cjs',
     'routes.cjs','simulation.cjs','records.cjs','reviews.cjs'].map(f=>'agent/'+f)];
 function verify(){
   for (const dir of ['dist','agent']) {

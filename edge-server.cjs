@@ -9,8 +9,8 @@ const port = Number(process.env.JIEPAI_PORT || 17641);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('JIEPAI_PORT 端口无效');
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
-  ...['style', 'tree', 'roles', 'planner','collaboration','knowledge','engineering','hosting','nodes','agent'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
-  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-local','agent-stream','agent-queue','agent-discussion','agent-meet','agent-collab','agent-knowledge','agent-handover','agent-engineering','agent-approval','agent-hosting','agent-capacity','agent-supervision','agent-cycles','agent-api-shapes','agent-nodes','agent-remote-tasks','agent-terminals','agent-space',
+  ...['style', 'tree', 'roles', 'planner','collaboration','knowledge','engineering','hosting','nodes','automation','agent'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
+  ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-local','agent-stream','agent-queue','agent-discussion','agent-meet','agent-collab','agent-knowledge','agent-handover','agent-engineering','agent-approval','agent-hosting','agent-capacity','agent-supervision','agent-cycles','agent-api-shapes','agent-nodes','agent-remote-tasks','agent-terminals','agent-planner','agent-rules','agent-notifications','agent-breakdown','agent-receipt','agent-space',
     'tree','roles','dates','app','planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
 ]);
 

@@ -1,0 +1,67 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {lab}=require('../../qa/ui-agent.cjs'),{workspace}=require('../../qa/ztransfer.cjs');
+const {screen,panel}=require('../../qa/host-ui.cjs');
+const {until}=require('../../qa/lab.cjs');
+const active=p=>p.evaluate(()=>document.activeElement?.dataset.tab||document.activeElement?.type);
+test('V10 · 协作导航可用别名搜索，回车和方向键不触发表单提交',async t=>{
+  const app=await lab(t,{manualClock:true}),p=await app.tab('agent',workspace());
+  await panel(p,'plan');
+  const form=p.locator('#ag-coop'),nav=form.locator('.co-nav'),search=nav.getByRole('searchbox'),visible=nav.locator('button:visible');
+  assert.equal(await nav.getByRole('group').count(),6);
+  assert.equal(await visible.count(),23);
+  const requests=[];
+  p.on('request',r=>{if(r.method()==='POST')requests.push(new URL(r.url()).pathname);});
+  await search.fill('QQ');
+  await search.press('Control+Enter');
+  await screen(p,'plan');
+  assert.equal(await visible.count(),1);
+  await search.press('Escape');
+  assert.equal(await search.inputValue(),'');
+  assert.equal(await visible.count(),23);
+  await search.fill('XYZ123');
+  await search.press('Enter');
+  assert.ok(await nav.locator('.co-no-match').isVisible());
+  await search.fill('工程与验收');
+  await search.press('Enter');
+  assert.equal(await active(p),'sources');
+  await p.keyboard.press('End');assert.equal(await active(p),'shapes');
+  await p.keyboard.press('Home');assert.equal(await active(p),'sources');
+  await p.keyboard.press('ArrowUp');assert.equal(await active(p),'search');
+  await search.press('ArrowUp');assert.equal(await active(p),'shapes');
+  await p.keyboard.press('Escape');assert.equal(await active(p),'search');
+  assert.deepEqual(requests,[]);
+  for(const [label,key] of [['git','sources'],['成本','capacity'],['审计','engineering'],['qq 消息','notifications'],['SSH','nodes']]){
+    await search.fill(label);
+    assert.equal(await visible.count(),1);
+    await search.press('Enter');await screen(p,key);
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await nav.locator('[aria-pressed=true]').getAttribute('data-tab'),key);
+  }
+});
+test('V10 · 横排菜单保持当前项可见，同一布局缩小时仍能定位，退出窄屏恢复所有功能',async t=>{
+  const app=await lab(t,{manualClock:true}),p=await app.tab('agent',workspace());
+  await panel(p,'nodes');
+  const nav=p.locator('#ag-coop .co-nav'),search=nav.getByRole('searchbox');
+  await search.fill('qq');
+  await p.setViewportSize({width:375,height:710});
+  await until(p,()=>document.querySelector('.co-nav input').value==='');
+  assert.equal(await nav.locator('button:visible').count(),23);
+  const link=nav.locator('[aria-pressed=true]');
+  const visible=()=>{
+    const box=document.querySelector('.co-links').getBoundingClientRect(),sel=document.querySelector('.co-nav [aria-pressed=true]').getBoundingClientRect();
+    return sel.left>=box.left-1&&sel.right<=box.right+1&&sel.top>=box.top-1&&sel.bottom<=box.bottom+1;
+  };
+  await until(p,visible);
+  await p.setViewportSize({width:320,height:568});
+  await until(p,visible);
+  await link.focus();await p.keyboard.press('End');assert.equal(await active(p),'access');
+  await p.keyboard.press('ArrowRight');assert.equal(await active(p),'queue');
+  await p.keyboard.press('ArrowLeft');assert.equal(await active(p),'access');
+  await p.setViewportSize({width:1024,height:720});
+  await search.waitFor();assert.equal(await search.inputValue(),'');
+  await until(p,visible);
+  await p.setViewportSize({width:768,height:530});
+  await until(p,visible);
+  assert.equal(await nav.locator('button:visible').count(),23);
+});

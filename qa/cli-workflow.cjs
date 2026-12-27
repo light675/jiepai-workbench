@@ -24,8 +24,8 @@ async function register({call,origin},f,channel='codex',s=scope()){
   const resource=policy.resources.find(x=>x.channel===channel);
   const model=f.config.models.find(m=>m.name===resource.model);
   const probe=()=>call('/execution/probe',{...s,resource:resource.id});
-  const input={...delegation(origin,ready()),...s,goal:channel==='codex'?'请指出源文件中函数名、当前返回值和所在行，解释调用结果。只读。':
-    '将 maxAttempts 的返回值从一改为三，只改返回语句，用最短唯一原文定位替换。',acceptance:channel==='codex'?['定位函数与实际返回语句']:['上限为三，原接口不变']};
+  const input={...delegation(origin,ready()),...s,goal:resource.mode==='read'?'请指出源文件中函数名、当前返回值和所在行，解释调用结果。只读。':
+    '将 maxAttempts 的返回值从一改为三，只改返回语句，用最短唯一原文定位替换。',acceptance:resource.mode==='read'?['定位函数与实际返回语句']:['上限为三，原接口不变']};
   const b=await call('/bindings',input);
   function fields(check){
     return {resource:resource.id,bindingId:b.bindingId,expectedRevision:b.revision,model:model.id,teamRevision:base.revision,member:f.writer.id,checkId:check.id};

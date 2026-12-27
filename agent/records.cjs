@@ -71,6 +71,7 @@ function event(db,id,type,data={},at=Date.now()) {
   const b=db.prepare('SELECT b.* FROM bindings b JOIN runs r ON r.binding_id=b.id WHERE r.id=?').get(id);
   require('./stream.cjs').push(db,scope(b,scopeOf(b)),'run',id,{eventId,type},at);
   require('./checkpoints.cjs').event(db,id,type,at);
+  require('./project-signals.cjs').observe(db,scope(b,scopeOf(b)),'run.'+type,id,eventId,at);
   return result.lastInsertRowid;
 }
 function events(req) {

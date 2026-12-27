@@ -8,6 +8,7 @@ function journal(db,key,kind,ref,actor,data={},at=Date.now()){
   const seq=db.prepare('INSERT INTO project_journal(id,scope,kind,ref,actor,data,at) VALUES(?,?,?,?,?,?,?)')
     .run(id,key,kind,ref,by,stable(data),at).lastInsertRowid;
   push(db,key,'journal',id,{seq,kind,ref},at);
+  require('./project-signals.cjs').observe(db,key,kind,ref,id,at,data);
   return {id,seq,kind,ref,at};
 }
 function sub(req,body){

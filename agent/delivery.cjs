@@ -148,6 +148,7 @@ function commit(req,key,f){
   if(store.engine.authorized(key,plan.source,plan.action).cfg.digest!==cfg.digest)
     reject(403,'GRANT','节点授权发生变化。');
   store.write(()=>{
+    req.guardDelivery?.(plan);
     db.prepare(`INSERT INTO delivery_intents(id,scope,request_id,fingerprint,source_id,change_id,action,previous,status,plan,reason,at)
       VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?)`).run(id,key,request,fingerprint,plan.source,plan.id,plan.action,plan.prior,stable(plan),reason,Date.now());
   });

@@ -5,10 +5,11 @@ const {execFileSync}=require('node:child_process');
 const {hash,openDatabase}=require('../agent/database.cjs');
 const {safeText}=require('../agent/workbox.cjs');
 const {issue}=require('../agent/permit.cjs');
-const {env,tmp,start}=require('./lab.cjs');
+const {env,tmp,start,clean}=require('./lab.cjs');
 const {seed,teamFor,file,codeText}=require('./real-lab.cjs');
 const {register,wait}=require('./cli-workflow.cjs');
-async function verifyReal({channel,exe,model,endpoint='',output,timeoutSec=180}){
+async function verifyReal({channel,exe,model,endpoint='',output,timeoutSec=180,suggestPatch=false}){
+  assert.ok(!suggestPatch||(channel==='codex'&&!endpoint));
   const report={channel,requested:model,stage:'preflight',os:process.platform,arch:process.arch,node:process.versions.node,
     time:new Date().toISOString(),mode:'synthetic-only',verified:false};
   const dir=tmp(),root=path.join(dir,'synthetic'),storage=path.join(dir,'runtime'),grant=path.join(dir,'one-use.json');
@@ -25,9 +26,9 @@ async function verifyReal({channel,exe,model,endpoint='',output,timeoutSec=180})
     seed(root);
     git('init','--quiet','-b','main');git('add','--',file);git('commit','--quiet','-m','Synthetic retry policy');
     report.repository={commit:git('rev-parse','HEAD'),before:hash(fs.readFileSync(path.join(root,file))),gitClean:git('status','--porcelain')===''};
-    const readOnly=channel==='codex';
+    const readOnly=channel==='codex'&&!suggestPatch;
     const resource={id:channel,channel,mode:readOnly?'read':'patch',exe,model,endpoint,
-      provider:readOnly?'OpenAI':'本机',alias:'合成验收',terms:readOnly?'subscription':model.startsWith('ollama/')?'local':'free',timeoutSec};
+      provider:channel==='codex'?'OpenAI':'本机',alias:'合成验收',terms:channel==='codex'?'subscription':model.startsWith('ollama/')?'local':'free',timeoutSec};
     const issued=issue({label:'节拍独立合成仓库',root,files:[file],write:readOnly?[]:[file],resources:[resource]},25);
     code=issued.code;policy=issued.permit;
     fs.writeFileSync(grant,JSON.stringify(policy),{flag:'wx',mode:0o600});
@@ -111,6 +112,10 @@ async function verifyReal({channel,exe,model,endpoint='',output,timeoutSec=180})
       Object.assign(report.repository,{after,unchanged:clean&&after===report.repository.before});
       if(!report.repository.unchanged)report.verified=false;
     }
+    if(report.verified){
+      clean(dir);
+      report.cleaned=!fs.existsSync(dir);
+    }
     report.finished=new Date().toISOString();
     const body=JSON.stringify(report,null,2);
     if(code&&body.includes(code))throw Error('refusing unsafe evidence');
@@ -123,9 +128,10 @@ async function verifyReal({channel,exe,model,endpoint='',output,timeoutSec=180})
   return report;
 }
 if(require.main===module){
-  const [confirm,channel,exe,model,output,endpoint='']=process.argv.slice(2);
-  if(confirm!=='--authorized-synthetic-only'||!['codex','opencode'].includes(channel)||!path.isAbsolute(exe)||!path.isAbsolute(output)||!process.env.JIEPAI_QA_ROOT)
+  const [confirm,channel,exe,model,output,option='',...rest]=process.argv.slice(2);
+  const suggestPatch=channel==='codex'&&option==='--suggest-patch',endpoint=suggestPatch?'':option;
+  if(rest.length||(channel==='codex'&&endpoint)||confirm!=='--authorized-synthetic-only'||!['codex','opencode'].includes(channel)||!path.isAbsolute(exe)||!path.isAbsolute(output)||!process.env.JIEPAI_QA_ROOT)
     throw Error('此测试需要明确允许执行合成样例，并指定隔离根目录、可执行文件、目标模型和新的证据文件。');
-  verifyReal({channel,exe,model,endpoint,output}).catch(e=>{console.error('verification failed',e.code||e.reason||'local check');process.exitCode=1;});
+  verifyReal({channel,exe,model,endpoint,output,suggestPatch}).catch(e=>{console.error('verification failed',e.code||e.reason||'local check');process.exitCode=1;});
 }
 module.exports={verifyReal};

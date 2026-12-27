@@ -42,7 +42,8 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   const closed=new Promise(resolve=>{done=resolve;});
   const find=id=>db.prepare('SELECT * FROM jobs WHERE id=?').get(id);
   const busy=()=>db.prepare("SELECT id,state,pid,seq,expires,changed FROM jobs WHERE state IN ('preparing','running','stopping','uncertain')").all();
-  const snapshot=()=>({running:busy().map(({id,state,pid,seq})=>({id,state,pid,seq})),terminal:terminalDriver?.state()||'disabled'});
+  const monitorPower=require('./device-power.cjs').start(cfg.telemetry===true);
+  const snapshot=()=>({running:busy().map(({id,state,pid,seq})=>({id,state,pid,seq})),terminal:terminalDriver?.state()||'disabled',power:monitorPower.read()});
   const can=()=>{try{return !ending&&check();}catch{return false;}};
   function notify(id){
     if(!client||ending||!db.isOpen)return;
@@ -184,7 +185,7 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   const timer=setInterval(monitor,500).unref();
   function close(){
     if(ending)return closed;
-    ending=true;clearInterval(timer);client=null;terminalDriver?.close();
+    ending=true;clearInterval(timer);client=null;terminalDriver?.close();monitorPower.close();
     for(const x of busy())stop(x.id,'SHUTDOWN');
     finish();return closed;
   }

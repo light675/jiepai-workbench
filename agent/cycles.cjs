@@ -41,6 +41,13 @@ function effects(req,c,f){
       impact.runState=r?.status||null;impact.artifact=r?.artifact_digest||null;
       impact.notice=action==='associate'?'核对已结束的原执行并交给当前调度代次。保留原始交付，不会重新发起。':
         '重新绑定当前任务内容，沿用全部原验收标准及授权范围。已有尝试仍计入上限。';
+      const item=c.spec.items.find(x=>x.id===s.task);
+      if(action==='recheck'&&item?.delivery){
+        const renewal=require('./bounded-delivery.cjs').renewal(req,c,s,item,impact,t);
+        if(renewal)impact.renewal=renewal;
+        impact.notice=renewal?'仅进度记录发生改变，任务还未执行。原预授权默认停用，可单独核对后再次授权本项。':
+          '重新排期后停用本项自动合并，保留原验收依据，工程交付需人工核对。';
+      }
     }
   }
   return {impact,proof:C.digest([c.key,c.id,c.h.revision,impact])};
@@ -69,7 +76,10 @@ function adjust(req,c,f,after){
     item.priority=f.priority;
   }else if(f.action==='instruction'){
     const data=D.addDirective(db,c.key,c.actor,c.s,{from:'user',taskId:f.taskId,source:c.id,text:f.instruction,kind:'user',status:'active'});
-    for(const x of c.data.steps.filter(s=>data.affected.includes(s.task)))P.held(x,'收到新指令，等待核对。');
+    for(const x of c.data.steps.filter(s=>data.affected.includes(s.task))){
+      if(c.spec.items.find(t=>t.id===x.task)?.delivery)x.manualReview=true;
+      P.held(x,'收到新指令，等待核对。');
+    }
     c.data.phase=Math.min(c.data.phase,step.phase);
     c.data.activeGate=null;
     if(c.data.status!=='paused')c.data.status='running';
@@ -98,6 +108,10 @@ function adjust(req,c,f,after){
       E.record({...req,leadTicket:ticket},c,step,item,r,{pass:false,hold:true,status:r.status,reason:'用户核对后重新排期',score:0,checks:[],decisions:[],
         run:r.id,version:r.version,artifact:r.artifact_digest},req.store.testClock??Date.now());
     }
+    if(f.renewalProof!==undefined){
+      ensure(impact.renewal&&f.renewalProof===impact.renewal.proof,'更新后的授权范围、文件或测试需重新核对。');
+      impact.renewed=true;
+    }else if(item.delivery)step.manualReview=true;
     item.original=impact.content;item.basis=impact.basis;step.hold=false;step.status='queued';
     step.reason='已复核，保留原条件重新排期。';step.retryAt=0;step.stalled=0;step.started=Date.now();step.switched=[];
     c.data.phase=Math.min(step.phase,c.data.phase);
@@ -112,6 +126,8 @@ function verifyGate(req,c,f,final){
   if(!c.data.activeGate||f.gate!==c.data.activeGate)reject(409,'STALE_GATE','请先查看当前阶段的证据。');
   const saved=db.prepare('SELECT * FROM cycle_gates WHERE id=? AND cycle_id=?').get(uuid(f.gate),c.id);
   const report=E.report(req,c,c.data.phase,final),old=C.unpack(saved.report,saved.digest);
+  if(C.digest(old.sources||[])!==C.digest(report.sources))
+    reject(409,'STALE_GATE','工程交付链已变化，请重新核验并查看最新依据。');
   if(C.digest(old.items)!==C.digest(report.items)||old.goal!==report.goal||old.limits!==report.limits||
     old.projectDigest!==report.projectDigest||old.hostRevision!==report.hostRevision||old.criteria!==report.criteria)
     reject(409,'STALE_GATE','任务、主本或验收依据已经改变，须重新核验。');
@@ -121,7 +137,8 @@ function verifyGate(req,c,f,final){
 
 function command(req,key,preview){
   const {body:f,store,actor}=req,{db}=store;
-  object(f,preview?keys:[...keys,'proof','confirmed','gate']);
+  object(f,preview?keys:[...keys,'proof','confirmed','gate','renewalProof']);
+  if(f.renewalProof!==undefined)ensure(f.action==='recheck'&&!preview);
   const after=[];
   const out=store.write(()=>{
     const c=C.load(store,key,f.id),s=c.data;

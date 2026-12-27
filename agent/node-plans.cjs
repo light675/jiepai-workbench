@@ -149,7 +149,7 @@ function select(req,key,plan,now=Date.now()){
     return {model:item.model,modelId:item.modelId,node:item.node,quota:item.quota,member:plan.member,role:plan.role,terms:item.terms,
       seconds:item.timeout,local:false,grade:item.grade,load:Math.max(count,m?.running?.length||0)/item.max,simulated:false,
       tokens:['check','inventory'].includes(item.type)?0:null,cents:0,reasons,
-      metrics:{cpu:m?.load??null,memory:m?.freeMB??null,disk:m?.diskMB??null}};
+      metrics:{cpu:m?.load??null,memory:m?.freeMB??null,disk:m?.diskMB??null,power:m?.power||null}};
   });
   try{
     const out=matching.choose(req,key,{...plan,strict:plan.critical},options,now);

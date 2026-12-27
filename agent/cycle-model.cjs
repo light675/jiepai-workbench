@@ -94,7 +94,7 @@ function phases(p,graph,ids,ordered){
 }
 function makeRecipe(req,key,h,team,item,task,mode){
   const db=req.store.db;
-  object(item,['taskId','goal','phase','member','priority','difficulty','critical','deadline','criteria','scenarios','candidates','files','write','maxRounds']);
+  object(item,['taskId','goal','phase','member','priority','difficulty','critical','deadline','criteria','scenarios','candidates','files','write','maxRounds','delivery']);
   const fields=M.policy(item),priority=integer(item.priority??0,0,999);
   const goal=string(item.goal||task.title,900).trim();
   const id=task.id;
@@ -146,6 +146,7 @@ function makeRecipe(req,key,h,team,item,task,mode){
       '自动采纳的写入必须具备逐文件完整目标内容、摘要或正式工程验收标准。');
   }
   if(!simulated&&!row.write.length)ensure(row.criteria.every(x=>x.kind==='quote'),'只读交付需要逐字证据标准。');
+  if(item.delivery!==undefined)row.delivery=require('./bounded-delivery.cjs').preview(req,key,row,item.delivery);
   return row;
 }
 
@@ -154,6 +155,8 @@ function preview(req,key){
   const {store:{db},actor,body:f}=req;
   const h=H.match(db,key,f),p=H.revision(db,h).project;
   if(current(db,key))reject(409,'ACTIVE_CYCLE','当前项目有未结束的迭代。');
+  if(db.prepare("SELECT 1 FROM goal_drafts WHERE scope=? AND state='pending'").get(key))
+    reject(409,'PENDING_GOALS','请先在「目标拆解」核实已经确认的任务组。');
   const config=f.plan,team=roster(db,key),g=D.graph(db,key);
   object(config,['mode','goal','limits','acceptance','executor','maxRounds','maxRuns','stall','parallel','deadline','meetingBudget','tasks','allowNetwork','auto']);
   noCredentials(config);
@@ -190,11 +193,12 @@ function preview(req,key){
     network:config.allowNetwork===true,changes:[],graphRevision:g.revision,hostVersion:h.revision};
   const busy=H.locks(db,key,actor,f);
   const plan=digest([key,h.id,h.revision,spec]);
-  return {spec,proof:plan,blockers:busy,hostId:h.id,revision:h.revision};
+  const deliveryProof=require('./bounded-delivery.cjs').confirm(req,key,spec,plan);
+  return {spec,proof:plan,blockers:busy,hostId:h.id,revision:h.revision,...deliveryProof?{deliveryProof}:{}};
 }
 function start(req,key){
   const {store,actor,body:f}=req,{db}=store,at=Date.now();
-  object(f,[...fields,'requestId','confirmed','proof']);
+  object(f,[...fields,'requestId','confirmed','proof','deliveryProof']);
   const request=uuid(f.requestId),fingerprint=digest(f);ensure(f.confirmed===true);
   return store.write(()=>{
     const prior=db.prepare('SELECT * FROM project_cycles WHERE scope=? AND request_id=?').get(key,request);
@@ -202,8 +206,9 @@ function start(req,key){
       if(fingerprint!==prior.request_hash)reject(409,'REQUEST_REUSED','请求标识已被其他计划占用。');
       return present(load(store,key,prior.id));
     }
-    const {spec,proof,blockers}=preview(req,key);
+    const {spec,proof,blockers,deliveryProof}=preview(req,key);
     if(proof!==f.proof||blockers.length)reject(409,'PLAN_CHANGED','主本、授权、候选或在途工作需要重新核对。',blockers);
+    if(deliveryProof!==f.deliveryProof)reject(409,'DELIVERY_PERMISSION','需要用户单独确认本次工程基线、测试与目标文件摘要。');
     if(require('./records.cjs').controlMode(db,key)!=='open'||db.prepare("SELECT 1 FROM project_guards WHERE owner=? AND source=? AND mode='stopped'").get(actor.owner,actor.source))
       reject(409,'PAUSED','项目派发已暂停。');
     const id=randomUUID();
@@ -214,7 +219,7 @@ function start(req,key){
     const raw=stable(data);
     db.prepare("INSERT INTO project_cycles VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id,key,f.hostId,1,1,data.status,1,raw,hash(raw),at,at,request,fingerprint);
     revise(db,{id,spec,revision:0},'用户确认范围与验收依据',at);
-    journal(db,key,'cycle.created',id,actor,{mode:spec.mode,executor:spec.executor,proof,version:1,at});
+    journal(db,key,'cycle.created',id,actor,{mode:spec.mode,executor:spec.executor,proof,version:1,at,...deliveryProof?{deliveryProof}:{}});
     return present(load(store,key,id));
   });
 }

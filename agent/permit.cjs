@@ -39,7 +39,8 @@ function resource(x){
   string(x.alias,60);string(x.provider,60);string(x.exe,1024);string(x.endpoint,300,true);
   noCredentials([x.alias,x.provider,x.endpoint,x.model]);
   if(x.channel==='codex'){
-    ensure(x.mode==='read'&&!x.endpoint&&x.terms==='subscription','Codex 仅允许现有 ChatGPT 登录的只读分析。');
+    // patch authorizes checked edits in the service's copy. The CLI itself always runs read-only.
+    ensure(!x.endpoint&&x.terms==='subscription','Codex 仅允许现有 ChatGPT 登录，不可覆盖接口地址。');
   }else if(x.model.startsWith('ollama/')){
     ensure(x.terms==='local','本地模型需标注为 local。');
     let url;

@@ -110,6 +110,7 @@ function locks(db,key,actor,f){
   if(active)items.push({type:'存在在途、待验收或待回写运行',n:active});
   for(const [type,table,condition] of [
     ['派工单','work_orders','state IN '+deps.openStates],
+    ['待核实的任务提案','goal_drafts',"state='pending'"],
     ['自主迭代','project_cycles',"state NOT IN ('signed','stopped','takeover')"],
     ['模型调用','conversation_calls',"state IN ('running','stopping','interrupted')"],
     ['工程作业','changesets','closed_at IS NULL'],['业务恢复','restore_actions',"status IN ('pending','conflict')"],
@@ -296,6 +297,8 @@ function transfer(req,key,op){
     let exported=h.export_digest;
     if(op==='release'){
       idle(db,key,actor,f);
+      if(store.automation)require('./automation-policy.cjs').freeze(store,key,'主本正在退回。',actor);
+      store.notices?.freeze(key,'主本正在退回。');
       const v=download(db,h);
       if(v.proof!==f.proof||v.digest!==f.exportDigest)reject(409,'EXPORT','需要重新导出当前主本并核实文件。');
       exported=v.digest;

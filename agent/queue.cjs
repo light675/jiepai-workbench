@@ -306,4 +306,10 @@ function list(req,key){
   const lead=canLead(db,key,actor);
   return {graph:g,control:controlMode(db,key),global,orders:[...orders,...history].map(present),directives:lead?directives:[],lead};
 }
-module.exports={pulse,list,enqueue,action,present,ticket,conflictCheck,leaseMs};
+function freezeUnsent(db,reason){
+  ensure(db.isTransaction);
+  for(const row of db.prepare('SELECT * FROM work_orders WHERE run_id IS NULL AND held=0 AND state IN '+plan.openStates).all()){
+    if(queued.includes(row.state))change(db,row,{state:'held',held:1,reason},'restored','system');
+  }
+}
+module.exports={pulse,list,enqueue,action,present,ticket,conflictCheck,leaseMs,freezeUnsent};

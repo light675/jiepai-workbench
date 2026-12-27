@@ -34,7 +34,7 @@ const AgentCycles=(()=>{
     const {m,title,note,field,text,btn,check,show,route,empty}=u,p=h.project,before=fallback?.plan;
     const parents=new Set(p.tasks.map(t=>t.parent).filter(Boolean));
     const list=p.tasks.filter(t=>t.status==='todo'&&!parents.has(t.id));
-    if(!list.length)return show('新建迭代',empty('暂无待完成的末级任务。请先新建或拆分任务。'));
+    if(!list.length)return show('新建迭代',empty('暂无待完成的末级任务。请先新建或拆分任务。')+btn('goal','前往目标拆解'),{goal:()=>route('breakdowns')});
     const runners=[];
     if(m.health?.capabilities.simulate)runners.push(['mock','模拟演练 · 仅限测试项目']);
     if(m.health?.configured?.real)runners.push(['cli','本机 CLI · 限已授权的文件与模型']);
@@ -80,6 +80,19 @@ const AgentCycles=(()=>{
     }
     return opts;
   }
+  function deliveryChoice(u,i,t,d){
+    const {field,note,text,check}=u,s=d.sources;
+    if(!s?.authorized||!s.tests.length||!s.choices.some(x=>x.id&&x.kind==='git'&&['merge','review','test','propose'].every(a=>x.allow.includes(a))))return '';
+    const v=t.delivery;
+    return '<div class="cy-delivery">'+check('deliver'+i,'通过固定测试和摘要审计后，自动合并到本机 Git 分支',1,!!v)+
+      '<div data-delivery-options'+(v?'':' hidden')+'>'+
+      note('限 B、C 级普通任务。每个改动文件选择完整正文或 SHA-256。旧版应退出 1 并输出失败记录，候选须退出 0、最后一行与约定相同且无错误输出。')+
+      note('只选你已核实的本机脚本。它可以读取授权工程清单中的所有文件。测试程序需可信，不能依赖候选内的可执行代码。')+
+      pair(field('test'+i,'独立测试',s.tests.map(x=>[x.key,x.label]),v?.test||s.tests[0].key),
+        text('expect'+i,'成功输出的完整末行',v?.expected||'',false,300))+
+      text('repair'+i,'测试或摘要不符时给执行人的修复说明',v?.repair||'',false,560)+
+      note('计划截止需在两项许可内。最晚 '+u.when(Math.min(d.executionExpiry,s.expiresAt))+'。只在本次计划中生效。')+'</div></div>';
+  }
   function formItems(u,h,d,data){
     const {m,show,route,field,title,btn,check,note,text,post}=u,{plan}=d;
     const real=plan.executor==='cli',opts=candidates(u,data);
@@ -97,13 +110,15 @@ const AgentCycles=(()=>{
         const how=before?.kind||(t.write?.includes(name)?'engineering':t.files?.includes(name)?'read':'none');
         return '<div class="cy-file" data-i="'+i+'" data-f="'+j+'">'+field('file'+i+'_'+j,name,access,how)+
           '<div class="cy-check">'+text('want'+i+'_'+j,'原文片段、目标摘要或完整正文',before?.expected||'',false,1200)+'</div></div>';
-      }).join('')+note('只读任务至少核对一条原文。写入需核对每份改动的完整内容或摘要。使用工程验收时，需要另行测试、审计、签署和合并。');
+      }).join('')+note('只读任务至少核对一条原文。已绑定的工程默认等待独立测试、审计、签署与人工合并。未绑定工程只改隔离副本。')+
+      deliveryChoice(u,i,t,d);
     const mock=(i,t)=>pair(field('member'+i,'执行人',writers,t.member||engineer),field('scenario'+i,'演练情景',
       [['success','正常完成'],['failure,success','首次失败，第二轮完成'],['incomplete','持续缺少证据'],['failure','持续失败'],['delay','延迟 30 秒'],['expired','产物过期']],t.scenarios?.join(',')||'success'));
     const items=plan.tasks.map((t,i)=>{
       const original=h.project.tasks.find(x=>x.id===t.taskId);
+      const acceptance=original.description?.startsWith('验收依据 · ')?original.description.slice('验收依据 · '.length,500):'';
       return '<section class="cy-item">'+title((i+1)+' · '+original.title)+
-        pair(text('job'+i,'任务目标',t.goal||original.title,true,900),text('criterion'+i,'验收依据',t.criteria?.[0]?.label||(!real?'核对模拟回执与任务编号':''),true,500))+
+        pair(text('job'+i,'任务目标',t.goal||original.title,true,900),text('criterion'+i,'验收依据',t.criteria?.[0]?.label||acceptance||(!real?'核对模拟回执与任务编号':''),true,500))+
         '<div class="cp-limits">'+(!plan.auto?num('phase'+i,'阶段',t.phase||1,1,120):'')+
         num('priority'+i,'优先级',t.priority??50,0,999)+num('rounds'+i,'最多轮数',Math.min(t.maxRounds||plan.maxRounds,plan.maxRounds),1,plan.maxRounds)+
         field('level'+i,'最低能力',[['C','C · 基础'],['B','B · 常规'],['A','A · 复杂'],['S','S · 核心']],t.difficulty||'B')+'</div>'+
@@ -135,6 +150,11 @@ const AgentCycles=(()=>{
             }else x.criteria.push({kind,label,file,expected:f.get('want'+i+'_'+j)});
           });
           if(!x.criteria.length||chosen.some(y=>(y.mode==='patch')!==!!x.write.length))throw Error('第 '+(i+1)+' 项需要匹配所选候选的读写方式，并指定验收证据。');
+          if(f.has('deliver'+i)){
+            if(!x.write.length||x.criteria.some(y=>!['equals','sha256'].includes(y.kind)))throw Error('第 '+(i+1)+' 项需要为全部写入文件设置目标正文或摘要。');
+            x.delivery={test:f.get('test'+i),expected:f.get('expect'+i).trim(),repair:f.get('repair'+i).trim()};
+            if(!x.delivery.expected||!x.delivery.repair)throw Error('第 '+(i+1)+' 项需填写测试成功末行与修复说明。');
+          }
           return x;
         });
         plan.tasks=tasks;plan.allowNetwork=f.has('external');
@@ -151,37 +171,45 @@ const AgentCycles=(()=>{
     };
     if(form&&real){
       form.querySelectorAll('.cy-file select').forEach(sync);
-      form.addEventListener('change',e=>{if(e.target.matches('.cy-file select'))sync(e.target);});
+      form.addEventListener('change',e=>{
+        if(e.target.matches('.cy-file select'))sync(e.target);
+        if(e.target.matches('.cy-delivery input[type=checkbox]'))
+          e.target.closest('.cy-delivery').querySelector('[data-delivery-options]').hidden=!e.target.checked;
+      });
     }
     return form;
   }
 
   function preview(u,d){
     const {m,note,show,route,check,btn,raw,post,member}=u,{spec:s,blockers}=d.preview;
+    const approval=d.preview.deliveryProof;
+    const permission=v=>!v?'':'<div class="cy-delivery">'+note('会修改原工程 · '+v.label+' / '+v.branch,'hs-warn')+
+      note((d.sources?.choices.find(x=>x.id===v.source)?.root||v.label)+' · 基线 '+v.commit.slice(0,12))+
+      note('测试 '+v.testLabel+' · 最后一行须为「'+v.expected+'」')+
+      note('失败后按此说明修复 · '+v.repair)+raw('核对目标文件与固定测试的 SHA-256',{文件:v.targets,脚本:v.script},true)+'</div>';
     const items=[...s.items].sort((a,b)=>a.phase-b.phase).map(t=>'<section class="co-entry"><h3>第 '+t.phase+' 阶段 · '+esc(t.title)+'</h3>'+
       note(t.goal)+note(t.candidates?t.candidates.map(x=>member(x.member)+' · '+x.channel+' / '+x.name+' · '+x.terms).join('，'):member(t.member)+' · 模拟演练')+
       note(t.criteria.map(x=>x.label+' · '+x.kind+(x.file?' / '+x.file:'')).join('，'))+
       (t.files?note('读取 '+t.files.join('、')+' · 改副本 '+(t.write.join('、')||'无')):'')+
-      raw('核对执行资源、授权基准和验收规则',t)+'</section>').join('');
+      permission(t.delivery)+raw('核对执行资源、授权基准和验收规则',t)+'</section>').join('');
     const confirm=s.simulated?'仅对演练项目操作。我确认通过的模拟结果也会写入托管任务。':'我已核对发送内容、候选与资源上限，允许自动执行、核验并更新托管任务。';
     return show('启动前核对',overview(u,s)+note('主本 r'+d.ref.expectedRevision+' · '+s.phases+' 个阶段 · '+s.items.length+' 项任务')+
-      line(btn('edit','修改验收与候选')+btn('back','修改目标'))+items+raw('计划摘要',d.preview.proof)+
+      line(btn('edit','修改验收与候选')+btn('back','修改目标')+(blockers.length||approval?'':btn('schedule','安排执行')))+items+raw('计划摘要',d.preview.proof)+
       (s.executor==='cli'?note('等待派工期间，程序或额度读数到期会对本次指定的资源重新探测一次。仅核对可用性，不发送任务或推断剩余额度。'):'')+
       (blockers.length?note('有未结束的工作，不能启动。请先处理后重新预览。','hs-warn')+raw('在途记录',blockers,true):
-        note('关闭页面后服务继续执行。最终成果须由你签收。','hs-warn')+check('checked',confirm,1)),
-      {edit:()=>route('cycleItems'),back:()=>route('cycleNew','edit')},blockers.length?'':'确认并启动',async f=>{
+        note('关闭页面后服务继续执行。最终成果须由你签收。','hs-warn')+check('checked',confirm,1)+
+        (approval?check('deliveryConfirm','已核对分支、文件和脚本，确认不涉及公共接口、数据库结构、目录约定或依赖。授权本轮按规则测试、复核与合并，不含发布和最终签收。',1):'')),
+      {edit:()=>route('cycleItems'),back:()=>route('cycleNew','edit'),
+        schedule:()=>AgentRules.schedule(u,'cycle',{...d.ref,plan:d.plan},d.preview.proof)},blockers.length?'':'确认并启动',async f=>{
         openOnly(f);
-        const v=await post('/cycles/start',{...d.ref,plan:d.plan,proof:d.preview.proof,requestId:d.requestId,confirmed:true});
+        if(approval&&!f.has('deliveryConfirm'))throw Error('本轮会改动原工程，请单独确认预授权。');
+        const v=await post('/cycles/start',{...d.ref,plan:d.plan,proof:d.preview.proof,requestId:d.requestId,confirmed:true,
+          ...approval?{deliveryProof:approval}:{}});
         m.cycleDraft=null;return route('cycles',v.id);
       });
   }
   function receipt(u,c){
-    const g=c.gates.find(x=>x.id===c.activeGate);
-    if(!g)return '';
-    return u.title('本次核对 · '+desc(g.kind))+u.note(g.report.items.length+' 项 · 主本 r'+g.report.hostRevision+' · '+g.digest.slice(0,16))+
-      g.report.items.map(x=>'<div class="co-row"><div><b>'+esc(c.spec.items.find(t=>t.id===x.task)?.title||x.task)+'</b>'+
-      u.note('第 '+x.phase+' 阶段 · '+x.tests.length+' 条检查 · 回写 r'+x.revision)+'</div>'+u.btn('run','运行证据',x.run)+'</div>').join('')+
-      u.raw('核对全部依据、变更与业务回执',g.report);
+    return AgentReceipt.render(u,c);
   }
   function changes(u,c,op,task){
     const {m,show,route,post,note,btn,text,check,raw}=u;
@@ -195,7 +223,7 @@ const AgentCycles=(()=>{
       note(why[op]||'先检查这次变更会影响的任务和已有交付。','hs-warn')+
       (evidence?receipt(u,c):'')+input+text('reason',evidence?'验收意见':'操作原因','',true,500)+
       (simple?check('checked',c.spec.simulated&&evidence?'仅确认演练成果，不作正式交付。':'我已核对本次操作和影响。',1):''),
-      {},simple?entries[op]:'预览影响',async f=>{
+      AgentReceipt.actions(u,c),simple?entries[op]:'预览影响',async f=>{
         body.reason=f.get('reason').trim();
         if(op==='mode')body.mode=c.spec.mode==='stage'?'project':'stage';
         if(op==='priority')body.priority=Number(f.get('priority'));
@@ -215,18 +243,20 @@ const AgentCycles=(()=>{
     const {body:b,impact:i}=x;
     return show('核对变更',title(entries[b.action])+note(i.notice,'hs-warn')+
       note(b.reason)+(i.affected?note('关联任务 · '+i.affected.map(u.task).join('、')):'')+
-      raw('变更范围与依据',i,true)+check('checked','确认影响，保留旧计划并新增修订。',1),
+      raw('变更范围与依据',i,true)+
+      (i.renewal?check('renewal','再次授权本项按以上文件摘要和测试规则自动合并。未勾选时交由人工核对。',1):'')+
+      check('checked','确认影响，保留旧计划并新增修订。',1),
       {},'确认修改',async f=>{
         openOnly(f);
-        await post('/cycles/action',{...b,proof:x.proof,confirmed:true});
+        await post('/cycles/action',{...b,proof:x.proof,confirmed:true,...i.renewal&&f.has('renewal')?{renewalProof:i.renewal.proof}:{}});
         m.cycleImpact=null;return route('cycles',b.id);
       });
   }
   function dashboard(u,h,data){
     const {btn,note,raw,title,empty,show,route,when,member}=u,c=data.current,live=c&&!terminal(c.status),enabled=h.status==='active';
-    const actions={create:()=>route('cycleNew'),host:()=>route('hosting'),view:id=>route('cycles',id),focus:()=>route('cycles'),
+    const actions={...AgentReceipt.actions(u,c),create:()=>route('cycleNew'),host:()=>route('hosting'),view:id=>route('cycles',id),focus:()=>route('cycles'),
       control:(id,form,el)=>{u.m.cycleAction={c,op:id,task:el.dataset.task};return route('cycleChange');},
-      meeting:id=>route('meeting',id),inspect:()=>route('supervision')};
+      meeting:id=>route('meeting',id),inspect:()=>route('supervision'),checkVersion:()=>route('versions')};
     const history=data.items.filter(row=>row.id!==c?.id).map(row=>'<div class="co-row"><span>'+esc(when(row.created_at))+
       ' · 第 '+row.phase+' 阶段 · '+esc(desc(row.state))+'</span>'+btn('view','打开记录',row.id)+'</div>').join('');
     const head=!enabled?note('自主迭代需要唯一的托管主本。个人项目仍可手动派工，运行结果等待你采纳。')+
@@ -246,6 +276,11 @@ const AgentCycles=(()=>{
       const attempts=c.attempts.filter(x=>x.task_id===t.id);
       return '<section class="co-entry">'+title('第 '+t.phase+' 阶段 · '+t.title,tag(desc(step.status),step.status))+
         note('第 '+step.round+' / '+t.maxRounds+' 轮 · '+member(step.provenance?.member||t.member)+' · '+step.reason)+
+        (t.delivery?note(step.integration?'Git 已合并 · '+step.integration.revision.slice(0,12):
+          step.manualReview?'自动合并已停用，需人工核对。':'本轮预授权 · '+t.delivery.branch+' · '+t.delivery.testLabel):'')+
+        (live&&step.hold&&step.inspection?.state==='recheck'&&!step.integration?
+          note('先核对现场。若已补登记稳定版，请接收原执行，保留原提交。','hs-warn')+line(btn('checkVersion','前往稳定版本')):'')+
+        (step.inspection?raw('预授权核对记录 · 规则执行',step.inspection):'')+
         (step.best?note('最佳 · 第 '+step.best.round+' 轮，得分 '+step.best.score):'')+
         line((step.run||step.previous?btn('run','运行详情',step.run||step.previous):'')+(step.meeting?btn('meeting','查看复盘',step.meeting):'')+
         (live?command('instruction',t.id)+(!step.run&&step.status!=='passed'?command('priority',t.id):'')+
@@ -254,8 +289,9 @@ const AgentCycles=(()=>{
         (attempts.length?raw('尝试、原始证据与差异 · '+attempts.length,attempts):'')+'</section>';
     }).join('');
     return show('自主迭代',head+band+(data.control!=='open'?note('项目派发已暂停或停止，请在控制与席位中核对。','hs-warn'):'')+
-      overview(u,s)+(live&&['gate','final'].includes(c.status)?receipt(u,c):'')+tasks+title('验收与变更',btn('inspect','运行监控'))+
-      c.gates.map(x=>raw(desc(x.kind)+' · '+when(x.at)+' · 第 '+x.phase+' 阶段',x)).join('')+
+      overview(u,s)+(['gate','final','signed','ready'].includes(c.status)?receipt(u,c):'')+tasks+title('验收与变更',btn('inspect','运行监控'))+
+      c.gates.map(x=>raw(desc(x.kind)+' · '+when(x.at)+' · 第 '+x.phase+' 阶段',x)+
+        (x.report.verified===true&&x.id!==c.activeGate?line(AgentReceipt.buttons(u,x)):'')).join('')+
       raw('计划修订与原始依据',{plan:s,versions:c.versions})+(history?title('其他迭代')+history:''),actions);
   }
   async function render(u,name,id){
@@ -267,7 +303,10 @@ const AgentCycles=(()=>{
     if((name==='cycleItems'||name==='cycleReview')&&d){
       if(h.id!==d.ref.hostId||h.revision!==d.ref.expectedRevision||h.digest!==d.ref.digest||h.status!=='active')throw Error('主本已变化，请核对后重新拟定计划。');
       if(name==='cycleReview')return preview(u,d);
-      return formItems(u,h,d,d.plan.executor==='cli'?await get('/execution'):null);
+      const data=d.plan.executor==='cli'?await get('/execution'):null;
+      d.executionExpiry=data?.expiresAt;
+      d.sources=data?.authorized&&!data.fixture&&data.resources.some(r=>r.terms==='local'&&r.mode==='patch')?await get('/sources'):null;
+      return formItems(u,h,d,data);
     }
     return dashboard(u,h,await get('/cycles',id?{id}:{}));
   }

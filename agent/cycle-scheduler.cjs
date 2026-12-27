@@ -65,6 +65,7 @@ function launch(req,c,step,item,now){
     (['failed','cancelled'].includes(before.status)||['rejected','needs_recheck'].includes(before.decision))?before:null;
   const recipe=context(c,step,item),opt={...req,iteration:recipe};
   const simulation=c.spec.executor==='mock',scenario=item.scenarios?.[Math.min(step.round,item.scenarios.length-1)];
+  const expected=item.delivery&&!step.manualReview?require('./bounded-delivery.cjs').before(req,c,item,step,now):null;
   const options=simulation?[M.mock(c.actor,item.member,scenario==='delay'?31:3)]:candidates(opt,c,item,b);
   if(step.switched.length&&!item.critical)for(const x of options){
     if(!step.switched.includes(x.modelId))continue;
@@ -86,6 +87,12 @@ function launch(req,c,step,item,now){
     result=req.local.dispatch(sub(call,{...body,...pick.entry.dispatch,...(previous?{previousId:previous.id}:{})}));
   }
   const actual=run(db,c.actor,result.id),snap=JSON.parse(actual.dispatch_context);
+  if(expected){
+    const engine=JSON.parse(actual.plan).engineering;
+    ensure(engine?.source===item.delivery.source&&engine.baseline===expected,'工程基线发生变化，请重新核对。');
+  }
+  delete step.inspection;
+  delete step.integration;
   if(!c.spec.simulated&&snap.prerequisites.some(x=>x.source==='simulation'))reject(409,'SIMULATED','模拟前置不能用于真实执行。');
   step.round++;step.revision=c.revision;step.run=result.id;step.snapshot=binding.snapshotId;step.epoch=req.leadTicket.epoch;
   step.provenance={model:pick.entry.model,node:pick.entry.node,member:pick.entry.member,requestId:result.requestId,
@@ -138,7 +145,16 @@ function settle(req,c,step,item,now){
   if(r.status==='interrupted'){held(step,'中断待核对，原执行未确认退出。');return;}
   if(active.includes(r.status)){state(step,r.status==='queued'?'queued-run':r.status,r.reason);return;}
   const proof=E.result(req,c,step,item,r);
-  if(proof.pending){state(step,'acceptance',proof.reason);return;}
+  if(proof.pending){
+    if(item.delivery&&!step.manualReview)require('./verified-merge.cjs').inspect(req,c,step,item,r,now);
+    else state(step,'acceptance',proof.reason);
+    return;
+  }
+  if(item.delivery&&proof.pass&&r.change_state==='merged'){
+    const v=require('./delivery.cjs').latest(db,c.key,item.delivery.source);
+    ensure(v?.change_id===r.id&&v.operation==='merge','当前工程交付与迭代任务不匹配。');
+    step.integration={source:v.source_id,id:v.id,digest:v.digest,revision:v.revision};
+  }
   E.record(req,c,step,item,r,proof,now);
   afterAttempt(req,c,step,item,proof,r,now);
 }
@@ -291,6 +307,7 @@ function pulse(req,now=Date.now()){
       store.write(()=>{
         const c=C.load(store,row.scope,row.id);
         if(c.data.status!=='running'||!allowed(db,c))return;
+        if(store.automation&&require('./rule-scheduler.cjs').revoked(store,c.key,c.id,now))return;
         ticket=L.acquire(store,c.key,now);
         if(!ticket)return;
         const call={...req,actor:c.actor,method:'POST',leadTicket:ticket,clock:now,onCommit:fn=>after.push(fn)};

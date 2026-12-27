@@ -7,6 +7,9 @@ const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  if(/^\/breakdowns(?:\/|$)/.test(path))return require('./breakdowns.cjs').route(req,path);
+  if(/^\/rules(?:\/|$)/.test(path))return require('./rule-model.cjs').route(req,path);
+  if(/^\/notifications(?:\/|$)/.test(path))return store.notices.route(req,path);
   if(/^\/terminals(?:\/|$)/.test(path)){
     if(!store.terminals){
       if(method==='GET'&&path==='/terminals')return {configured:false,items:[],grants:[],history:[]};

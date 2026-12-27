@@ -60,7 +60,9 @@ const AgentRemoteTasks=(()=>{
           h.tag(selection.trace[i]?.eligible?'当前可用':'需等待',selection.trace[i]?.eligible))).join('')+
         title('将交给设备的清单')+p.options[0].manifest.map(f=>row(f.name,f.size+' 字节 · '+f.sha256,h.tag(p.write.includes(f.name)?'修改副本':'只读'))).join('')+
         raw('委派目标、任务与计划依据',{task:snapshot.context,scope:p.context,goal:key.goal,acceptance:key.acceptance})+
-        raw('调度与资源核对',selection.trace)+check('checked','授权上述设备和账号处理这份清单与上下文，并将原文、结果和证据交给主控。','1'),{},
+        raw('调度与资源核对',selection.trace)+'<div class="co-line">'+btn('schedule','安排执行')+'</div>'+
+        check('checked','授权上述设备和账号处理这份清单与上下文，并将原文、结果和证据交给主控。','1'),
+        {schedule:()=>{checkCurrent(snapshot);return AgentRules.schedule(c,'device',request,preview.proof);}},
         '确认并派发',async fd=>{
           checked(fd);checkCurrent(snapshot);
           const r=await post('/nodes/jobs',{...request,confirmed:true,proof:preview.proof,requestId});

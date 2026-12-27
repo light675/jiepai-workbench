@@ -23,7 +23,9 @@ const AgentDiscussion=(()=>{
     const tags=[...marks,...files,x.revision?'指令 r'+x.revision:'',x.purpose==='model'?'模型回应':x.purpose==='fixture'?'测试替身':''].filter(Boolean);
     return (x.quote?'<blockquote>'+esc(x.quote.text)+'</blockquote>':'')+(tags.length?'<small>'+esc(tags.join(' · '))+'</small>':'')+
       '<div class="co-post">'+links.join('')+(own?act('quote','引用')+act('draft-msg','转任务')+
-      (m.health?.configured.real&&x.speaker==='user'?act('ask','指定模型回答'):''):act('coop','查看重排','directives'))+'</div>';
+      (m.health?.configured.real&&x.speaker==='user'?act('ask','指定模型回答'):'')+
+      (x.speaker==='user'&&x.channel===m.lead?(m.health?.configured.real?act('breakdownAsk','请总设计师拆解'):act('breakdownNew','拆成任务组')):''):
+        act('coop','查看重排','directives'))+'</div>';
   }
   async function send(m,payload,resend=false){
     const channel=payload.channel;
@@ -134,15 +136,16 @@ const AgentDiscussion=(()=>{
       const states={running:'调用中',stopping:'停止中',interrupted:'中断待核对',succeeded:'已回应',failed:'失败',cancelled:'已取消'};
       return show('模型调用',note('消息默认只记录。点击消息的「指定模型回答」，再核对实际上下文和接收资源。每次确认只发起一个调用。')+
         (items.map(x=>'<section class="co-entry">'+title(member(x.member)+' · '+states[x.state],
+          (x.draftId?btn('draft','核对任务组',x.draftId,'ag-primary'):'')+
           (x.origin==='meeting'?btn('meeting','专题会',x.channel):btn('talk','会话',x.channel))+
           (x.state==='running'?btn('stop','停止',x.id):x.state==='interrupted'?btn('verify','核对进程',x.id):''))+
           note((x.fixture?'隔离替身 · ':'')+x.model+' · '+when(x.at))+'<p>'+esc(x.reason||'等待服务回执')+'</p>'+
           raw('输入来源、版本与用量',{manifest:x.manifest,input:x.inputDigest,version:x.version,usage:x.usage})+'</section>').join('')||empty('暂无模型调用记录。')),
-        {meeting:id=>route('meeting',id),stop:async id=>{await post('/calls/stop',{id});return route('calls');},
+        {draft:id=>route('breakdownView',id),meeting:id=>route('meeting',id),stop:async id=>{await post('/calls/stop',{id});return route('calls');},
           verify:async id=>{if(confirm('已在节点确认原进程完全停止？')){await post('/calls/stop',{id,confirmedStopped:true});return route('calls');}}});
     }
   }
-  async function ask(c,{message,meeting}){
+  async function ask(c,{message,meeting,breakdown=false}){
     const {m,member,post,get,show,route,field,note,title,check,raw,btn}=c;
     if(!meeting&&!message)throw Error('未找到原始问题。');
     const data=await get('/execution');
@@ -150,13 +153,16 @@ const AgentDiscussion=(()=>{
       audience(m,message.channel).filter(i=>audience(m,message.channel).length===1||message.mentions.includes(i)||message.mentions.includes('all'));
     const choices=[];
     for(const r of data.resources||[])for(const match of r.matches){
-      if(match.reason||!allowed.includes(match.member)||!r.check||r.check.stage==='failed')continue;
-      choices.push({resource:r.id,model:match.model,member:match.member,teamRevision:data.teamRevision,checkId:r.check.id,label:member(match.member)+' · '+r.model});
+      if(match.reason||!allowed.includes(match.member)||!r.check||r.check.stage==='failed'||Date.now()-r.check.at>=600000)continue;
+      if(breakdown&&match.member!==m.lead)continue;
+      choices.push({resource:r.id,model:match.model,member:match.member,teamRevision:data.teamRevision,checkId:r.check.id,label:member(match.member)+' · '+r.model+' · '+r.id});
     }
-    if(!choices.length)return show('指定模型回答',note(!allowed.length?'这条消息没有点名可回应的成员。':'请先在本机 CLI 授权并检查该成员可用的资源。')+
-      (m.selected?btn('local','检查本机 CLI',m.selected):btn('team','查看资源')));
+    if(!choices.length)return show(breakdown?'请总设计师拆解':'指定模型回答',note(!allowed.length?'这条消息没有点名可回应的成员。':'请为该成员配置资源，完成本机授权和模型核对。')+
+      btn('probe','本机资源与预检')+btn('team','团队与资源')+(breakdown?btn('write','手工拆解'):''),
+      {probe:()=>route('breakdownResources'),write:()=>route('breakdownNew',message.id)});
     const forms=choices.map((x,i)=>[String(i),x.label]);
-    return show('指定模型回答',title(meeting?.topic||'核对提问')+note(meeting?'本次只安排一位成员发言，预留 1 次会议预算。':message.text)+
+    return show(breakdown?'请总设计师拆解':'指定模型回答',title(meeting?.topic||'核对提问')+note(meeting?'本次只安排一位成员发言，预留 1 次会议预算。':message.text)+
+      (breakdown?note('生成包含阶段、前置和验收依据的任务组。调用后在「目标拆解」核对，未经确认不会创建或派发任务。'):'')+
       field('target','成员与资源',forms,'0')+
       (meeting?.state==='discussion'?field('kind','发言类型',[['comment','讨论'],['review','复核'],['objection','提出异议']],'comment'):'')+
       (message?.files.length?check('includeFiles','包括已引用授权文件的完整正文','yes'):'')+
@@ -166,7 +172,7 @@ const AgentDiscussion=(()=>{
         const {label,...target}=choices[Number(fd.get('target'))];
         const body=meeting?{...target,meetingId:meeting.id,channel:meeting.id,kind:fd.get('kind')||'opinion'}:
           {...target,messageId:message.id,channel:message.channel,includeText:fd.has('includeText'),includeFiles:fd.has('includeFiles'),
-            taskId:fd.has('linkTask')?message.taskId:''};
+            taskId:fd.has('linkTask')?message.taskId:'',...(breakdown?{kind:'breakdown'}:{})};
         const p=await post('/calls/preview',body),requestId=crypto.randomUUID();
         show('核对实际输入',title(label)+note((p.plan.fixture?'隔离替身 · ':'')+p.bytes+' 字节 · '+
           (p.terms==='local'?'本机模型服务':'将提交给指定的外部模型服务'),'ag-warning')+

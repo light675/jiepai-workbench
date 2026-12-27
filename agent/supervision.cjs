@@ -16,7 +16,7 @@ function summary(store,at=Date.now()){
   const leases=db.prepare("SELECT count(*) n FROM coordinator_leases WHERE state='active' AND expires>?").get(at).n;
   const node=store.nodes?.health?.()||{configured:false};
   return {schedulerAt:store.lastPulse||null,leases,at,processes,node,metrics:require('./capacity.cjs').measurements(store,at),
-    pending:db.prepare("SELECT count(*) n FROM capacity_holds WHERE state='held'").get().n};
+    pending:db.prepare("SELECT count(*) n FROM capacity_holds WHERE state='held'").get().n+(store.candidateTests?.count()||0)};
 }
 function processes(req,key){
   const {store,actor}=req,db=store.db;

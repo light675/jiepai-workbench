@@ -29,6 +29,7 @@ user-data/
 !docs/terminal.example.json
 !docs/tunnel.example.json
 !docs/gate.example.json
+!docs/ZTransfer-示例.json
 *.secret
 *.code
 known_hosts

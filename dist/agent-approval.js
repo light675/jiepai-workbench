@@ -5,9 +5,10 @@ const AgentApproval=(()=>{
   const reviewStates={running:'正在审查',completed:'审查完毕',cancelled:'已停止',failed:'未能完成',partial:'部分审查',interrupted:'已中断',preview:'已预检'};
   function evidence(c,row,matrix,external,handlers){
     const {line,short,badge}=AgentEngineering,{title,note,member,when,raw,btn,route,post}=c;
-    const tests=matrix.tests.map(a=>line(a.id+'  '+a.check,a.evidence?member(a.actor)+' · '+short(a.digest):'暂无本版凭据','',
+    const identity=x=>({'rule:test':'预授权 · 固定测试','rule:audit':'预授权 · 摘要审计','rule:director':'预授权 · 验收规则'}[x]||member(x));
+    const tests=matrix.tests.map(a=>line(a.id+'  '+a.check,a.evidence?identity(a.actor)+' · '+short(a.digest):'暂无本版凭据','',
       badge(decisions[a.decision],a.decision==='pass'))).join('');
-    const history=row.ledger.map(x=>raw([kind[x.kind],x.criterion,member(x.actor),decisions[x.decision],when(x.at)].filter(Boolean).join(' · '),
+    const history=row.ledger.map(x=>raw([x.actor.startsWith('rule:')?'规则记录':kind[x.kind],x.criterion,identity(x.actor),decisions[x.decision],when(x.at)].filter(Boolean).join(' · '),
       {证据:x.payload,签署摘要:x.digest,记录:x.id,团队修订:x.team})).join('');
     handlers.stopReview=async id=>{await post('/external-review/cancel',{id:row.id,review:id});return route('change',row.id);};
     const reports=external.items.map(x=>{

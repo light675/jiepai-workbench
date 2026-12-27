@@ -91,13 +91,14 @@ function capabilities(input){
     terminal:choice(input.terminal,['disabled','available'])};
 }
 function snapshot(x){
-  object(x,['load','freeMB','diskMB','running','terminal','since']);
+  object(x,['load','freeMB','diskMB','running','terminal','since','power']);
   const meter=(n,m)=>n===null?null:integer(n,0,m);
   const running=list(x.running,v=>{
     object(v,['id','state','pid','seq']);
     return {id:uuid(v.id),state:choice(v.state,['preparing','running','stopping','uncertain','paused']),pid:meter(v.pid,2147483647),seq:integer(v.seq)};
   },96);
   return {load:meter(x.load,100),freeMB:meter(x.freeMB,1e11),diskMB:meter(x.diskMB,1e11),running,
+    power:require('./device-power.cjs').parse(x.power),
     terminal:choice(x.terminal,['disabled','offline','opening','online','stopping','failed']),since:integer(x.since)};
 }
 module.exports={protocol,digest,random,fingerprint,publicKey,identity,challenge,authentication,readAuth,identifier,label,checksum,list,capabilities,snapshot};

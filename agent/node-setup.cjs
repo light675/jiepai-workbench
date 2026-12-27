@@ -32,10 +32,12 @@ function pin(tool){
 function prepare(file,source,destination,minutes){
   const {cfg,keys}=readOptions(file);
   const draft=input(source);
-  object(draft,['adapters','roots','parallel','limits','terminal','reconnect']);
+  object(draft,['adapters','roots','parallel','limits','terminal','reconnect','telemetry']);
+  ensure(draft.telemetry===undefined||typeof draft.telemetry==='boolean');
   ensure(Array.isArray(draft.adapters)&&Array.isArray(draft.roots));
   const result={...cfg,roots:draft.roots,adapters:draft.adapters.map(pin),parallel:integer(draft.parallel,1,12),
-    limits:draft.limits||{},terminal:draft.terminal||null,reconnect:draft.reconnect,expires:Date.now()+integer(minutes,1,43200)*60000};
+    limits:draft.limits||{},terminal:draft.terminal||null,reconnect:draft.reconnect,telemetry:draft.telemetry===true,
+    expires:Date.now()+integer(minutes,1,43200)*60000};
   ensure(typeof result.reconnect==='boolean');
   const state=checkedPath(cfg.state),out=checkedPath(path.resolve(destination));
   ensure(!F.inside(state,out)&&path.dirname(out)===path.dirname(path.resolve(file)),'请在设备私有配置目录另存新文件。');
