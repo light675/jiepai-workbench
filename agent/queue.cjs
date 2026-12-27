@@ -21,6 +21,8 @@ const conflict=(x,y)=>x===y||x.startsWith(y+'/')||y.startsWith(x+'/');
 function conflictCheck(db,key,paths,order=''){
   if(!paths.length)return;
   const locks=db.prepare('SELECT resource FROM write_claims WHERE scope=? AND order_id<>?').all(key,order);
+  for(const row of db.prepare("SELECT plan FROM node_jobs WHERE scope=? AND step<>'done'").all(key))
+    locks.push(...JSON.parse(row.plan).write.map(resource=>({resource:canonical(resource)})));
   for(const row of db.prepare(`SELECT le.plan FROM local_executions le JOIN runs r ON r.id=le.run_id
     JOIN execution_grants g ON g.id=le.grant_id WHERE g.scope=? AND r.status IN `+sim.liveStatus).all(key))
     locks.push(...JSON.parse(row.plan).write.map(resource=>({resource:canonical(resource)})));

@@ -126,6 +126,7 @@ const AgentTeam=(()=>{
   async function open(m,id,perform){
     const scope=await AgentWorkflow.ensure(m.project.id),query='?'+new URLSearchParams(scope);
     const data=await api('/teams'+query);
+    const paired=AgentClient.hub?(await api('/nodes'+query)).items.filter(n=>n.status==='paired'):[];
     m.scope=scope;
     const {revision}=data;
     let config=data.config||R.preset('lite'),tab='members',selected=id||config.members[0].id;
@@ -170,9 +171,9 @@ const AgentTeam=(()=>{
         case 'budget':return field(x,'name','团队名称')+budget(x)+
           hint('按团队与成员上限取较小值。费用为 0 时禁止付费调用。模拟不产生模型费用。真实用量尚未采样。');
         case 'members':return memberForm(x);
-        case 'nodes':return row(field(x,'name','节点名称'),pick(x,'type','类型',[['local','本机'],['remote','远程 · 未配对']]))+
+        case 'nodes':return row(field(x,'name','节点名称'),pick(x,'type','类型',[['local','本机'],['remote','远程']]))+
           multi(x,'grants','节点权限上限',available)+num(x,'parallel','节点最大并发',1,10000)+checkbox('enabled',x.enabled,'允许分配')+
-          hint('这里只登记节点限制。远端需要单独配对，登记名称不会连接设备。');
+          hint(paired.some(n=>n.id===x.id)?'已按设备编号关联 · '+x.id:'这里只登记节点限制。远端需要单独配对，登记名称不会连接设备。');
         case 'accounts':{
           const q=data.quotas.find(q=>q.account===x.id);
           const group=q&&!dirty?'组 '+q.id.slice(0,10)+' · '+q.source:'保存后按账号归组';
@@ -207,7 +208,8 @@ const AgentTeam=(()=>{
         '<div class="at-area'+(list?'':' at-no-list')+'">'+
         (list?'<div class="at-menu">'+(list.map(item=>'<button type="button" data-team="select" data-key="'+item.id+'" aria-pressed="'+(item.id===selected)+'">'+
           (tab==='members'?AgentViews.avatar(item):'')+'<span>'+esc(label(item))+'<small>'+esc(item.role||R.channels[item.channel]||R.tools[item.type]||'')+'</small></span></button>').join(''))+
-          btn('add','＋ 添加'+title)+'</div>':'')+
+          btn('add','＋ 添加'+title)+(tab==='nodes'?paired.filter(n=>!list.some(x=>x.id===n.id)).map(n=>
+            btn('paired','＋ 关联 '+n.name+' · '+n.id.slice(0,8),n.id)).join(''):'')+'</div>':'')+
         '<section class="at-editor">'+(!x&&list?hint('还没有'+title+'。添加后可在成员资料中分配。')+btn('add','添加'+title):
           content(x)+(list&&x.kind!=='director'?'<div class="at-bottom">'+btn('remove',x.temporary?'释放临时成员':'移除'+title,x.id,'at-danger')+'</div>':''))+
         '</section></div><div class="at-feedback"><p class="form-error" role="alert" hidden></p><p role="status">'+esc(notice)+'</p>'+
@@ -239,6 +241,12 @@ const AgentTeam=(()=>{
       switch(op){
         case 'tab':return choose(key);
         case 'select':return choose(tab,key);
+        case 'paired':{
+          const n=paired.find(x=>x.id===key);
+          if(!n||tab!=='nodes'||config.nodes.some(x=>x.id===key))return;
+          config.nodes.push({...R.node(n.name),id:n.id,type:'remote'});
+          dirty=true;choose('nodes',n.id);return;
+        }
         case 'add':{
           const item=fresh(tab,config);config[tab].push(item);dirty=true;
           choose(tab,item.id);focus();return;

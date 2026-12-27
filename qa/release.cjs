@@ -4,9 +4,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const root=path.resolve(__dirname,'..');
-const manifest=['docs/授权接口分析.md','docs/项目托管与自主迭代.md','docs/工程交付.md','docs/engineering.example.json','docs/知识与交接.md','docs/ws-LICENSE.txt','LICENSE','README.md','docs/运行与恢复.md','docs/开发记录.md','docs/execution.example.json','docs/overview.png','docs/tree.png','Start-Jiepai-Edge.ps1','package.json','package-lock.json','edge-server.cjs','ai-service.cjs',
+const manifest=['docs/部署与设备管理.md','docs/node.example.json','docs/terminal.example.json','docs/tunnel.example.json','docs/gate.example.json','docs/xterm-LICENSE.txt','docs/授权接口分析.md','docs/项目托管与自主迭代.md','docs/工程交付.md','docs/engineering.example.json','docs/知识与交接.md','docs/ws-LICENSE.txt','LICENSE','README.md','docs/运行与恢复.md','docs/开发记录.md','docs/execution.example.json','docs/overview.png','docs/tree.png','Start-Jiepai-Edge.ps1','package.json','package-lock.json','edge-server.cjs','ai-service.cjs',
   ...['index.html','app.js','data.js','dates.js','planner.js','planner.css','roles.css','roles.js','style.css','tree.css','tree.js',
-    'project-access.js','agent-client.js','agent-workflow.js','agent-demo.js','agent-roster.js','agent-view.js','agent-team.js','agent-local.js','agent-stream.js','agent-queue.js','agent-discussion.js','agent-meet.js','agent-collab.js','collaboration.css','agent-knowledge.js','agent-handover.js','knowledge.css','agent-engineering.js','agent-approval.js','engineering.css','agent-hosting.js','hosting.css','agent-capacity.js','agent-supervision.js','agent-cycles.js','agent-api-shapes.js','agent-space.js','agent.css'].map(f=>'dist/'+f),
+    'project-access.js','agent-client.js','agent-workflow.js','agent-demo.js','agent-roster.js','agent-view.js','agent-team.js','agent-local.js','agent-stream.js','agent-queue.js','agent-discussion.js','agent-meet.js','agent-collab.js','collaboration.css','agent-knowledge.js','agent-handover.js','knowledge.css','agent-engineering.js','agent-approval.js','engineering.css','agent-hosting.js','hosting.css','agent-capacity.js','agent-supervision.js','agent-cycles.js','agent-api-shapes.js','agent-nodes.js','agent-remote-tasks.js','agent-terminals.js','nodes.css','agent-space.js','agent.css'].map(f=>'dist/'+f),
   ...['runtime.cjs','contracts.cts','database.cjs','maintenance.cjs','bindings.cjs','migrations/001-runtime.sql','migrations/002-simulation.sql',
     'migrations/003-teams.sql','teams.cjs','resource-policy.cjs',
     'cli.cjs','managed-process.cjs','permit.cjs','workbox.cjs','local-policy.cjs','local-runs.cjs','migrations/004-execution.sql',
@@ -18,6 +18,14 @@ const manifest=['docs/授权接口分析.md','docs/项目托管与自主迭代.m
     'coordinator.cjs','supervision.cjs','watchdog.cjs','service-host.cjs',
     'cycles.cjs','cycle-model.cjs','cycle-evidence.cjs','cycle-scheduler.cjs',
     'api-shapes.cjs','rae-bridge.py',
+    'hub.cjs','hub-auth.cjs','nodes.cjs','node-wire.cjs','migrations/009-nodes.sql',
+    'node-worker.cjs',
+    'node-packet.cjs','worker-tools.cjs','worker-jobs.cjs',
+    'node-proof.cjs','node-plans.cjs','remote-jobs.cjs',
+    'ssh-access.cjs','ssh-bridge.cjs','ssh-client.cjs','ssh-gate.cjs','terminal-state.cjs','terminal-stream.cjs','terminals.cjs',
+    'console.js','console.html',
+    'remote-probes.cjs',
+    'node-setup.cjs',
     'routes.cjs','simulation.cjs','records.cjs','reviews.cjs'].map(f=>'agent/'+f)];
 function verify(){
   for (const dir of ['dist','agent']) {

@@ -34,6 +34,7 @@ test('V6-02 · Edge Markdown 导入阅读导出、无活动内容、逐行对比
   const {p,before}=await ready(t);
   const content='# 示例规则\n\n- 保持编号\n- **不重复写入**\n<img src="https://example.invalid/img" onerror="alert(1)">';
   await co(p,'newDoc');await screen(p,'writeDoc');await upload(p,content);await co(p,'load');
+  await until(p,()=>document.querySelector('#ag-coop [name=source]')?.value==='示例手册.md');
   assert.equal(await field(p,'content').inputValue(),content);await co(p,'previewMD');
   await form(p).locator('.kb-markdown h4').waitFor();assert.equal(await form(p).locator('.kb-markdown img').count(),0);
   await submit(p,'doc');const dl=p.waitForEvent('download');await co(p,'download');

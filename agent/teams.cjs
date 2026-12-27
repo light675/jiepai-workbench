@@ -36,7 +36,8 @@ function reserve(db,key,member,runId){
 function checkRelease(db,req,key,current,next,enabled){
   const ids=new Set(enabled?next.members.map(x=>x.id):fixedMembers);
   const {owner,source}=req.actor,{instance,generation,projectId}=req.body;
-  const rows=db.prepare(`SELECT coalesce(a.member,s.member) AS member FROM runs r JOIN bindings b ON b.id=r.binding_id
+  const rows=db.prepare(`SELECT coalesce(a.member,s.member,n.member) AS member FROM runs r JOIN bindings b ON b.id=r.binding_id
+    LEFT JOIN node_jobs n ON n.id=r.id
     LEFT JOIN team_assignments a ON a.run_id=r.id LEFT JOIN simulation s ON s.run_id=r.id
     LEFT JOIN reviews v ON v.run_id=r.id LEFT JOIN applications p ON p.review_id=v.id
     WHERE r.owner=? AND b.source=? AND b.instance=? AND b.generation=? AND b.project_id=?

@@ -51,7 +51,7 @@ async function json(req) {
     return obj;
   } catch { reject(400,'BAD_JSON','请求内容格式错误。'); }
 }
-function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase,manualClock=false,driver}={}) {
+function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabase,manualClock=false,driver,hub}={}) {
   const flags=policy(env), nonce=randomBytes(32).toString('hex');
   let store,errorCode,timer,local,calls,stream,lastCheckpoint=0;
   function advance(now=Date.now()) {
@@ -60,6 +60,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     tick(store,flags,now);
     require('./queue.cjs').pulse({store,local,calls,flags},now);
     require('./cycles.cjs').pulse({store,local,calls,flags},now);
+    store.remoteJobs?.pulse(now);
     store.lastPulse=now;
     if(now-lastCheckpoint>=30000){
       require('./checkpoints.cjs').periodic(store,now);
@@ -80,6 +81,13 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       calls=require('./discussion-calls.cjs').createCalls(store,local);
       calls.recover();
       stream=require('./stream.cjs').createStream(store);
+      if(hub){
+        store.network=require('./nodes.cjs').createNetwork(store,hub);
+        store.remoteProbes=require('./remote-probes.cjs').create(store,store.network);
+        store.remoteJobs=require('./remote-jobs.cjs').create(store,hub);
+        store.terminals=require('./terminals.cjs').create(store,hub);
+        hub.attach?.(store);
+      }
       if(!manualClock)timer=setInterval(()=>{
         try {advance();}
         catch {errorCode='OPEN_FAILED';close();}
@@ -91,7 +99,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     }
   }
   function health(){
-    return {ready:!!store,version:store?.version??null,configured:flags,...env.JIEPAI_ENGINE_CONFIG?{engineering:true}:{},
+    return {ready:!!store,version:store?.version??null,configured:flags,...hub?{hub:true}:{},...env.JIEPAI_ENGINE_CONFIG?{engineering:true}:{},
       capabilities:{simulate:!!store && flags.simulate,real:!!store&&!!local?.enabled()},code:errorCode??null,reason:messages[errorCode]||''};
   }
   function authorize(req,origin) {
@@ -106,12 +114,16 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       authorize(req,origin);
       if (req.method==='GET' && req.url==='/api/agent/health') return respond(res,200,health());
       if(!store) reject(503,errorCode,messages[errorCode]);
-      const key=req.headers['x-jiepai-owner'],seat=req.headers['x-jiepai-seat'];
+      const key=hub?.ownerId||req.headers['x-jiepai-owner'],seat=req.headers['x-jiepai-seat'];
       if (!seat&&(!key || !/^[a-f0-9-]{36}$/.test(key))) reject(401,'IDENTITY','请先确认本地工作区身份。');
       const body=req.method==='POST'?await json(req):{};
       const actor=seat?require('./actors.cjs').principal(store.db,origin,seat):{owner:hash(key),source:origin};
+      if(hub){
+        hub.verify(req);
+        if(actor.owner!==hash(hub.ownerId)||origin!==hub.origin)reject(403,'HUB','当前身份无权访问。');
+      }
       const verifySeat=seat?()=>require('./actors.cjs').principal(store.db,origin,seat):null;
-      const result=await route({store,flags,actor,body,local,calls,stream,method:req.method,url:new URL(req.url,origin),verifySeat});
+      const result=await route({store,flags,actor,body,local,calls,stream,method:req.method,url:new URL(req.url,origin),verifySeat,session:hub?.session(req)});
       respond(res,200,result);
     } catch(error) {
       if (error.expose) return respond(res,error.status,{error:error.code,message:error.message,details:error.details});
@@ -119,8 +131,13 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     }
   }
   function disconnect(){stream?.close();stream=null;}
-  function upgrade(req,socket,head){if(!stream)socket.destroy();else stream.upgrade(req,socket,head);}
-  const close=()=>{ clearInterval(timer);disconnect();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.close(); store=null; };
+  function upgrade(req,socket,head){
+    if(!stream)return socket.destroy();
+    if(hub&&req.url==='/node/v1')return store.network.upgrade(req,socket,head);
+    if(hub&&req.url==='/hub/console/v1')return store.terminals.upgrade(req,socket,head,hub.session(req));
+    stream.upgrade(req,socket,head,hub?.origin);
+  }
+  const close=()=>{ clearInterval(timer);disconnect();store?.terminals?.close();store?.network?.close();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.close();store=null; };
   const monitor=()=>store?require('./supervision.cjs').summary(store):null;
   return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,monitor,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))

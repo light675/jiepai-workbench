@@ -25,6 +25,14 @@ user-data/
 !package-lock.json
 !docs/execution.example.json
 !docs/engineering.example.json
+!docs/node.example.json
+!docs/terminal.example.json
+!docs/tunnel.example.json
+!docs/gate.example.json
+*.secret
+*.code
+known_hosts
+id_ed25519*
 backups/
 *.zip
 *.sqlite

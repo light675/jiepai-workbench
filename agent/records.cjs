@@ -16,7 +16,9 @@ function page(query,max=100){
   return {limit,after};
 }
 const joined=`SELECT r.*, b.source,b.instance,b.generation,b.project_id,b.task_id,b.retired_at,b.baseline,
-  s.revision,s.input,s.digest, COALESCE(d.member,ta.member,cs.member) AS member,d.scenario,d.remaining_ms,d.due_at,
+  s.revision,s.input,s.digest, COALESCE(d.member,ta.member,cs.member,nj.member) AS member,d.scenario,d.remaining_ms,d.due_at,
+  nj.device AS remote_id,nj.step AS remote_step,nj.strategy AS remote_strategy,nj.seq AS remote_seq,nj.confirmed AS remote_confirmed,
+  nj.receipt AS remote_receipt,nj.outcome AS remote_outcome,nj.pid AS remote_pid,nj.epoch AS remote_epoch,
   cs.id AS change_id,cs.state AS change_state,cs.source_id AS change_source,
   le.plan,le.program_version,le.exit_code,le.exit_signal,le.outcome,le.stats,le.fixture,le.target_digest,le.process_id,
   a.version,a.simulated,a.payload AS artifact,a.digest AS artifact_digest,
@@ -28,6 +30,7 @@ const joined=`SELECT r.*, b.source,b.instance,b.generation,b.project_id,b.task_i
   LEFT JOIN simulation d ON d.run_id=r.id LEFT JOIN artifacts a ON a.run_id=r.id
   LEFT JOIN team_assignments ta ON ta.run_id=r.id LEFT JOIN local_executions le ON le.run_id=r.id
   LEFT JOIN changesets cs ON cs.id=r.id
+  LEFT JOIN node_jobs nj ON nj.id=r.id
   LEFT JOIN reviews rv ON rv.run_id=r.id AND rv.artifact_version=a.version
   LEFT JOIN applications ap ON ap.review_id=rv.id
   LEFT JOIN stale_runs st ON st.run_id=r.id LEFT JOIN run_contexts rc ON rc.run_id=r.id`;
@@ -46,6 +49,8 @@ function record(row,detail=true){
       ackAt:row.ack_at,settledNote:row.settled_note}:null};
   if(row.stale_reason)r.recheck=row.stale_reason;
   if(row.change_id)r.engineering={id:row.id,state:row.change_state,source:row.change_source};
+  if(row.remote_step)r.remote={device:row.remote_id,epoch:row.remote_epoch,step:row.remote_step,strategy:row.remote_strategy,seq:row.remote_seq,
+    confirmed:!!row.remote_confirmed,receipt:row.remote_receipt,outcome:row.remote_outcome,pid:row.remote_pid};
   if(detail&&row.dispatch_context)r.dispatchContext={...JSON.parse(row.dispatch_context),digest:row.dispatch_digest};
   if(row.plan){
     const plan=JSON.parse(row.plan);

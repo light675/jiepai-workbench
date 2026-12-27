@@ -26,6 +26,7 @@
     "playwright-core": "1.66.1"
   },
   "dependencies": {
+    "@xterm/xterm": "6.0.0",
     "ws": "8.23.4"
   }
 }

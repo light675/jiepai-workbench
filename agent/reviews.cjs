@@ -14,6 +14,11 @@ function valid(row,db,actor,store){
   if(row.status!=='succeeded'||!row.artifact||hash(row.artifact)!==row.artifact_digest)
     reject(409,'BAD_ARTIFACT','缺少可核对的原始产物。');
   const result=JSON.parse(row.artifact);
+  if(row.executor==='node'){
+    const job=db.prepare('SELECT * FROM node_jobs WHERE id=?').get(row.id);
+    require('./node-proof.cjs').proof(store,job);
+    if(job.receipt!==result.receipt)reject(409,'BAD_RECEIPT','执行端交付与验收版本不匹配。');
+  }
   if(result.snapshot!==row.snapshot_id || result.revision!==row.revision)
     reject(409,'EXPIRED','结果与任务修订不匹配，必须重新委派。');
   if(row.plan){

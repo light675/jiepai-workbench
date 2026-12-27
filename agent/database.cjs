@@ -6,7 +6,7 @@ const {randomUUID,createHash} = require('node:crypto');
 
 const APP_ID = 0x4a505254; // JPRT
 const root = fs.realpathSync(path.join(__dirname,'..'));
-const migrations = ['001-runtime.sql','002-simulation.sql','003-teams.sql','004-execution.sql','005-cooperation.sql','006-memory.sql','007-engineering.sql','008-hosted.sql'];
+const migrations = ['001-runtime.sql','002-simulation.sql','003-teams.sql','004-execution.sql','005-cooperation.sql','006-memory.sql','007-engineering.sql','008-hosted.sql','009-nodes.sql'];
 const hash = data=>createHash('sha256').update(data).digest('hex');
 const defaultDir = () => process.env.JIEPAI_DATA_DIR || path.join(process.env.LOCALAPPDATA || os.homedir(), 'Jiepai','runtime');
 const failure = code => Object.assign(Error(code), {runtimeCode:code});

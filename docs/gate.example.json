@@ -1,0 +1,9 @@
+{
+  "user": "jpfiles",
+  "gate": "替换为文件守卫专用UUID",
+  "role": "files",
+  "root": "/home/jpfiles/exchange",
+  "read": ["sample.txt"],
+  "create": ["upload.txt"],
+  "expires": 0
+}

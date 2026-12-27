@@ -35,7 +35,7 @@ const AgentCapacity=(()=>{
         pair(input('used','累计使用',a.used),input('remaining','当前剩余',a.remaining==null?null:a.remaining+a.active))+
         pair(time('until','有效至 · 上海时间',a.until),time('resetAt','预计重置 · 上海时间',a.resetAt))+
         pair(input('parallel','账号最大并发',a.parallel||1,1,10000,true),input('reserved','关键任务预留并发',a.reserved||0,0,10000,true))+
-        note(a.id==='mock'?'模拟器仅用于隔离演练。':probe?'最近探测 · '+probe.name+' · '+when(probe.at)+(probe.fixture?' · 替身':''):'如需解除限额，请先到本机 CLI 重新探测。')+
+        note(a.id==='mock'?'模拟器仅用于隔离演练。':probe?'最近探测 · '+probe.name+' · '+when(probe.at)+(probe.fixture?' · 替身':''):'如需解除限额，请先到本机 CLI 或设备详情重新探测，再核实读数。')+
         note('到达重置时间会暂停使用旧读数。余额未知时不承诺恢复时间。')+
         check('checked','确认本次登记同步作用于该账号的所有项目','yes'),{},'保存本次核验',async fd=>{
           if(!fd.get('checked'))throw Error('请确认变更范围。');

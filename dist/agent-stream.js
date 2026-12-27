@@ -37,7 +37,7 @@ const AgentStream=(()=>{
       try{
         const {ticket}=await AgentClient.request('/stream-ticket',m.scope);
         if(closed)return;
-        const ws=socket=new WebSocket('ws://'+location.host+'/api/agent/stream');
+        const ws=socket=new WebSocket((AgentClient.hub?'wss://':'ws://')+location.host+'/api/agent/stream');
         ws.onopen=()=>{if(!closed)ws.send(JSON.stringify({ticket,after:s.after}));};
         ws.onmessage=e=>{
           if(closed||ws!==socket)return;

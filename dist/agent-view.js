@@ -227,7 +227,11 @@ const AgentViews=(()=>{
     const a=r.application;
     const controls=[],manual=r.executor==='workspace';
     if(r.engineering)controls.push(act('change','工程交付','check','ag-primary',idAttr(r.id)));
-    if(!manual){
+    if(r.remote){
+      controls.push(act('nodeJob','设备与回执','layers','',idAttr(r.id)));
+      if(r.status==='interrupted')controls.push(act('reconcile','核对原作业','alert'));
+      if(isLive(r)&&r.status!=='stopping')controls.push(act('cancel','停止作业','stop','ag-danger'));
+    }else if(!manual){
     if(!r.local&&['running','queued'].includes(r.status))controls.push(act('pause-run','暂停','pause'));
     if(r.status==='paused')controls.push(act('resume','继续','play'));
     if(r.status==='interrupted')controls.push(r.local?act('local-check','核对原进程','alert'):act('reconcile','核对后恢复','play'));
@@ -245,6 +249,9 @@ const AgentViews=(()=>{
       (r.dispatchContext?.memory?AgentHandover.manifest(r.dispatchContext.memory,true):'')+
       (r.dispatchContext?'<details class="ag-evidence"><summary>前置产物、计划与指令</summary><pre>'+esc(JSON.stringify(r.dispatchContext,null,2))+'</pre></details>':'')+
       (r.local?AgentLocal.details(r):'')+
+      (r.remote?'<p class="ag-note">'+esc((r.remote.device?'设备 '+r.remote.device.slice(0,8)+' · 连接代次 '+r.remote.epoch:'等待设备')+
+        ' · 事件 '+r.remote.seq+' · '+r.reason)+'</p>'+(r.artifact?'<details class="ag-evidence"><summary>原文证据与逐项差异</summary><pre>'+
+        esc(JSON.stringify(r.artifact.diff,null,2))+'</pre></details>':''):'')+
       '<details class="ag-evidence"><summary>委派目标与快照</summary><p>'+esc(r.input.goal)+'</p>'+
       '<ol>'+r.input.acceptance.map(check=>'<li>'+esc(check.check)+'</li>').join('')+'</ol>'+
       '<pre>'+esc(JSON.stringify(r.input.context,null,2))+'</pre></details>'+

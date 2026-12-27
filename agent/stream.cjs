@@ -32,10 +32,10 @@ function createStream(store){
       s.after=items.at(-1)?.seq??s.after;s.first=false;
     }
   }
-  function upgrade(req,socket,head){
-    const host='127.0.0.1:'+req.socket.localPort;
+  function upgrade(req,socket,head,secureOrigin){
+    const host=secureOrigin?new URL(secureOrigin).host:'127.0.0.1:'+req.socket.localPort;
     if(closed||req.method!=='GET'||req.url!=='/api/agent/stream'||req.headers.host!==host||
-        req.headers.origin!=='http://'+host||!['same-origin',undefined].includes(req.headers['sec-fetch-site'])||
+        req.headers.origin!==(secureOrigin||'http://'+host)||!['same-origin',undefined].includes(req.headers['sec-fetch-site'])||
         server.clients.size>=64){socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return;}
     server.handleUpgrade(req,socket,head,ws=>{
       const timeout=setTimeout(()=>ws.terminate(),5000).unref();

@@ -32,9 +32,9 @@ function save(db,r,kind,at,extra={}){
     r.status==='interrupted'?'先确认原进程和写入已停止':r.status==='failed'||r.decision==='rejected'?'定位失败原因，说明差异后重新委派':
     r.decision==='accepted'?'检查浏览器写入回执':artifact?'复核产物、测试和版本后再验收':'核对原任务和节点状态';
   const body={title:input.context.task.title,goal:input.goal,acceptance:input.acceptance,revision:r.revision,input:r.digest,
-    baseline:r.target_digest||r.baseline,model:plan?.model||null,executor:r.executor,fixture:!!r.fixture,
-    simulated:r.executor==='mock'||!!r.fixture,node:plan?.nodeName||null,environment:artifact?.environment||null,
-    workspace:plan?'jobs/'+r.id+'/work':null,files:plan?.files||[],changes,version:r.version,artifact:r.artifact_digest,
+    baseline:r.target_digest||ctx.baseline||r.baseline,model:plan?.model||ctx.model||null,executor:r.executor,fixture:!!r.fixture,
+    simulated:r.executor==='mock'||!!r.fixture,node:plan?.nodeName||r.remote_id||null,environment:artifact?.environment||null,
+    workspace:plan||r.remote_id?'jobs/'+r.id+'/work':null,files:plan?.files||artifact?.files||[],changes,version:r.version,artifact:r.artifact_digest,
     evidence:artifact?.diff?.evidence||null,tests:artifact?.checks||[],decision:r.decision,applied:r.applied,status:r.status,
     sources:ctx.memory?.manifest||[],prerequisites:ctx.prerequisites||[],directive:latest||null,context:r.dispatch_digest,
     done:artifact?.summary||'',todo:issued?'':incomplete||next,failed:r.status==='failed'||r.decision==='rejected'?incomplete:'',

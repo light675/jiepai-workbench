@@ -3,7 +3,7 @@ const AgentCollab=(()=>{
   const api=AgentClient.request;
   const navigation=[['queue','派工队列'],['plan','任务依赖'],['directives','待办指令'],['topics','主题会话'],['meetings','专题会'],['bulletins','公告板'],
     ['hosting','项目托管'],['cycles','自主迭代'],['capacity','额度与预算'],['supervision','运行监控'],['engineering','工程交付'],['sources','工程来源'],['versions','稳定版本'],
-    ['shapes','接口分析'],['knowledge','工程知识库'],['context','任务上下文'],['handover','运行交接'],['calls','模型调用'],['access','控制与席位']];
+    ['nodes','设备管理'],['shapes','接口分析'],['knowledge','工程知识库'],['context','任务上下文'],['handover','运行交接'],['calls','模型调用'],['access','控制与席位']];
   const attr=(name,x)=>' '+name+'="'+esc(String(x))+'"';
   const btn=(key,label,id='',kind='')=>'<button type="button" class="ag-btn '+kind+'" data-co="'+esc(key)+'"'+attr('data-key',id)+'>'+esc(label)+'</button>';
   const title=(label,tail='')=>'<div class="co-title"><h3>'+esc(label)+'</h3><div class="co-line">'+tail+'</div></div>';
@@ -17,6 +17,7 @@ const AgentCollab=(()=>{
   const empty=msg=>'<div class="co-empty">'+esc(msg)+'</div>';
   const tools={api,btn,title,check,text,note,options,field,when,raw,empty,attr};
   function tabFor(screen){
+    if(screen.startsWith('node'))return 'nodes';
     if(screen.startsWith('shape'))return 'shapes';
     if(screen.startsWith('cycle'))return 'cycles';
     if(['capStats','capRules','capRead'].includes(screen))return 'capacity';
@@ -97,6 +98,7 @@ const AgentCollab=(()=>{
       }
     }
     async function loadPanel(name,keyValue){
+      if(tabFor(name)==='nodes')return AgentNodes.render(ctx,name,keyValue);
       if(tabFor(name)==='shapes')return AgentApiShapes.render(ctx,name);
       if(tabFor(name)==='cycles')return AgentCycles.render(ctx,name,keyValue);
       if(name==='supervision')return AgentSupervision.render(ctx);

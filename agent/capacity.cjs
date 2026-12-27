@@ -70,9 +70,12 @@ function policies(req,key){
   });
 }
 const emulation={provider:'节拍模拟',alias:'离线演练'};
-function accounts(db,key,actor){
+const remoteSources=(db,key,actor)=>require('./remote-probes.cjs').sources(db,key,actor);
+function accounts(db,key,actor,remote=remoteSources(db,key,actor)){
   const {team}=roster(db,key);
-  return [{...emulation,id:'mock'},...(team.enabled?team.config.accounts:[])].map(a=>({...a,quota:quotaId(actor,a)}));
+  const list=[{...emulation,id:'mock'},...(team.enabled?team.config.accounts:[])].map(a=>({...a,quota:quotaId(actor,a)}));
+  for(const {account} of remote)if(!list.some(x=>x.quota===account.quota))list.push(account);
+  return list;
 }
 function balance(db,q,now){
   const r=latest(db,q);
@@ -118,10 +121,11 @@ function sample(req,key){
       if(remaining===null)reject(409,'PROBE_REQUIRED','额度受限后不能改为未知来解除限制。请先重新探测并核实读数。');
       // A fresh CLI probe checks identity and availability. Only the separate
       // operator reading can assert remaining calls for opaque subscriptions.
-      const available=req.local.policy.describe({actor,url:{searchParams:new URLSearchParams(Object.fromEntries(names.map(k=>[k,f[k]])))}});
-      const item=available.resources?.find(x=>quotaId(actor,{provider:x.provider,alias:x.account})===a.quota&&
+      const available=req.local?.policy?.describe({actor,url:{searchParams:new URLSearchParams(Object.fromEntries(names.map(k=>[k,f[k]])))}});
+      const item=available?.resources?.find(x=>quotaId(actor,{provider:x.provider,alias:x.account})===a.quota&&
         x.check?.id===f.probeId&&x.check?.at>prev.observed_at&&x.check?.at>now-600000&&x.check?.stage!=='failed');
-      if(!item)reject(409,'PROBE_REQUIRED','请先在本机 CLI 重新探测这个账号，再核对供应方的额度读数。');
+      const remote=store.remoteProbes?.results(key,a.quota).find(x=>x.id===f.probeId&&x.at>prev.observed_at);
+      if(!item&&!remote)reject(409,'PROBE_REQUIRED','请先在本机 CLI 或授权设备重新探测这个账号，再核对供应方的额度读数。');
     }
     const data=recordSample(db,actor,a,prev,{kind,origin,remaining,used,parallel,reserved,resetAt,until},now);
     journal(db,key,'capacity.sample',a.quota,actor,{kind,revision:data.revision,probeId:f.probeId||null});
@@ -313,10 +317,12 @@ function view(req,key){
   const {store,actor}=req,{db}=store,now=Date.now();
   const {team}=roster(db,key);
   const api=req.local?.policy?.describe(req);
-  const pools=accounts(db,key,actor).map(a=>{
+  const remote=remoteSources(db,key,actor);
+  const pools=accounts(db,key,actor,remote).map(a=>{
     const read=balance(db,a.quota,now);
     const probes=(api?.resources||[]).filter(x=>quotaId(actor,{provider:x.provider,alias:x.account})===a.quota&&x.check?.stage!=='failed'&&x.check)
-      .map(x=>({id:x.check.id,at:x.check.at,name:x.model,fixture:api.fixture})).sort((a,b)=>b.at-a.at);
+      .map(x=>({id:x.check.id,at:x.check.at,name:x.model,fixture:api.fixture}))
+      .concat(store.remoteProbes?.results(key,a.quota,remote)||[]).sort((a,b)=>b.at-a.at);
     return {...a,...read,probes,budget:config(db,actor.owner,'account/'+a.quota)};
   });
   const history=db.prepare(`SELECT id,model,role,node,task,kind,work,simulated,state,difficulty,requested_at,spent_ms,actual_tokens,actual_cents,outcome,

@@ -25,7 +25,8 @@ function stopAll(req){
       control({...req,body:{...fields,mode}});
     }
     for(const r of db.prepare('SELECT DISTINCT scope FROM execution_grants WHERE owner=?').all(actor.owner))keys.add(r.scope);
-    for(const key of keys){req.local.control(key,mode);req.calls.stopChannel(key);}
+    for(const key of keys){req.local.control(key,mode);req.calls.stopChannel(key);store.remoteJobs?.control(key,mode);}
+    store.terminals?.stopAgents();
   }
   return {mode,projects:keys.size};
 }
@@ -33,10 +34,13 @@ function suspend(req,key){
   const {body,actor,store}=req,db=store.db;
   owner(actor);object(body,names);
   control({...req,body:{...body,mode:'paused'}});
+  store.remoteJobs?.control(key,'paused',true);
+  store.terminals?.stopAgents(key);
   const rows=db.prepare(joined+' WHERE r.owner=? AND b.source=? AND b.instance=? AND b.generation=? AND b.project_id=? AND r.status IN '+liveStatus)
     .all(actor.owner,actor.source,body.instance,body.generation,body.projectId);
   let paused=0,pending=0;
   for(const r of rows){
+    if(r.executor==='node'){pending++;continue;}
     if(['paused','interrupted','stopping'].includes(r.status)){pending+=Number(r.status!=='paused');continue;}
     if(r.plan){
       req.local.command({...req,body:{action:'cancel'}},r);pending++;

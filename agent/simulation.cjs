@@ -23,7 +23,9 @@ function transition(db,row,to,reason,at=Date.now()){
   require('./capacity.cjs').finish(db,row.id,to,{usage:{input:0,output:0},release:row.status==='queued'&&to==='cancelled'},at);
 }
 function checkEligibility(db,actor,row,revision,options={}) {
-  checkControl(db,actor,row);
+  const runningNode=options.continuing===true&&row.executor==='node'&&row.binding_id&&
+    db.prepare("SELECT 1 FROM node_jobs WHERE id=? AND step='committed' AND terminate=0").get(row.id);
+  if(!runningNode||controlMode(db,scope(actor,scopeOf(row)))!=='paused')checkControl(db,actor,row);
   if (row.retired_at!==null)reject(409,'RETIRED','当前绑定已失效，请重新确认。');
   const snap=compare(db,row.binding_id||row.id,revision);
   require('./hosted.cjs').canDispatch(db,scope(actor,scopeOf(row)),row,snap);

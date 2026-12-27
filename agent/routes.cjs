@@ -7,6 +7,21 @@ const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  if(/^\/terminals(?:\/|$)/.test(path)){
+    if(!store.terminals){
+      if(method==='GET'&&path==='/terminals')return {configured:false,items:[],grants:[],history:[]};
+      reject(403,'TERMINAL_OFF','本机服务未开放终端。');
+    }
+    return store.terminals.route(req,path);
+  }
+  if(/^\/nodes(?:\/|$)/.test(path)){
+    require('./actors.cjs').owner(actor);
+    if(!store.network){
+      if(method==='GET'&&path==='/nodes')return {enabled:false};
+      reject(403,'HUB_DISABLED','只允许在独立的已认证主控上进行设备操作。');
+    }
+    return store.network.route(req,path);
+  }
   if(/^\/hosting(?:\/|$)/.test(path))return require('./hosted.cjs').route(req,path);
   if(/^\/capacity(?:\/|$)/.test(path))return require('./capacity.cjs').route(req,path);
   if(/^\/supervision(?:\/|$)/.test(path))return require('./supervision.cjs').route(req,path);
@@ -35,6 +50,8 @@ function route(req) {
     if(path==='/controls'){
       const result=control(req);
       req.local.control(scope(actor,req.body),result.mode);
+      store.remoteJobs?.control(scope(actor,req.body),result.mode);
+      if(result.mode==='stopped')store.terminals?.stopAgents(scope(actor,req.body));
       if(result.mode==='stopped')req.calls.stopChannel(scope(actor,req.body));
       return result;
     }
@@ -42,6 +59,10 @@ function route(req) {
     if(runRoute){
       if(runRoute[2]==='reviews')return review(req,runRoute[1]);
       const row=run(store.db,actor,runRoute[1]);
+      if(row.executor==='node'){
+        if(!store.remoteJobs)reject(409,'HUB_DISABLED','请在原主控核对执行端。');
+        return store.remoteJobs.command(req,row);
+      }
       if(row.executor==='workspace')reject(409,'WORKSPACE','请到工程交付页核对、撤回或建立修复单。');
       return row.plan?req.local.command(req,row):command(req,row.id);
     }
