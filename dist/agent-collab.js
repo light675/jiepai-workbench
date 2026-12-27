@@ -2,8 +2,8 @@
 const AgentCollab=(()=>{
   const api=AgentClient.request;
   const navigation=[['queue','派工队列'],['plan','任务依赖'],['directives','待办指令'],['topics','主题会话'],['meetings','专题会'],['bulletins','公告板'],
-    ['engineering','工程交付'],['sources','工程来源'],['versions','稳定版本'],
-    ['knowledge','工程知识库'],['context','任务上下文'],['handover','运行交接'],['calls','模型调用'],['access','控制与席位']];
+    ['hosting','项目托管'],['cycles','自主迭代'],['capacity','额度与预算'],['supervision','运行监控'],['engineering','工程交付'],['sources','工程来源'],['versions','稳定版本'],
+    ['shapes','接口分析'],['knowledge','工程知识库'],['context','任务上下文'],['handover','运行交接'],['calls','模型调用'],['access','控制与席位']];
   const attr=(name,x)=>' '+name+'="'+esc(String(x))+'"';
   const btn=(key,label,id='',kind='')=>'<button type="button" class="ag-btn '+kind+'" data-co="'+esc(key)+'"'+attr('data-key',id)+'>'+esc(label)+'</button>';
   const title=(label,tail='')=>'<div class="co-title"><h3>'+esc(label)+'</h3><div class="co-line">'+tail+'</div></div>';
@@ -17,6 +17,10 @@ const AgentCollab=(()=>{
   const empty=msg=>'<div class="co-empty">'+esc(msg)+'</div>';
   const tools={api,btn,title,check,text,note,options,field,when,raw,empty,attr};
   function tabFor(screen){
+    if(screen.startsWith('shape'))return 'shapes';
+    if(screen.startsWith('cycle'))return 'cycles';
+    if(['capStats','capRules','capRead'].includes(screen))return 'capacity';
+    if(['hostInspect','hostLog','hostExport'].includes(screen))return 'hosting';
     if(['source','authorize'].includes(screen))return 'sources';
     if(['stable','restore','settle','business'].includes(screen))return 'versions';
     if(['change','propose','workspace','upload','seal','cancelChange','test','audit','director','external','rejectChange','merge','reclaim'].includes(screen))return 'engineering';
@@ -47,8 +51,8 @@ const AgentCollab=(()=>{
       const links=navigation.map(([id,name])=>'<button type="button" data-tab="'+id+'" aria-pressed="'+(id===tab)+'">'+esc(name)+'</button>').join('');
       modal('项目协作','<form id="ag-coop" class="ag-form" data-screen="'+esc(screen)+'">'+
         '<nav class="co-nav" aria-label="项目协作">'+links+'</nav>'+
-        '<div class="co-main"><div class="co-heading"><div><small>'+esc(m.project.name)+'</small><h2>'+esc(label)+
-        helpButton(['knowledge','handover','context','sources','engineering','versions'].includes(tab)?'agent-'+tab:'agent-coop',label)+'</h2></div><button class="ag-btn ag-quiet" type="button" data-co="reload" title="重新读取"><span class="co-dot" data-live="'+(!!m.live)+'"></span>刷新</button></div>'+
+        '<div class="co-main"><div class="co-heading"><div><small>'+esc(m.project.name)+'</small><h2'+(tab==='cycles'?' tabindex="-1" autofocus':'')+'>'+esc(label)+
+        helpButton(Object.hasOwn(SECTION_GUIDES,'agent-'+tab)?'agent-'+tab:'agent-coop',label)+'</h2></div><button class="ag-btn ag-quiet" type="button" data-co="reload" title="重新读取"><span class="co-dot" data-live="'+(!!m.live)+'"></span>刷新</button></div>'+
         '<div class="dialog-body co-body">'+html+'<p class="form-error" role="alert" hidden></p></div>'+
         (submit?'<div class="dialog-actions"><button class="ag-btn" type="button" data-tab="'+esc(tab)+'">返回列表</button>'+
           '<button type="submit" class="ag-btn ag-primary">'+esc(submit)+'</button></div>':'')+'</div></form>');
@@ -93,6 +97,11 @@ const AgentCollab=(()=>{
       }
     }
     async function loadPanel(name,keyValue){
+      if(tabFor(name)==='shapes')return AgentApiShapes.render(ctx,name);
+      if(tabFor(name)==='cycles')return AgentCycles.render(ctx,name,keyValue);
+      if(name==='supervision')return AgentSupervision.render(ctx);
+      if(tabFor(name)==='capacity')return AgentCapacity.render(ctx,name,keyValue);
+      if(tabFor(name)==='hosting')return AgentHosting.render(ctx,name);
       if(['sources','engineering','versions'].includes(tabFor(name)))return AgentEngineering.render(ctx,name,keyValue);
       if(tabFor(name)==='knowledge')return AgentKnowledge.render(ctx,name,key);
       if(['context','handover'].includes(tabFor(name)))return AgentHandover.render(ctx,name,key);

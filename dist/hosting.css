@@ -1,0 +1,22 @@
+.hs-summary {display:grid;gap:14px;margin:4px 0 12px;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:10px;min-width:0;overflow-wrap:anywhere}
+.hs-summary small {display:block;margin-top:5px;color:var(--muted)}
+.hs-stats {display:flex;gap:12px;flex-wrap:wrap}
+.hs-stats span {flex:1;min-width:52px;font-size:12px;color:var(--muted)}
+.hs-stats b {display:block;font-size:20px;line-height:1.5;color:var(--ink);font-variant-numeric:tabular-nums}
+.co-body .hs-warn {padding-inline-start:10px;border-inline-start:3px solid var(--accent);color:var(--ink)}
+.cp-limits {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,94px),1fr));gap:9px;min-width:0;border:1px solid var(--line);border-radius:8px;margin:0 0 14px;padding:12px}
+.cp-limits legend {font-weight:600;padding-inline:4px}
+.cp-limits label,.cp-limits input,.co-body .co-pair input {min-width:0;max-width:100%}
+.co-body input[type="number"],.co-body input[type="datetime-local"],.co-body input[type="time"] {font-variant-numeric:tabular-nums;width:100%}
+
+
+.cy-status button {color:var(--accent);min-height:28px;line-height:1.45;max-width:185px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.cy-status button:hover {text-decoration:underline;text-underline-offset:3px}
+.cy-item {display:grid;gap:14px;border-top:1px solid var(--line);padding:18px 0 4px;grid-template-columns:minmax(0,1fr)}
+.cy-item .cp-limits {margin-bottom:0}
+.cy-file {padding:12px 14px;border-radius:7px;background:var(--inset)}
+.cy-check {margin-top:10px}
+.cy-progress {display:flex;align-items:center;gap:14px;font-size:13px;font-variant-numeric:tabular-nums}
+.cy-progress progress {flex:1;height:10px;min-width:10px;accent-color:var(--accent)}
+.cy-stop.ag-btn {color:var(--rose)}
+@media(max-width:1050px){.cy-status button {max-width:108px}}

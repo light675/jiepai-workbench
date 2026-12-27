@@ -62,7 +62,10 @@ const ProjectAccess = (() => {
   function read(storage=localStorage) {
     const raw=storage.getItem(STORAGE_KEY);
     if (raw===null) return {raw,workspace:null};
-    try { return {raw,workspace:validateWorkspace(JSON.parse(raw))}; }
+    try {
+      const workspace=validateWorkspace(JSON.parse(raw));
+      return {raw,workspace:typeof AgentHosting==='undefined'?workspace:AgentHosting.project(workspace)};
+    }
     catch { return {raw,workspace:null,invalid:true}; }
   }
   function identity(create=false) {
@@ -84,16 +87,17 @@ const ProjectAccess = (() => {
     const {instance,owner}=source;
     localStorage.setItem(sourceKey,JSON.stringify({instance,owner,generation:crypto.randomUUID()}));
   }
-  function commit(next,expected,{restore=false}={}) {
+  function commit(next,expected,{restore=false,promote=false}={}) {
     if (localStorage.getItem(STORAGE_KEY)!==expected) {
       throw Object.assign(Error('数据已在其他窗口改动，请刷新后重试。'),{code:'STALE_WORKSPACE'});
     }
-    const workspace=validateWorkspace(next);
+    const value=promote||typeof AgentHosting==='undefined'?next:AgentHosting.personal(next,expected,restore);
+    const workspace=validateWorkspace(value);
     const raw=JSON.stringify(workspace);
     // Invalidate first. A failed import can require reconfirmation, but never accepts an old result for a new source.
     if (restore || expected===null) invalidateSource();
     localStorage.setItem(STORAGE_KEY,raw);
-    return {raw,workspace};
+    return {raw,workspace:typeof AgentHosting==='undefined'?workspace:AgentHosting.project(workspace)};
   }
   function exclusive(fn,required=true) {
     const locks=globalThis.navigator?.locks;
@@ -128,7 +132,8 @@ const ProjectAccess = (() => {
     });
   }
   function coordinated() {return !!(navigator.locks?.request && globalThis.indexedDB && crypto.subtle);}
-  function needsLock() {return AgentClient.enabled || localStorage.getItem(fenceKey)!==null || localStorage.getItem(sourceKey)!==null;}
+  function needsLock() {return AgentClient.enabled || localStorage.getItem(fenceKey)!==null || localStorage.getItem(sourceKey)!==null ||
+    typeof AgentHosting!=='undefined'&&AgentHosting.has();}
   async function checkRevision(expected,allowRecovery=false) {
     const [prev,digest]=await Promise.all([revision(),fingerprint(expected)]);
     if(localStorage.getItem(STORAGE_KEY)!==expected)throw stale();
@@ -144,13 +149,15 @@ const ProjectAccess = (() => {
     if(localStorage.getItem(STORAGE_KEY)!==expected)throw stale();
     return source;
   }
-  async function guarded(next,expected,commitFn,{recover=false,required=false}={}) {
+  async function guarded(next,expected,commitFn,{recover=false,required=false,promote=false}={}) {
     if (!coordinated()) {
       if (required || localStorage.getItem(fenceKey)!==null) throw stale();
       return commitFn();
     }
     const {prev}=await checkRevision(expected,recover);
-    const digest=await fingerprint(JSON.stringify(validateWorkspace(next)));
+    if(typeof AgentHosting!=='undefined')await AgentHosting.check(expected);
+    const value=promote||typeof AgentHosting==='undefined'?next:AgentHosting.personal(next,expected,recover);
+    const digest=await fingerprint(JSON.stringify(validateWorkspace(value)));
     localStorage.setItem(fenceKey,'1');
     await revision({digest,pending:true});
     let result=false;
@@ -170,6 +177,7 @@ const ProjectAccess = (() => {
   }
   async function reconcile(expected) {
     return exclusive(async()=>{
+      if(typeof AgentHosting!=='undefined')await AgentHosting.preventRestore();
       const raw=localStorage.getItem(STORAGE_KEY);
       if(raw!==expected || raw===null)throw stale();
       validateWorkspace(JSON.parse(raw));

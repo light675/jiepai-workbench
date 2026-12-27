@@ -42,7 +42,8 @@ function review(req,id) {
     if(action!=='reject')valid(row,db,actor,store);
     if(action==='reject'&&row.change_id)require('./assurance.cjs').rejectChange(req,row,reason);
     const now=Date.now(),decision=action==='reject'?'rejected':'accepted';
-    db.prepare('UPDATE reviews SET decision=?,reviewer=?,reason=?,at=? WHERE id=?').run(decision,actor.owner,reason,now,row.review_id);
+    const reviewer=req.ruleReview?'rule:'+req.ruleReview:actor.owner;
+    db.prepare('UPDATE reviews SET decision=?,reviewer=?,reason=?,at=? WHERE id=?').run(decision,reviewer,reason,now,row.review_id);
     if(action!=='reject'){
       const applyId=randomUUID(),result=JSON.parse(row.artifact);
       const payload={userNote:note,applyId,recordedAt:new Date(now).toISOString(),
@@ -60,6 +61,8 @@ function application(req,applyId,op) {
     const info=db.prepare('SELECT v.run_id FROM applications a JOIN reviews v ON v.id=a.review_id WHERE a.id=?').get(uuid(applyId));
     if(!info)reject(404,'NO_APPLICATION','找不到待写入结果。');
     const row=run(db,actor,info.run_id);
+    if(!req.hostCommit&&require('./hosted.cjs').current(db,require('./records.cjs').scope(actor,require('./records.cjs').scopeOf(row))))
+      reject(409,'HOSTED','该项目已托管，须由服务端主本完成写入。');
     if(row.decision!=='accepted' || row.apply_id!==applyId)reject(409,'NOT_ACCEPTED','该版本尚未通过验收。');
     if(row.applied==='applied' || row.applied==='conflict')return record(row);
     const now=Date.now();

@@ -198,6 +198,7 @@ function restores(req,key,path,fields){
     JOIN bindings b ON b.id=r.binding_id JOIN applications p ON p.id=a.apply_id WHERE a.scope=? ORDER BY a.rowid DESC`)
     .all(key).map(x=>({...x,original:JSON.parse(x.payload).note,payload:undefined}));
   if(path==='/restorations'&&req.method==='GET')return {items};
+  if(require('./hosted.cjs').current(db,key))reject(409,'HOSTED','请从托管主本复核业务进度。');
   object(fields,[...names,'id','applyId','decision','reason']);
   ensure(path==='/restorations/ack'&&req.method==='POST');
   const item=items.find(x=>x.id===uuid(fields.id)&&x.applyId===uuid(fields.applyId));

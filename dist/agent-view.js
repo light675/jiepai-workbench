@@ -306,7 +306,7 @@ const AgentViews=(()=>{
     return '<div class="ag-app" data-layout="'+esc(m.layout)+'">'+toolbar(m)+
       '<div class="ag-ribbon"><div>'+act('back','返回项目','left','ag-quiet')+
         '<span class="ag-separator"></span><span class="ag-stage" title="'+esc(m.phase||'全部阶段')+'">'+esc(m.phase||'全部阶段')+'</span>'+
-        '<small>阶段模式 · 手动</small></div><div>'+
+        (m.sample?'<small>阶段模式 · 手动</small>':AgentCycles.ribbon(m.cycle))+'</div><div>'+
         (!m.sample?act('coop','协作','layers','ag-quiet','data-id="queue" title="派工、会话与专题会" aria-label="协作"')+
           act('team','团队与资源','agent','ag-quiet','title="团队与资源" aria-label="团队与资源"')+
           act('sample','ZTransfer 样例','book','ag-quiet')+act('history','运行记录','clock','ag-quiet','title="运行记录" aria-label="运行记录"'):

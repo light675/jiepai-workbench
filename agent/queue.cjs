@@ -12,6 +12,7 @@ const sim=require('./simulation.cjs');
 const {pathName}=require('./workbox.cjs');
 const {push}=require('./stream.cjs');
 const leaseMs=30000;
+const matching=require('./matching.cjs');
 const queued=['queued','claimable','waiting','blocked','assigned'];
 const activeSql=' WHERE state IN '+plan.openStates;
 const columns=['state','reason','rank','member','method','held','run_id','lease','lease_until','team_revision','instructions','claimed_at'];
@@ -34,7 +35,7 @@ function present(row){
   const {executor,scenario,paths,mode,expectedRevision,candidates,by,previous}=JSON.parse(row.instructions);
   return {id:row.id,taskId:row.task_id,bindingId:row.binding_id,runId:row.run_id,state:row.state,reason:row.reason,rank:row.rank,
     method:row.method,member:row.member,role:row.role,origin:row.origin,revision:expectedRevision,teamRevision:row.team_revision,
-    executor,scenario,paths,mode,by,previous,eligible:candidates.map(x=>x.member),held:!!row.held,
+    executor,scenario,paths,mode,by,previous,...matching.policy(JSON.parse(row.instructions)),eligible:candidates.map(x=>x.member),held:!!row.held,
     version:row.version,createdAt:row.created_at,updatedAt:row.updated_at,claimedAt:row.claimed_at,leaseUntil:row.lease_until,
     execution:row.execution||null};
 }
@@ -54,8 +55,9 @@ function release(db,row){
 }
 function enqueue(req,key){
   const {actor,store,body}=req,db=store.db;
+  require('./coordinator.cjs').guard(req,key);
   object(body,[...names,'requestId','bindingId','expectedRevision','planRevision','teamRevision','method','role','member',
-    'executor','mode','scenario','paths','candidates','previous','confirmation','priority']);
+    'executor','mode','scenario','paths','candidates','previous','confirmation','priority','difficulty','critical','deadline']);
   const requestId=uuid(body.requestId),fingerprint=hash(stable([body,actor.member||'user']));
   return store.write(()=>{
     const prior=db.prepare('SELECT * FROM work_orders WHERE scope=? AND request_id=?').get(key,requestId);
@@ -111,7 +113,7 @@ function enqueue(req,key){
     const id=randomUUID(),now=Date.now(),by=actor.member||'user';
     const origin=!actor.member?'user':canLead(db,key,actor)?'director':'proposal';
     const state=origin==='proposal'?'proposed':'queued';
-    const instructions={executor,mode,scenario,paths,candidates,expectedRevision:snap.revision,by,previous:body.previous||null};
+    const instructions={executor,mode,scenario,paths,candidates,expectedRevision:snap.revision,by,previous:body.previous||null,...matching.policy(body)};
     const rank=origin==='proposal'?0:integer(body.priority??0,0,999);
     db.prepare(`INSERT INTO work_orders(id,scope,binding_id,task_id,snapshot_id,request_id,fingerprint,method,role,member,origin,
       instructions,state,reason,rank,team_revision,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`)
@@ -153,11 +155,13 @@ function start(req,row,after,claim){
     reject(409,'WAIT_SNAPSHOT','前置已解除，请在浏览器核对该任务的最新前置快照。');
   conflictCheck(db,row.scope,info.paths);
   if(row.method==='claim'&&!claim)return change(db,row,{state:'claimable',reason:'符合职责的成员可以领取。'},'ready');
-  const member=select(db,row,info,claim);
+  const primary=select(db,row,info,claim);
   const sub={...req,actor,store:{...store,write:f=>f()},order:row.id,onCommit:fn=>after.push(fn)};
+  const {member,candidate,capacity}=matching.forOrder(sub,row,info,primary,claim);
+  sub.capacity=capacity;
   const body={requestId:randomUUID(),bindingId:b.id,expectedRevision:info.expectedRevision,member,executor:info.executor,mode:info.mode};
   const r=info.executor==='mock'?sim.dispatch({...sub,body:{...body,scenario:info.scenario}}):
-    req.local.dispatch({...sub,body:{...body,...info.candidates.find(c=>c.member===member),teamRevision:row.team_revision,confirmed:true}});
+    req.local.dispatch({...sub,body:{...body,...candidate,teamRevision:row.team_revision,confirmed:true}});
   const lease=randomUUID(),now=Date.now();
   for(const path of info.paths)db.prepare('INSERT INTO write_claims VALUES(?,?,?,?,?)').run(row.id,row.scope,path,lease,now+leaseMs);
   return change(db,row,{member,run_id:r.id,lease,lease_until:now+leaseMs,claimed_at:now,state:'running',reason:'成员和写范围已预留，等待启动。'},
@@ -194,7 +198,7 @@ function pulse(req,now=Date.now(),key=''){
   if(!db.prepare('SELECT 1 FROM work_orders'+clause+' LIMIT 1').get(...args))return;
   const after=[];
   store.write(()=>{
-    const rows=db.prepare('SELECT * FROM work_orders'+clause+' ORDER BY rank DESC,created_at ASC,rowid ASC').all(...args);
+    const rows=matching.sort(db.prepare('SELECT * FROM work_orders'+clause+' ORDER BY rank DESC,created_at ASC,rowid ASC').all(...args),now);
     for(const row of rows)if(row.run_id)settle(db,row,now);
     let work=0;
     for(const row of rows){
@@ -206,7 +210,7 @@ function pulse(req,now=Date.now(),key=''){
       catch(e){
         db.exec('ROLLBACK TO scheduling; RELEASE scheduling');after.length=mark;
         if(!e.expose)throw e;
-        const wait=['CAPACITY','WRITE_BUSY','SERIAL','PAUSED','BUSY','DEPENDENCY','PENDING_REVIEW','EMERGENCY','WAIT_SNAPSHOT'].includes(e.code);
+        const wait=['BUDGET','CAPACITY','WRITE_BUSY','SERIAL','PAUSED','BUSY','DEPENDENCY','PENDING_REVIEW','EMERGENCY','WAIT_SNAPSHOT'].includes(e.code);
         const state=wait?(['WAIT_SNAPSHOT','DEPENDENCY'].includes(e.code)?'waiting':'queued'):'decision';
         change(db,row,{state,held:Number(!wait),reason:e.message},'block');
       }

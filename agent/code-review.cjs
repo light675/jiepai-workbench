@@ -161,12 +161,30 @@ function create(store){
       ensure(hit&&!hit.remote_model&&!hit.remote_host&&hit.size>0,'本机模型版本不可用。');
       for(const item of items){
         valid();
+        const capacity=require('./capacity.cjs'),requestId=randomUUID();
+        const team=require('./teams.cjs').roster(db,key).team.config;
+        const model=team?.models.find(m=>m.endpoint===endpoint+'/v1'&&m.name==='ollama/'+hit.name);
+        const account=team?.accounts.find(a=>a.id===model?.account)||{provider:'Ollama',alias:'本机独立审查'};
+        const quota=require('./resource-policy.cjs').quotaId(req.actor,account);
+        let report;
         try{
-          const report=await inspect(item,hit.name,signal);
+          store.write(()=>capacity.reserve(req,key,{id:requestId,work:id,kind:'audit',member:req.actor.member,model:hit.name,
+            modelId:model?.id||hit.name,role:'auditor',quota,node:model?.node||'local',seconds:150,tokens:9492,terms:'local'}));
+        }catch(e){
+          if(e.code!=='BUDGET')throw e;
+          result.skipped.push({path:item.path,reason:e.message});
+          store.write(record);
+          continue;
+        }
+        try{
+          report=await inspect(item,hit.name,signal);
           valid();result.reviewed.push(report);
         }catch(e){
           signal.throwIfAborted();
           result.skipped.push({path:item.path,reason:'模型输出或行号未经验证，需人工检查。'});
+        }finally{
+          if(!closed)store.write(()=>capacity.finish(db,requestId,signal.aborted?'cancelled':report?'succeeded':'failed',
+            {usage:report?{input:report.inputTokens,output:report.outputTokens}:null}));
         }
         store.write(record);
       }

@@ -20,11 +20,13 @@ function transition(db,row,to,reason,at=Date.now()){
   db.prepare("UPDATE runs SET status=?,reason=?,finished_at=?,started_at=CASE WHEN ?='running' THEN COALESCE(started_at,?) ELSE started_at END WHERE id=?")
     .run(to,reason,end,to,at,row.id);
   event(db,row.id,to,{from:row.status,reason,simulated:true},at);
+  require('./capacity.cjs').finish(db,row.id,to,{usage:{input:0,output:0},release:row.status==='queued'&&to==='cancelled'},at);
 }
 function checkEligibility(db,actor,row,revision,options={}) {
   checkControl(db,actor,row);
   if (row.retired_at!==null)reject(409,'RETIRED','当前绑定已失效，请重新确认。');
   const snap=compare(db,row.binding_id||row.id,revision);
+  require('./hosted.cjs').canDispatch(db,scope(actor,scopeOf(row)),row,snap);
   const reasons=blocks(JSON.parse(snap.input).context);
   if(reasons.length)reject(409,'BLOCKED',reasons.join('。'),{reasons});
   snap.cooperation=require('./dependencies.cjs').guard(db,actor,row,{...options,current:row.binding_id?row.id:''});
@@ -63,6 +65,7 @@ function dispatch(req,{previous=null}={}) {
     const snap=checkEligibility(db,actor,b,revision,{order:req.order});
     checkAvailable(db,b,snap);
     require('./context.cjs').bind(req,b,snap,{member,executor,files:[],simulated:true});
+    if(req.iteration)snap.cooperation.iteration=req.iteration;
     const now=Date.now(),id=randomUUID();
     db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`)
@@ -70,6 +73,7 @@ function dispatch(req,{previous=null}={}) {
     reserve(db,scope(actor,scopeOf(b)),member,id);
     require('./dependencies.cjs').capture(db,id,snap.cooperation,{order:req.order||null,simulation:true});
     const duration=scenario==='delay'?30000:1600;
+    require('./capacity.cjs').reserveMock(req,scope(actor,scopeOf(b)),id,member,b.task_id,Math.ceil(duration/1000)+1);
     db.prepare('INSERT INTO simulation(run_id,scenario,member,remaining_ms,due_at) VALUES(?,?,?,?,?)').run(id,scenario,member,duration,now+180);
     event(db,id,'queued',{simulated:true,scenario,member,revision,previous:previous?.id||null},now);
     return record(run(db,actor,id));
@@ -117,6 +121,7 @@ function control(req) {
     db.prepare('INSERT INTO controls(scope,mode,changed_at,actor) VALUES(?,?,?,?) ON CONFLICT(scope) DO UPDATE SET mode=excluded.mode,changed_at=excluded.changed_at,actor=excluded.actor')
       .run(key,mode,now,actor.owner);
     if(mode!=='open')store.reviewer?.cancel(key);
+    if(mode==='stopped')require('./cycles.cjs').interrupt(store,key,'项目已紧急停止，保留全部轮次，不自动恢复。');
     const items=db.prepare(joined+` WHERE r.owner=? AND b.source=? AND b.instance=? AND b.generation=? AND b.project_id=? AND r.status IN `+liveStatus)
       .all(actor.owner,actor.source,body.instance,body.generation,body.projectId);
     let stopped=0;

@@ -80,6 +80,7 @@ function bind({store,actor,body}) {
   const {db}=store;
   const raw=stable(input),digest=hash(raw);
   return store.write(()=>{
+    if(store.version>=8)require('./hosted.cjs').bindingGuard(db,actor,body,input);
     const scope=[actor.owner,source,instance];
     if (db.prepare('SELECT id FROM bindings WHERE owner=? AND source=? AND instance=? AND generation=? AND retired_at IS NOT NULL LIMIT 1').get(...scope,generation))
       reject(409,'RETIRED','旧工作区已停用，请刷新后核对。');

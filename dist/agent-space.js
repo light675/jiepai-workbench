@@ -133,9 +133,9 @@ const AgentSpace=(()=>{
         if(m.loading||m.busy){m.rerun=true;return;}
         pull(m);
       });
-      const [team,topics,orders]=await Promise.all([api('/teams/roster?'+query),api('/topics?'+query),api('/orders?'+query)]);
+      const [team,topics,orders,cycle]=await Promise.all([api('/teams/roster?'+query),api('/topics?'+query),api('/orders?'+query),api('/cycles/status?'+query)]);
       if(!valid())return;
-      m.topics=topics.items;m.cooperation=orders;
+      m.topics=topics.items;m.cooperation=orders;m.cycle=cycle;
       if(orders.orders.some(o=>o.state==='waiting'&&o.reason.includes('前置快照')))
         AgentQueue.refreshPrerequisites(scope,orders,m.project).catch(()=>{});
       AgentTeam.apply(m,team);

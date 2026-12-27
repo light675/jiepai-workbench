@@ -166,6 +166,27 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
     ['恢复','先核对变更清单。回退形成一条新记录，遇到后续改动会保留两份并要求人工处理。'],
     ['业务复核','文件恢复与浏览器任务分开确认。原进度说明保留，后续修改或标记不一致将阻止自动改动。'],
     ['中断','中断后只核对现场。完整匹配交付版本才可补登记，完整匹配交付前才可放弃意向。']];
+  SECTION_GUIDES['agent-cycles']=['自主迭代','先切换项目托管，再选择执行范围。每个项目同一时间只运行一份计划。',
+    ['两种模式','阶段模式每阶段停下，确认后另行开启下一阶段。全项目模式按依赖推进到最终待签收，由你决定是否接受。'],
+    ['证据','先定义逐项依据。模拟任务也会把进度写入托管主本，请使用独立演练项目。真实 CLI 需额外授权和探测。'],
+    ['接管','接管会保留原始执行，停止会请求取消。先在运行监控核对进程。命令行不能原地暂停。'],
+    ['修改','先预览影响。指令会让关联结果待复核，模式调整只对后续阶段生效。']];
+  SECTION_GUIDES['agent-shapes']=['接口分析','仅处理自有或已获授权系统的本地 HAR 文件，不连接目标服务。',
+    ['采集边界','逐项授权来源、方法、静态路径和可见字段。请勿导入真实用户数据或登录记录。'],
+    ['过滤','原文件在当前标签页解析。预览仅保留已授权的编号、方法、状态码和字段类型。分析工具不会获得字段名、值、真实地址或凭据。'],
+    ['撤回','关闭授权会停止新的分析，保留历史脱敏结论。每名获准成员只能查看本次授权下的结果。']];
+  SECTION_GUIDES['agent-supervision']=['运行监控','查看服务心跳、当前调度权和未确认的执行。',
+    ['单主','代次变化后原实例不能继续派工。手动切换前先暂停调度权，核对任务检查点。'],
+    ['恢复','进程号可能被复用。先核对副本、产物和实际进程。不能凭静默时长判断作业失败。'],
+    ['停机','看门狗只管理自己启动的子服务。手动停止后需要从本机显式恢复。']];
+  SECTION_GUIDES['agent-capacity']=['额度与预算','同一账号在多个模型和项目间共用余额。不会因新增节点而增加总量。',
+    ['读数','使用供应方可核对的请求次数，估计和未知分别标记。额度耗尽时请保留任务，探测并核对新读数后继续。'],
+    ['预算','单次、每日、会议和累计预算同时生效。并发和关键任务预留按账号生效。模拟、替身与实际调用分开。'],
+    ['结算','进程退出结果不明时保留预留。点击项目流水，可核对派发依据和候选评估。']];
+  SECTION_GUIDES['agent-hosting']=['项目托管','只有显式切换的项目才会改由运行服务保存。',
+    ['切换前','核对当前项目的原始内容和未完成作业。原件留在本机，其他项目仍由原浏览器保存。'],
+    ['托管中','个人界面与 Agent 共用一份主本。关闭标签页不影响服务。离线、修订不一致或来源待核对时，保留草稿并刷新。'],
+    ['退回','先导出最新项目并重新选择该文件核对。附加依赖、任务运行和授权信息需单独保留。']];
   SECTION_GUIDES['agent-coop']=['项目协作','只管理当前项目。独立运行数据与个人项目分开保存。',
     ['派工与依赖','先核对项目目录。附加前置须全部通过，母任务仍需在原项目手动确认。租约失联须先核对旧作业。'],
     ['指令与通知','抄送的有效要求会让旧结果待复核。只有指定的接收人能读取本会话附件。'],
@@ -339,12 +360,16 @@ async function persist(next,restore=false) {
   const original=state, expected=storedValue;
   try {
     if (!ProjectAccess.needsLock()) return save(next,restore,expected);
-    return await ProjectAccess.exclusive(()=>{
+    return await ProjectAccess.exclusive(async()=>{
       if (state!==original) { toast('工作区已更新，请核对后重试。'); return false; }
+      if(typeof AgentHosting!=='undefined'&&ProjectAccess.coordinated()){
+        const result=await AgentHosting.persist(next,expected,restore);
+        if(result!==null)return result;
+      }
       return ProjectAccess.guarded(next,expected,()=>save(next,restore,expected),{recover:restore && !!storageWarning});
     },false);
   } catch (error) {
-    toast(error.code==='STALE_WORKSPACE'?error.message:'当前无法协调标签页写入，操作未保存。请关闭冲突页面后重试。');
+    toast(error.code==='STALE_WORKSPACE'||error.hosting?error.message:'当前无法协调标签页写入，操作未保存。请关闭冲突页面后重试。');
     return false;
   }
 }
@@ -479,6 +504,7 @@ function render(next = view) {
   $('#breadcrumb').textContent = VIEWS[view][0];
   document.title = project.name + ' · ' + VIEWS[view][0] + ' · 节拍';
   $('#save-status').textContent = storageWarning ? '数据异常 · 已保护原件' : storedValue ? '已保存到本机' : '本地工作区';
+  if(!storageWarning&&typeof AgentHosting!=='undefined')AgentHosting.status();
   const alerts = risks(project);
   $('#alerts-trigger i').hidden = alerts.length === 0;
   $('#alerts-trigger').setAttribute('aria-label', '风险提醒，共 ' + alerts.length + ' 条');
@@ -1732,6 +1758,7 @@ function recoveryOptions() {
 }
 function showSettings() {
   modal('数据管理','<div class="dialog-body backup-home">' + recoveryOptions() +
+    (typeof AgentHosting!=='undefined'?AgentHosting.settings():'')+
     (!protectedExample ? '<section><h3>本机工作区 · '+state.projects.length+' 个项目</h3><p>' + backupCounts(state.projects) + '</p>' +
       '<div class="data-buttons">' + button('导出备份','export','export','primary') + button('仅导出当前项目','export-project') + '</div>' +
       '<p class="backup-current">当前项目 · ' + esc(currentProject().name) + '</p></section>' : '') +
@@ -1763,6 +1790,7 @@ function downloadLocalFile(text, filename, type) {
 }
 function exportWorkspace(currentOnly=false) {
   if (protectedExample) return;
+  if(typeof AgentHosting!=='undefined'&&AgentHosting.has())return AgentHosting.exportNow(currentOnly).catch(e=>toast(e.message));
   const project = currentProject();
   const snapshot = currentOnly ? {version:state.version,role:project.role,selected:project.id,projects:[project]} : state;
   const prefix = currentOnly ? '节拍单项目-' : '节拍项目备份-';
@@ -2235,7 +2263,9 @@ function synchronize() {
       storageWarning = protectedExample ? '本地数据已清除。当前为只读示例，请重新加载或恢复备份。' :
         '本地数据已从其他窗口清除，请导出当前副本或重新加载。';
     } else {
-      state = validateWorkspace(JSON.parse(raw));
+      const next=ProjectAccess.read().workspace;
+      if(!next)throw Error('工作区格式异常');
+      state=next;
       storedValue = raw;
       storageWarning = '';
       damagedOriginal = null;
@@ -2302,6 +2332,7 @@ systemTheme?.addEventListener('change',()=>{
 setupHelp();
 refreshAppearance();
 syncRoute();
+if(typeof AgentHosting!=='undefined')AgentHosting.start();
 if (storageWarning) toast(storageWarning);
 
 

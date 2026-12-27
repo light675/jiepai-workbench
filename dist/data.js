@@ -242,3 +242,6 @@ function hasCycle(tasks, id, next, field) {
   }
   return false;
 }
+
+
+if(typeof module!=='undefined'&&module.exports)module.exports={validateWorkspace,workspaceCounts,today,withProjectDefaults};

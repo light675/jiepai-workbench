@@ -68,6 +68,7 @@ function prompt(input,snapshot,write){
   if(input.cooperation){
     const {prerequisites,rules,notices}=input.cooperation;
     if(input.cooperation.memory)task.reference=input.cooperation.memory.material;
+    if(input.cooperation.iteration)task.iteration=input.cooperation.iteration;
     if(prerequisites.length||rules.length||notices?.length)task.approvedPlan={prerequisites,rules,notices};
   }
   const only=snapshot.files.length===1?snapshot.files[0].name:null;

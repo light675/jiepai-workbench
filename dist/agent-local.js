@@ -94,7 +94,9 @@ const AgentLocal=(()=>{
           '不允许模型调用工具。本机只在独立副本中应用获准差异，不会合并或发布。</p>'+
           (previous?'':'<label>执行方式<select name="queueMode"><option value="">立即执行</option>'+
             '<option value="assign">按指定成员排队</option><option value="smart">智能排队 · 限已核对成员</option>'+
-            '<option value="claim">由已核对成员领取</option></select></label>')+
+            '<option value="claim">由已核对成员领取</option></select></label>'+
+            '<details class="ag-evidence"><summary>排队选项 · 难度、时限与资源保留</summary>'+
+            AgentCapacity.dispatch(AgentCollab.tools)+'</details>')+
           '<label class="ex-check"><input name="confirm" type="checkbox" required>我已核对并允许本次输入、资源与修改范围</label>'+btn('edit','返回检查');
         submit=previous?'确认新开运行':'确认本次调用';
       }else{
@@ -187,7 +189,7 @@ const AgentLocal=(()=>{
           if(source.generation!==scope.generation||ProjectAccess.diff(task.context,flow.preview(id).context).length)
             throw Error('个人任务已变化，请重新预览。');
           if(form.elements.queueMode?.value){
-            await AgentQueue.localOrder(scope,frozen,requestId,form.elements.queueMode.value);
+            await AgentQueue.localOrder(scope,frozen,requestId,form.elements.queueMode.value,AgentCapacity.task(new FormData(form)));
             delete m.previewDrafts['task:'+id];dialog.close();m.notice='已提交本机派工，请到「协作 → 派工队列」核对状态。';return;
           }
           const saved=await api('/runs',{...frozen.fields,requestId,executor:frozen.view.plan.channel,mode:'stage',

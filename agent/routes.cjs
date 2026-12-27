@@ -7,6 +7,11 @@ const {teamRoute}=require('./teams.cjs');
 const {review,application}=require('./reviews.cjs');
 function route(req) {
   const {method,url,store,actor}=req,path=url.pathname.slice('/api/agent'.length);
+  if(/^\/hosting(?:\/|$)/.test(path))return require('./hosted.cjs').route(req,path);
+  if(/^\/capacity(?:\/|$)/.test(path))return require('./capacity.cjs').route(req,path);
+  if(/^\/supervision(?:\/|$)/.test(path))return require('./supervision.cjs').route(req,path);
+  if(/^\/cycles(?:\/|$)/.test(path))return require('./cycles.cjs').route(req,path);
+  if(/^\/api-shapes(?:\/|$)/.test(path))return store.apiShapes.route(req,path);
   if(/^\/(?:sources|changes|assurance|delivery|versions|restorations|external-review)(?:\/|$)/.test(path))return store.engine.route(req,path);
   if(/^\/(?:knowledge|context|handover)(?:\/|$)/.test(path))return require('./knowledge.cjs').knowledge(req,path);
   if(/^\/(?:messages|topics|orders|queue|meetings|seats|attachments|bulletins|directives|calls|stream-ticket|controls\/(?:project|all))(?:\/|$)/.test(path))

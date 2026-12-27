@@ -78,6 +78,7 @@ function saveGraph(req,key){
   ensure(typeof body.serial==='boolean');
   const idx=validate(body.tasks,body.projectId);
   return store.write(()=>{
+    if(!req.hostCommit)require('./hosted.cjs').graphGuard(db,key,body.tasks);
     const old=graph(db,key),prev=index(old.tasks);
     if(old.revision!==integer(body.expectedRevision))reject(409,'PLAN_CHANGED','排期已更新，请重新打开核对。');
     const changed=new Set(),lost=[];

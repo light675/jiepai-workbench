@@ -27,6 +27,7 @@ function createCalls(store,local){
     db.prepare('UPDATE conversation_calls SET state=?,reason=?,ended_at=?,result_id=?,usage=? WHERE id=?')
       .run(state,reason,at,extra.resultId||null,extra.usage?stable(extra.usage):null,id);
     push(db,row.scope,'call',id,{state,channel:row.channel});
+    require('./capacity.cjs').finish(db,id,state,{usage:extra.usage,outcome:extra.outcome||''});
     return record(db.prepare('SELECT * FROM conversation_calls WHERE id=?').get(id));
   }
   function recover(){
@@ -129,6 +130,7 @@ function createCalls(store,local){
       if(db.prepare('SELECT 1 FROM conversation_calls WHERE scope=? AND channel=? AND speaker=? AND state IN '+live).get(key,j.channel,j.member))
         reject(409,'BUSY','此成员已有未结束的会话调用。');
       if(j.meeting)meet.reserve(db,j.meeting,j.member,j.kind);
+      require('./capacity.cjs').reserveExecution(req,key,id,j,j.meeting?'meeting':'discussion');
       db.prepare(`INSERT INTO conversation_calls(id,scope,request_id,fingerprint,state,channel,speaker,model,context_hash,source,reserved,at,provenance)
         VALUES(?,?,?,?,'running',?,?,?,?,?,?,?,?)`).run(id,key,requestId,fingerprint,j.channel,j.member,j.plan.model,
           hash(j.input),j.source,1,now,stable(j.plan));
@@ -177,7 +179,7 @@ function createCalls(store,local){
       if(!closed){
         const code=exit?.error||e.code,stopped=j.signal.signal.aborted;
         try{store.write(()=>set(id,code==='UNCONFIRMED'?'interrupted':stopped?'cancelled':'failed',
-          stopped?'用户停止，未采用回答。':messages[code]||(e.expose?e.message:'模型未返回可核对的发言。'),{usage:exit?.stats}));}catch{/* restart -> interrupted */}
+          stopped?'用户停止，未采用回答。':messages[code]||(e.expose?e.message:'模型未返回可核对的发言。'),{usage:exit?.stats,outcome:code}));}catch{/* restart -> interrupted */}
       }
     }finally{
       clearInterval(timer);jobs.delete(id);

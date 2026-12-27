@@ -125,13 +125,13 @@ const AgentQueue=(()=>{
         '<div class="co-pair">'+field('method','分配方式',Object.entries(methods),'smart')+
         field('role','匹配职责',roles,'')+'</div>'+field('member','指定成员',people,m.lead)+
         text('goal','目标',record.description||record.title,true,4000)+text('acceptance','验收条件 · 每行一条','独立核验「'+record.title+'」的交付结果')+
-        text('paths','占用文件或模块 · 项目内相对路径，每行一项','',false,3000)+
+        AgentCapacity.dispatch(c)+text('paths','占用文件或模块 · 项目内相对路径，每行一项','',false,3000)+
         field('scenario','模拟执行',[['success','模拟完成'],['failure','模拟失败'],['delay','延迟 30 秒'],['expired','模拟过期']],'success')+
         raw('核对本机任务上下文',p.context)+(m.health?.configured?.real?btn('local','前往本机 CLI · 真实调用',chosen):''),{},
         '确认加入模拟队列',async fd=>{
           const frozen=await AgentWorkflow.freezeInput(p,{goal:fd.get('goal'),acceptance:fd.get('acceptance').split('\n').map(x=>x.trim()).filter(Boolean),awaitPrerequisite:true});
           const method=fd.get('method');
-          await post('/orders',{...frozen,requestId,method,role:method==='assign'?'':fd.get('role'),member:method==='assign'?fd.get('member'):'',
+          await post('/orders',{...frozen,...AgentCapacity.task(fd),requestId,method,role:method==='assign'?'':fd.get('role'),member:method==='assign'?fd.get('member'):'',
             paths:fd.get('paths').split('\n').map(x=>x.trim()).filter(Boolean),planRevision:g.revision,teamRevision:m.teamRevision||0,executor:'mock',
             mode:'stage',scenario:fd.get('scenario'),previous:previous?.id||null});
           await post('/queue/advance');return route('queue');
@@ -169,7 +169,7 @@ const AgentQueue=(()=>{
         if(!['review','handover'].includes(o.state))controls+=btn('cancel',running?'停止并接管':'取消',o.id,'ag-quiet');
       }else if(o.state!=='complete'&&m.tasks.get(o.taskId)?.status==='todo'&&!open.some(x=>x.taskId===o.taskId))
         controls+=o.executor==='mock'?btn('retry','重新派工',o.taskId):btn('local','核对后新开',o.taskId);
-      const tags=[o.executor==='mock'?'模拟':o.executor,methods[o.method],o.member?member(o.member):'待分配',when(o.createdAt)];
+      const tags=[o.executor==='mock'?'模拟':o.executor,methods[o.method],o.member?member(o.member):'待分配',o.difficulty+(o.critical?' · 关键':''),when(o.createdAt)];
       return '<section class="co-entry" data-order="'+esc(o.taskId)+'"><div class="co-title"><h3>'+esc(t)+'</h3><span class="co-state" data-state="'+o.state+'">'+
         esc(o.execution==='queued'&&o.state==='running'?'已领取 · 待启动':label[o.state]||o.state)+'</span></div><small>'+esc(tags.join(' · '))+'</small><p>'+esc(o.reason)+'</p>'+
         (o.paths.length||o.leaseUntil?note('占用 '+(o.paths.join('、')||'仅执行名额')+(o.leaseUntil?' · 租约至 '+when(o.leaseUntil):'')):'')+
@@ -189,11 +189,11 @@ const AgentQueue=(()=>{
           return act(id,op==='cancel'?'takeover':op);
         }]))});
   }
-  async function localOrder(scope,frozen,requestId,method){
+  async function localOrder(scope,frozen,requestId,method,options={}){
     const q=await api('/orders?'+new URLSearchParams(scope)),g=q.graph;
     if(!g.revision||!same(g.tasks,await catalog(project(scope.projectId),g)))throw Error('请先在「协作 → 任务依赖」核对并同步排期。');
     const {bindingId,expectedRevision,member,resource,model,teamRevision,checkId,files,write}=frozen.fields;
-    return api('/orders',{...scope,bindingId,expectedRevision,requestId,method,member:method==='assign'?member:'',teamRevision,
+    return api('/orders',{...scope,...options,bindingId,expectedRevision,requestId,method,member:method==='assign'?member:'',teamRevision,
       planRevision:g.revision,executor:frozen.view.plan.channel,mode:'stage',paths:frozen.view.plan.write,confirmation:true,
       candidates:[{resource,model,member,checkId,files,write,proof:frozen.view.proof}]});
   }

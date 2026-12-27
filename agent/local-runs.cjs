@@ -17,6 +17,10 @@ function createLocal({store,flags,policyFile,driver=cli()}){
     db.prepare("UPDATE runs SET status=?,reason=?,finished_at=?,started_at=CASE WHEN ?='running' THEN COALESCE(started_at,?) ELSE started_at END WHERE id=?")
       .run(status,reason,end,status,now,id);
     event(db,id,status,{reason,...extra},now);
+    if(end){
+      const detail=db.prepare('SELECT stats,outcome FROM local_executions WHERE run_id=?').get(id);
+      require('./capacity.cjs').finish(db,id,status,{usage:JSON.parse(detail.stats||'null')?.usage,outcome:detail.outcome||''},now);
+    }
   }
   function recover(){
     store.write(()=>{
@@ -67,6 +71,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       db.prepare(`INSERT INTO runs(id,binding_id,snapshot_id,previous_id,owner,request_id,request_hash,mode,executor,status,created_at)
         VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`).run(id,b.id,snap.id,previous?.id||null,actor.owner,requestId,requestHash,mode,plan.channel,now);
       reserve(db,key,plan.member,id);
+      require('./capacity.cjs').reserveExecution(req,key,id,job);
       if(plan.engineering)require('./changesets.cjs').insert(store,key,id,actor,{...plan.engineering,member:plan.member,
         parent:previous?.change_state==='rejected'?previous.id:null,origin:'cli',paths:plan.write,order:req.order});
       require('./dependencies.cjs').capture(db,id,snap.cooperation,{order:req.order||null,baseline:plan.target,
@@ -74,7 +79,7 @@ function createLocal({store,flags,policyFile,driver=cli()}){
       db.prepare('INSERT INTO local_executions(run_id,grant_id,target_digest,plan,program_version,fixture) VALUES(?,?,?,?,?,?)')
         .run(id,g.id,plan.target,stable(plan),check.version,Number(driver.fixture));
       event(db,id,'queued',{executor:plan.channel,member:plan.member,model:plan.model,version:check.version,baseline:plan.target,fixture:driver.fixture});
-      return {response:record(run(db,actor,id)),job:{...job,id,actor,signal:new AbortController()}};
+      return {response:record(run(db,actor,id)),job:{...job,id,actor,signal:new AbortController(),leadTicket:req.leadTicket,cycle:req.iteration?.cycle}};
     });
     if(result.job)(req.onCommit||((fn)=>fn()))(()=>{
       jobs.set(result.job.id,result.job);
@@ -149,6 +154,14 @@ function createLocal({store,flags,policyFile,driver=cli()}){
     let box,exit,diff,error,guard;
     try{
       assertLive(job);
+      if(job.leadTicket){
+        require('./coordinator.cjs').verify(store,job.key,job.leadTicket);
+        if(job.cycle){
+          const c=require('./cycle-model.cjs').load(store,job.key,job.cycle);
+          if(c.data.status!=='running'||!c.data.steps.some(s=>s.run===id&&!s.hold&&s.epoch===job.leadTicket.epoch))
+            throw Object.assign(Error('迭代状态已变化，尚未启动进程。'),{reason:'CANCELLED'});
+        }
+      }
       if(controlMode(db,job.key)==='paused'){
         job.paused=true;return;
       }

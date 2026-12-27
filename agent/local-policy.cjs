@@ -115,6 +115,7 @@ function setup(store,flags,policyFile,driver){
       try{details=await driver.probe(resource,temp,signal.signal);}
       catch(e){stage='failed';details={error:e.reason||'CAPABILITY',reason:messages[e.reason]||messages.CAPABILITY,fixture:driver.fixture};}
       if(signal.signal.aborted||grant(key,policy()).id!==g.id)deny();
+      req.verify?.();
       store.write(()=>recordProbe(g.id,resource,stage,details));
       return latest(g.id,resource);
     }finally{
@@ -161,6 +162,7 @@ function setup(store,flags,policyFile,driver){
     const snapshot=files.inspect(cfg.root,chosen);
     const memory=require('./context.cjs').bind(req,b,snap,{member:m.id,executor:resource.channel,node:node.id,model:resource.model,
       files:chosen,simulated:driver.fixture});
+    if(req.iteration)snap.cooperation.iteration=req.iteration;
     const input=prompt({...JSON.parse(snap.input),cooperation:snap.cooperation},snapshot,write);
     const size=Buffer.byteLength(input);
     if(size>rights.limits.tokens)reject(409,'INPUT_BUDGET','输入超过预算预检上限，请减少上下文或提高成员的 Token 预算。');

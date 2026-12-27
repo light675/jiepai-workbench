@@ -78,6 +78,12 @@ const AgentWorkflow=(()=>{
       const ack=(status,reason='',params={})=>api(path+'/ack',{status,reason,version:row.version,...params});
       const conflict=reason=>ack('conflict',reason);
       const issue=sourceProblem(row);
+      if(AgentHosting.here(row.projectId)){
+        if(issue)throw Error(issue);
+        await access.checkRevision(storedValue);
+        await AgentHosting.check();
+        return (await AgentHosting.operation(row.projectId,'apply',{runId})).run;
+      }
       if(issue)return conflict(issue);
       const latest=access.read();
       if(!latest.workspace || latest.workspace.selected!==row.projectId || latest.raw!==storedValue)
@@ -145,6 +151,11 @@ const AgentWorkflow=(()=>{
       if(!pending||pending.applyId!==app?.id||pending.runId!==row.id||app.status!=='applied'||pending.task!==row.taskId||
         pending.action!==app.action||pending.stable!==item.stable)throw Error('找不到匹配的原始业务回执。');
       if(!['pending','conflict'].includes(pending.status))return pending;
+      if(AgentHosting.here(row.projectId)){
+        await access.checkRevision(storedValue);
+        await AgentHosting.check();
+        return AgentHosting.operation(row.projectId,'recover',{id:item.id,applyId:app.id,reason,kept:keep});
+      }
       const ack=(decision,detail=reason)=>api('/restorations/ack',{...fields,id:item.id,applyId:app.id,decision,reason:detail});
       const latest=access.read();
       if(!latest.workspace||latest.workspace.selected!==row.projectId||latest.raw!==storedValue)

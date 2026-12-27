@@ -15,6 +15,10 @@ function stopAll(req){
     DO UPDATE SET mode=excluded.mode,changed_at=excluded.changed_at`).run(actor.owner,actor.source,mode,Date.now()));
   const keys=new Set();
   if(mode==='stopped'){
+    store.write(()=>{
+      const rows=db.prepare("SELECT scope FROM hosted_projects WHERE owner=? AND source=? AND status='active'").all(actor.owner,actor.source);
+      for(const {scope:key} of rows)require('./cycles.cjs').interrupt(store,key,'全局紧急停止，保留全部轮次，不自动恢复。');
+    });
     const rows=db.prepare('SELECT DISTINCT owner,source,instance,generation,project_id FROM bindings WHERE owner=? AND source=?').all(actor.owner,actor.source);
     for(const x of rows){
       const fields=scopeOf(x);keys.add(scope(actor,fields));

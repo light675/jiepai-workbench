@@ -31,15 +31,20 @@ function respond(res,status,value) {
 }
 async function json(req) {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']||'')) reject(415,'JSON_ONLY','请使用 JSON 提交。');
-  const limit=512*1024;
-  if (Number(req.headers['content-length'])>limit) reject(413,'LIMIT','内容过大，请缩小上下文。');
+  const limit=req.url.startsWith('/api/agent/hosting/')?8*1024*1024:512*1024;
+  // With Connection: close an early response to a still-uploading browser can
+  // become ECONNRESET on Windows. Discard bounded overflow without storing it.
+  const ceiling=limit+1024*1024;
+  if(Number(req.headers['content-length'])>ceiling){req.resume();reject(413,'LIMIT','内容过大，请缩小上下文。');}
   let size=0;
   const buffers=[];
   for await(const chunk of req.iterator({destroyOnReturn:false})) {
     size+=chunk.length;
-    if(size>limit){req.resume(); reject(413,'LIMIT','内容过大，请缩小上下文。');}
+    if(size>ceiling){req.resume();reject(413,'LIMIT','内容过大，请缩小上下文。');}
+    if(size>limit)continue;
     buffers.push(chunk);
   }
+  if(size>limit)reject(413,'LIMIT','内容过大，请缩小上下文。');
   try {
     const obj=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(buffers)));
     if (!obj || typeof obj!=='object'||Array.isArray(obj)) throw Error();
@@ -51,8 +56,11 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
   let store,errorCode,timer,local,calls,stream,lastCheckpoint=0;
   function advance(now=Date.now()) {
     if(!store)return;
+    if(manualClock)store.testClock=now;
     tick(store,flags,now);
     require('./queue.cjs').pulse({store,local,calls,flags},now);
+    require('./cycles.cjs').pulse({store,local,calls,flags},now);
+    store.lastPulse=now;
     if(now-lastCheckpoint>=30000){
       require('./checkpoints.cjs').periodic(store,now);
       lastCheckpoint=now;
@@ -62,7 +70,9 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     if(!flags.enabled || store)return;
     try {
       store=open({dir});
+      require('./coordinator.cjs').recover(store);
       store.engine=require('./engineering.cjs').createEngineering(store,env.JIEPAI_ENGINE_CONFIG);
+      store.apiShapes=require('./api-shapes.cjs').create(store,env);
       recover(store);
       local=createLocal({store,flags,policyFile:env.JIEPAI_EXEC_CONFIG,driver});
       local.recover();
@@ -100,7 +110,8 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
       if (!seat&&(!key || !/^[a-f0-9-]{36}$/.test(key))) reject(401,'IDENTITY','请先确认本地工作区身份。');
       const body=req.method==='POST'?await json(req):{};
       const actor=seat?require('./actors.cjs').principal(store.db,origin,seat):{owner:hash(key),source:origin};
-      const result=await route({store,flags,actor,body,local,calls,stream,method:req.method,url:new URL(req.url,origin)});
+      const verifySeat=seat?()=>require('./actors.cjs').principal(store.db,origin,seat):null;
+      const result=await route({store,flags,actor,body,local,calls,stream,method:req.method,url:new URL(req.url,origin),verifySeat});
       respond(res,200,result);
     } catch(error) {
       if (error.expose) return respond(res,error.status,{error:error.code,message:error.message,details:error.details});
@@ -109,8 +120,9 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
   }
   function disconnect(){stream?.close();stream=null;}
   function upgrade(req,socket,head){if(!stream)socket.destroy();else stream.upgrade(req,socket,head);}
-  const close=()=>{ clearInterval(timer);disconnect();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.close(); store=null; };
-  return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,html:body=>flags.enabled
+  const close=()=>{ clearInterval(timer);disconnect();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.close(); store=null; };
+  const monitor=()=>store?require('./supervision.cjs').summary(store):null;
+  return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,monitor,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))
     :body};
 }
