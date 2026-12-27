@@ -12,7 +12,7 @@ if(args.includes('--help')){
   process.exit(0);
 }
 if(args[0]==='login'){console.error(scenario==='login'?'Not logged in':'Logged in using ChatGPT');process.exit(0);}
-if(args[0]==='debug'){send({models:[{slug:scenario==='missing'?'absent':model}]});process.exit(0);}
+if(args[0]==='debug'){send({models:[{slug:scenario==='missing'?'absent':model},{slug:'reserved-hidden',visibility:'hide'}]});process.exit(0);}
 if(args[0]==='models'){console.log(scenario==='missing'?'absent':model);process.exit(0);}
 let input='';
 process.stdin.setEncoding('utf8');process.stdin.on('data',s=>input+=s);

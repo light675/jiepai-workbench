@@ -110,9 +110,30 @@ function metrics(x){
   return {input:n(x.input_tokens??x.input),output:n(x.output_tokens??x.output),
     cached:n(x.cached_input_tokens??x.cache?.read),reasoning:n(x.reasoning)};
 }
-function observer(channel,emit,expectedModel){
-  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse,classify,failure});
+// A transient snapshot for the chat renderer only. Never put model text in emit(),
+// logs, progress events or the accepted result until the normal checks complete.
+function preview(onText){
+  let last='',blocked=false;
+  return text=>{
+    if(typeof onText!=='function'||blocked||!text||text===last||text.length>64000)return;
+    // All supported tasks request a JSON object. Ignore prose, control events
+    // and hidden reasoning. Check escaped JSON too, including incomplete strings.
+    if(!/^\s*(?:\x60{3}(?:json)?\s*)?\{/i.test(text))return;
+    try{
+      const decoded=text.replace(/\\u([0-9a-f]{4})|\\(["\\/])/gi,(_,hex,ch)=>hex?String.fromCharCode(parseInt(hex,16)):ch);
+      if(/<(?:think(?:ing)?|analysis|reasoning|tool_call|system|developer)\b|"(?:thoughts?|thinking|reasoning|chain_of_thought|instructions?|prompt|tool_calls?)"\s*:|\b(?:sk-|gh[pousr]_|github_pat_|Bearer\s+|AKIA)|(?:token|password|secret|api[_ -]?key|authorization|密码|密钥)["']?\s*[:=]/i.test(decoded))throw Error();
+      safeText(text);if(decoded!==text)safeText(decoded);
+    }catch{blocked=true;return;}
+    last=text;
+    // A disconnected preview must not cancel a real job or invalidate its receipt.
+    try{Promise.resolve(onText(text)).catch(()=>{});}catch{}
+  };
+}
+function observer(channel,emit,expectedModel,onText){
+  const publish=preview(onText);
+  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse,classify,failure,publish});
   let status='',end=false,stats=null,error='',observedModel=null,sessionRef=null,doneText='',count=0;
+  let lastPartID='',lastPartText='';
   function event(name,note){if(count++<140)emit({name,note});}
   function observe(line){
     if(error)return;
@@ -135,17 +156,40 @@ function observer(channel,emit,expectedModel){
     if(kind==='thread.started'||kind==='turn.started'||kind==='step_start'){
       event('start',kind==='thread.started'?'已建立只读会话':'模型开始处理');status='running';
     }
-    if(channel==='codex'&&kind==='item.completed'&&part.type==='agent_message'||channel==='opencode'&&kind==='text'){
+    if(error)return;
+    const canPublish=status&&!end&&(!observedModel||!expectedModel||matchesModel(observedModel));
+    const codexMessage=channel==='codex'&&part.type==='agent_message';
+    if(codexMessage&&part.phase!=null&&part.phase!=='final_answer')return;
+    if(codexMessage&&kind==='item.updated'&&part.phase==='final_answer'&&typeof part.text==='string'&&canPublish){
+      publish(part.text); // item.updated contains the current item, not a delta.
+    }
+    if(codexMessage&&kind==='item.completed'||channel==='opencode'&&kind==='text'){
+      if(channel==='opencode'&&(part.type&&part.type!=='text'||part.synthetic||part.ignored||
+          (part.role||e.role)&&(part.role||e.role)!=='assistant'))return;
       const partText=part.text??e.text;
       if(typeof partText!=='string'){error='INVALID_OUTPUT';return;}
-      if(channel==='codex')doneText=partText;else doneText+=partText;
+      if(channel==='codex')doneText=partText;
+      else{
+        // A repeated ID can carry an expanded snapshot. Distinct JSONL text
+        // parts are fragments, even when two consecutive strings are identical.
+        if(part.id&&part.id===lastPartID&&partText.startsWith(lastPartText))doneText+=partText.slice(lastPartText.length);
+        else doneText+=partText;
+        lastPartID=part.id;lastPartText=partText;
+      }
+      if(canPublish&&(channel==='opencode'||part.phase==='final_answer'))publish(doneText);
       event('response','已收到回答片段，共 '+Buffer.byteLength(doneText)+' 字节');
     }
     if(channel==='codex'&&kind==='turn.completed'||channel==='opencode'&&kind==='step_finish'){
       if(channel==='opencode'&&part.reason&&part.reason!=='stop')error=part.reason==='length'?'OUTPUT_LIMIT':'INVALID_OUTPUT';
+      // Older Codex releases omit phase. Only the last completed agent message
+      // is authoritative at turn end; preceding messages may be commentary.
+      if(channel==='codex'&&canPublish)publish(doneText);
       end=true;stats=metrics(e.usage||part.tokens||e.tokens);
       event('finish','收到回合结束事件');
     }
+  }
+  function matchesModel(model){
+    try{Roles.confirm({roleSelected:true,model:expectedModel},model);return true;}catch{return false;}
   }
   function result(exit){
     const reason=!exit.confirmed?'UNCONFIRMED':exit.stopReason||exit.error||error||(exit.code!==0?classify(exit.stderr):'');
@@ -164,11 +208,14 @@ function program(resource){
     return path;
   }catch(e){throw failure(e.code==='CHANGE'||e.reason==='CHANGE'?'CHANGE':'NO_CLI');}
 }
-async function capture(spec,args,signal,stdoutOnly=false){
+async function capture(spec,args,signal,stdoutOnly=false,diagnose){
   const chunks=[];
   const p=launch({...spec,args,signal,timeoutMs:24000,limit:12*1024*1024,onLine:l=>chunks.push(l)});
   const exit=await p.done,output=chunks.join('\n');
-  if(exit.stopReason||exit.error||exit.code!==0)throw failure(exit.stopReason||exit.error||classify(exit.stderr+output));
+  if(exit.stopReason||exit.error)throw failure(exit.stopReason||exit.error);
+  const issue=diagnose?.(exit.stderr+'\n'+output);
+  if(issue)throw failure(issue);
+  if(exit.code!==0)throw failure(classify(exit.stderr+output));
   return stdoutOnly?output:output+'\n'+exit.stderr;
 }
 async function installed(resource,signal){
@@ -203,7 +250,7 @@ function cli({fixture=null}={}){
     if(!need.every(k=>help.includes(k)))throw failure('CAPABILITY');
     if(agy){
       if(!Roles.agyRole(resource)||resource.mode!=='read'||resource.endpoint)throw failure('TERMS');
-      catalog=Agy.models(await ask(['models'],true));
+      catalog=Agy.models(await capture(x,mapped(resource,['models']),signal,true,Agy.catalogIssue));
       if(!catalog.length||catalog.length>8192||Buffer.byteLength(JSON.stringify(catalog))>512*1024)throw failure('NO_MODEL');
     }else if(codex){
       const login=await ask(['login','status']);
@@ -213,7 +260,7 @@ function cli({fixture=null}={}){
       try{entries=JSON.parse(raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1)).models;}catch{throw failure('CAPABILITY');}
       if(!Array.isArray(entries))throw failure('NO_MODEL');
       if(Roles.codexRole(resource)){
-        catalog=[...new Set(entries.map(m=>m?.slug).filter(Roles.codexId))];
+        catalog=[...new Set(entries.filter(m=>!m?.visibility||m.visibility==='list').map(m=>m?.slug).filter(Roles.codexId))];
         if(!catalog.length||catalog.length>8192)throw failure('NO_MODEL');
       }else if(!entries.some(m=>m?.slug===resource.model))throw failure('NO_MODEL');
     }else if(resource.terms==='local'&&!fake){
@@ -236,7 +283,7 @@ function cli({fixture=null}={}){
       ...(catalog?{catalog}:{}),...(catalog&&x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&!x.freeOnly&&x.env.OPENCODE_CONFIG_CONTENT?{localOnly:true}:{}),
       verified:false,fixture:fake};
   }
-  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs}){
+  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText}){
     const agy=resource.channel==='agy';
     if(agy){
       if(resource.mode!=='read'||resource.terms!=='subscription'||resource.endpoint||!resource.roleSelected)throw failure('TERMS');
@@ -247,7 +294,7 @@ function cli({fixture=null}={}){
     const x=spec(resource,dir);
     const st=fs.statSync(x.exe);
     if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])))throw failure('CHANGE');
-    const reader=observer(resource.channel,emit,resource.model);
+    const reader=observer(resource.channel,emit,resource.model,onText);
     const handle=launch({...x,args:mapped(resource,argsFor(resource)),stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,onLine:reader.observe});
     return {cancel:handle.cancel,pid:handle.pid,done:handle.done.then(reader.result).then(exit=>{
       if(!exit.error&&resource.roleSelected){

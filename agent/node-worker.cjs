@@ -100,7 +100,14 @@ function connect({cfg,ca,keys,code='',driver=null,localAddress,save=saveKeys,log
       object(msg,['type','nonce','session','protocol','origin']);
       ensure(!session&&msg.origin===cfg.origin&&msg.protocol===W.protocol);W.checksum(msg.nonce);uuid(msg.session);
       const active=nextTrial?keys.next:keys;
-      const caps=info();latest=stable(caps);
+      let caps=info();latest=stable(caps);
+      // On reconnect send a large catalog only on the authenticated heartbeat.
+      // The initial signed challenge response is limited to 100 kB.
+      if(Buffer.byteLength(latest)>90000){
+        caps={...caps,adapters:caps.adapters.map(a=>a.catalog?
+          {...a,catalog:[],status:'configured'}:a)};
+        latest=stable(caps);
+      }
       ws.send(JSON.stringify(W.authentication(active,msg,caps,code,nextTrial?null:(keys.next||null))));
       return;
     }
@@ -132,7 +139,8 @@ function connect({cfg,ca,keys,code='',driver=null,localAddress,save=saveKeys,log
     if(closed||blocked)return;
     const endpoint='wss://'+new URL(cfg.origin).host+'/node/v1';
     const ws=socket=new WebSocket(endpoint,{ca,rejectUnauthorized:true,perMessageDeflate:false,followRedirects:false,localAddress,
-      minVersion:'TLSv1.2',maxPayload:4*1024*1024,handshakeTimeout:10000});
+      minVersion:'TLSv1.2',maxPayload:4*1024*1024,handshakeTimeout:10000,
+      headers:{'x-jiepai-crew-stream':'1'}});
     let issued=false;
     due(12000,()=>ws.terminate());
     ws.on('message',(data,binary)=>{
@@ -174,7 +182,8 @@ async function start(file,code='',log=()=>{}){
   const state=checkedPath(cfg.state);
   fs.mkdirSync(state,{recursive:true,mode:0o700});
   const tools=require('./worker-tools.cjs').authorized(cfg);
-  await tools.probe();
+  // Pairing, restart and idle heartbeats never launch account CLIs. Probe only
+  // the selected adapter, on an explicit catalog refresh or a role call.
   const check=()=>W.digest(privateFile(path.resolve(file),true))===digest;
   const digest=W.digest(privateFile(path.resolve(file),true));
   ensure(stable(JSON.parse(privateFile(path.resolve(file),true)))===stable(cfg));

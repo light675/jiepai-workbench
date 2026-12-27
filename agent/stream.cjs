@@ -21,7 +21,7 @@ function createStream(store){
     const key=scope(req.actor,req.body);
     if(grants.size>=256)reject(429,'STREAM_LIMIT','实时连接过多，请稍后再试。');
     const ticket=randomBytes(32).toString('hex'),expires=Date.now()+12000;
-    grants.set(ticket,{key,expires,origin:req.actor.source});
+    grants.set(ticket,{key,expires,origin:req.actor.source,session:req.session,owner:!req.actor.member});
     return {ticket,expires};
   }
   function flush(ws,s){
@@ -32,7 +32,17 @@ function createStream(store){
       s.after=items.at(-1)?.seq??s.after;s.first=false;
     }
   }
-  function upgrade(req,socket,head,secureOrigin){
+  // Only the owner of the matching live project may receive a transient preview.
+  // Slow connections recover from /crew. Never store partial model output in activity.
+  function preview(key,job,text){
+    if(closed||job.scope!==key||typeof text!=='string'||text.length>4000)return;
+    const frame=JSON.stringify({type:'crew-preview',id:job.id,channel:job.channel,member:job.member,preview:text});
+    for(const [ws,s] of subscriptions){
+      if(!s.owner||s.key!==key||ws.readyState!==1||ws.bufferedAmount>32768)continue;
+      try{ws.send(frame);}catch{ws.terminate();}
+    }
+  }
+  function upgrade(req,socket,head,secureOrigin,session){
     const host=secureOrigin?new URL(secureOrigin).host:'127.0.0.1:'+req.socket.localPort;
     if(closed||req.method!=='GET'||req.url!=='/api/agent/stream'||req.headers.host!==host||
         req.headers.origin!==(secureOrigin||'http://'+host)||!['same-origin',undefined].includes(req.headers['sec-fetch-site'])||
@@ -47,9 +57,9 @@ function createStream(store){
           ensure(!binary&&!subscriptions.has(ws));
           const msg=JSON.parse(data);object(msg,['ticket','after']);
           const grant=grants.get(msg.ticket);
-          ensure(grant&&grant.origin===req.headers.origin&&grant.expires>Date.now());
+          ensure(grant&&grant.origin===req.headers.origin&&grant.expires>Date.now()&&grant.session===session);
           grants.delete(msg.ticket);
-          const sub={key:grant.key,after:integer(msg.after,0),first:true,pong:Date.now()};
+          const sub={key:grant.key,owner:grant.owner,after:integer(msg.after,0),first:true,pong:Date.now()};
           clearTimeout(timeout);subscriptions.set(ws,sub);flush(ws,sub);
         }catch{ws.close(1008,'Invalid ticket');}
       });
@@ -74,6 +84,6 @@ function createStream(store){
     for(const ws of server.clients)ws.terminate();
     subscriptions.clear();grants.clear();server.close();
   }
-  return {issue,upgrade,close};
+  return {issue,upgrade,close,preview};
 }
 module.exports={push,read,createStream};

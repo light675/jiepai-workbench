@@ -79,9 +79,11 @@ function create(store,settings){
       transition(row,'queued','暂停新增派发，等待恢复。');return;
     }
     plans.validate(request,row,p);
-    const selection=plans.select(request,row.scope,p,now);
+    const pending=[];
+    const selection=plans.select(request,row.scope,p,now,(node,adapter)=>pending.push({node,adapter}));
     if(!selection.entry){
-      transition(row,'queued',selection.reason,{candidates:selection.trace});return;
+      transition(row,'queued',selection.reason,{candidates:selection.trace});
+      return pending.length?{pending}:undefined;
     }
     const opt=p.options[selection.index],s=network.clients.get(opt.node),lease=randomUUID();
     network.assertCurrent(s);
@@ -115,7 +117,16 @@ function create(store,settings){
           else cancel(row,'派发条件已更新，请重新核对。');
         });
       }
-      if(offer){
+      if(offer?.pending){
+        // Only waiting, approved jobs can wake their exact adapter. The next
+        // dispatch tick rechecks version, baseline, policy and the sealed plan.
+        for(const {node,adapter} of offer.pending){
+          const s=network.clients.get(node);
+          if(!s||s.probe||s.nextJobProbe>Date.now())continue;
+          s.nextJobProbe=Date.now()+5000;
+          store.remoteProbes.catalog(actor,node,adapter).catch(()=>{});
+        }
+      }else if(offer){
         const {s,task,stamp}=offer;
         if(network.send(s,'offer',{task,stamp}))lastAsk.set(row.id,now);
         else store.write(()=>settled(job(row.id),'failed','尚未发送，连接已关闭。','UNSENT',null,null,true));
@@ -272,12 +283,28 @@ function create(store,settings){
     poll(job(r.id),network.clients.get(row.device),true);
     return R.record(R.run(db,req.actor,r.id));
   }
-  function route(req,key,path){
+  async function preparePlan(req,key,preview){
+    const checked=new Set();
+    for(;;){
+      try{return preview?plans.preview(req,key):plans.enqueue(req,key);}
+      catch(e){
+        if(e.code!=='NODE_COLD')throw e;
+        const {node,adapter}=e.details;
+        if(checked.has(node)||checked.size>=12)throw e;
+        checked.add(node);
+        // The planning transaction has exited. Rebuild it after the probe so
+        // concurrent revocation, team changes and stale proofs still fail.
+        await store.remoteProbes.catalog(req.actor,node,adapter);
+        if(!enabled()||!settings.active?.(req.session))reject(403,'LOGIN','请在主控重新登录。');
+      }
+    }
+  }
+  async function route(req,key,path){
     const {method,body:b}=req;
     if(method==='POST'&&['/nodes/jobs/preview','/nodes/jobs'].includes(path)){
       if(!enabled())reject(403,'DISPATCH_OFF','主控未开启节点派工。');
-      if(path.endsWith('/preview'))return plans.preview(req,key);
-      const item=plans.enqueue(req,key);
+      if(path.endsWith('/preview'))return preparePlan(req,key,true);
+      const item=await preparePlan(req,key,false);
       pulse(Date.now(),true);
       return R.record(R.run(db,actor,item.id));
     }

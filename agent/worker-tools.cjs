@@ -20,7 +20,7 @@ function resources(rule,meters,now=new Date()){
 }
 const issue=reason=>Object.assign(new Error('节点操作中止'),{reason});
 const Roles=require('./role-models.cjs');
-const isModel=x=>['opencode','codex'].includes(x.type);
+const isModel=x=>['opencode','codex','agy'].includes(x.type);
 function recipe(a){
   const bytes=privateFile(a.script,false,65536);
   ensure(W.digest(bytes)===W.checksum(a.sha256),'本机检查程序版本已变化。');
@@ -29,11 +29,11 @@ function recipe(a){
 function tool(a){
   const common=['id','name','type','grade','timeout'];
   W.identifier(a.id);W.label(a.name);
-  choice(a.type,['inventory','check','opencode','codex']);
+  choice(a.type,['inventory','check','opencode','codex','agy']);
   choice(a.grade,['S','A','B','C']);integer(a.timeout,1,3600);
   if(isModel(a)){
     object(a,[...common,'resource']);
-    const r=permit.resource(a.resource);
+    const r=permit.resource(a.resource,false,true);
     ensure(path.isAbsolute(a.resource.exe)&&r.channel===a.type&&r.timeoutSec===a.timeout&&r.binaryHash&&r.id===a.id);
     return {...a,resource:r};
   }
@@ -78,7 +78,7 @@ function authorized(cfg){
       return base;
     }
     const r=a.resource,det=details.get(id);
-    return {...base,...(Roles.dynamic(r)?{catalog:det?.catalog||[]}:{}),model:r.model,terms:r.terms,write:r.mode==='patch',version:det?.version||'待检查',
+    return {...base,...(Roles.catalogRole(r)?{catalog:det?.catalog||[]}:{}),model:r.model,terms:r.terms,write:r.mode==='patch',version:det?.version||'待检查',
       status:det?.version?(det.tested?'tested':'connected'):det?'unavailable':'configured',
       quota:{alias:r.alias,provider:r.provider}};
   };
@@ -93,14 +93,21 @@ function authorized(cfg){
     return W.capabilities({name:cfg.name,os:process.platform,arch:process.arch,version,expires:cfg.expires,parallel:cfg.parallel,policy,
       roots:roots.map(capability),adapters:tools.map(cap),terminal:cfg.terminal?'available':'disabled'});
   }
-  async function probe(id){
+  async function probe(id,signal){
     for(const a of tools.filter(x=>isModel(x)&&(!id||x.id===id))){
+      signal?.throwIfAborted();
       if(cfg.expires<=Date.now())break;
       const root=fs.mkdtempSync(path.join(state,'probe-'));
       try{
-        const result=await driver.probe(a.resource,root,AbortSignal.timeout(Math.min(60000,cfg.expires-Date.now())));
+        const deadline=AbortSignal.timeout(Math.max(1,Math.min(60000,cfg.expires-Date.now())));
+        const result=await driver.probe(a.resource,root,signal?AbortSignal.any([deadline,signal]):deadline);
+        signal?.throwIfAborted();
         details.set(a.id,result);
-      }catch{details.set(a.id,{version:null});}
+      }catch(e){
+        signal?.throwIfAborted();
+        details.set(a.id,{version:null});
+        if(signal)throw e;
+      }
       finally{fs.rmSync(root,{recursive:true,force:true,maxRetries:3});}
     }
     return capabilities();
@@ -171,7 +178,19 @@ function authorized(cfg){
     ensure(Buffer.byteLength(stable(result))<=3000000,'回执过大。');
     return result;
   }
-  const chat=(packet,signal,timeout)=>require('./crew-peer.cjs').runText({tools,details,state,driver},packet,signal,timeout);
+  async function chat(packet,signal,timeout,options){
+    const {adapter,expires}=packet;
+    const program=tools.find(t=>t.id===adapter&&isModel(t));
+    ensure(program&&expires<=cfg.expires&&expires>Date.now());
+    if(!details.get(adapter)?.version){
+      await probe(adapter,signal);
+      options?.onProbe?.();
+    }
+    signal.throwIfAborted();
+    ensure(expires>Date.now()&&options?.current?.()!==false);
+    return require('./crew-peer.cjs').runText({tools,details,state,driver},packet,signal,
+      Math.min(timeout,expires-Date.now()),options);
+  }
   return {capabilities,probe,validate,execute,rules,chat};
 }
 module.exports={authorized,limits,resources};

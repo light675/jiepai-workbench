@@ -29,8 +29,29 @@ window.GlobalTeam=(()=>{
     return result;
   }
   const cost=(s,name)=>s?.channel==='opencode'&&!s.localOnly&&!/^opencode\/(?:[a-z0-9._-]+-free|big-pickle)$/i.test(String(name).split('#')[0]);
-  const title=s=>s?[s.nodeName,s.label,s.account].filter(Boolean).join(' · '):'工具已移除';
-  function open(m,memberId){
+  const account=s=>[s.account,s.provider].filter(Boolean).join(' / ');
+  const title=s=>s?[s.label,s.nodeName,account(s)].filter(Boolean).join(' · '):'工具已移除';
+  // Legacy nodes advertised one adapter per fixed model. Group only for display.
+  // A choice still carries its original source id and its original billing rules.
+  function groupTools(scans){
+    const groups=new Map();
+    for(const s of scans){
+      const key=JSON.stringify([s.nodeId||s.id,s.channel,s.provider,s.account,!!s.localOnly]);
+      if(!groups.has(key))groups.set(key,{...s,rows:[],models:new Map(),liveModels:new Set(),publicCatalog:false});
+      const g=groups.get(key);
+      g.rows.push(s);
+      if(!s.selected)continue;
+      g.publicCatalog||=!!s.publicCatalog;
+      const available=new Set(s.publicCatalog?s.available:s.catalog);
+      for(const name of s.catalog){
+        const live=available.has(name),previous=g.models.get(name);
+        if(!previous||live&&!g.liveModels.has(name)||live===g.liveModels.has(name)&&s.ready&&!previous.ready)g.models.set(name,s);
+        if(live)g.liveModels.add(name);
+      }
+    }
+    return [...groups.values()];
+  }
+  function open(m,memberId,section){
     const scope=scopeOf(m?.scope);
     const existing=document.querySelector('dialog.gt-window');
     if(existing){existing.focus();return;}
@@ -43,17 +64,25 @@ window.GlobalTeam=(()=>{
       const n=find('.gt-note');
       if(n){n.textContent=text;n.classList.toggle('gt-error',error);}
     };
-    let lib,tab='tools',kind='director',teamId='',toolId='',dirty=false,working=false,changed=false,selected=new Set();
+    let lib,tools,tab='tools',kind='director',teamId='',toolId='',dirty=false,working=false,changed=false,selected=new Set();
     const role=()=>lib.roles.find(r=>r.kind===kind);
     const team=()=>lib.teams.find(t=>t.id===teamId);
     const channel=id=>lib.scans.find(x=>x.id===id);
-    const catalogues=()=>lib.scans.filter(s=>s.selected&&s.catalog.length);
-    const selectionChanged=()=>lib.scans.some(s=>selected.has(s.id)!==s.selected);
+    const group=id=>tools.find(g=>g.rows.some(x=>x.id===id));
+    const catalogues=()=>tools.filter(s=>s.models.size);
+    const pick=name=>group(toolId)?.models.get(name);
+    const eligible=g=>g.rows.filter(s=>s.selected||s.ready);
+    let initialSelection,upstream;
+    const selectionChanged=()=>lib.scans.some(s=>selected.has(s.id)!==initialSelection.has(s.id))||
+      upstream!==lib.scans.some(s=>s.canPublic&&s.publicCatalog);
     const loadData=data=>{
       lib={...data,project:data.project||lib?.project};
+      tools=groupTools(lib.scans);
       if(!team())teamId=lib.teams.find(t=>t.id===lib.project?.team)?.id||lib.defaultTeam;
       selected=new Set(lib.scans.filter(s=>s.selected).map(s=>s.id));
       if(!selected.size&&!lib.revision)for(const s of lib.scans)if(s.ready&&!s.publicCatalog)selected.add(s.id);
+      initialSelection=new Set(selected);
+      upstream=lib.scans.some(s=>s.canPublic&&s.publicCatalog);
       dirty=false;
     };
     const changedData=()=>{
@@ -62,36 +91,52 @@ window.GlobalTeam=(()=>{
       if(save)save.disabled=false;
     };
     function close(){
-      if(working||dirty&&!confirm('关闭后会放弃未保存的团队设置，继续吗？'))return;
+      if(working||(dirty||lib&&selectionChanged())&&!confirm('关闭后会放弃未保存的团队设置，继续吗？'))return;
       ui.close();ui.remove();
       if(changed)notify(scope);
     }
     function renderTools(){
-      const rows=lib.scans.map(s=>{
-        const count=s.catalog.length;
-        return '<div class="gt-source"><label class="gt-check"><input type="checkbox" data-source="'+esc(s.id)+'"'+checked(selected.has(s.id))+disabled(!s.ready&&!s.selected)+'>'+
-          '<span><strong>'+esc(s.label)+'</strong><small>'+esc([s.nodeName,s.account,s.version].filter(Boolean).join(' · '))+'</small></span></label>'+
-          '<span class="gt-meta">'+esc(s.reason||(s.at?new Date(s.at).toLocaleString():'待确认'))+
-            (s.publicCatalog?'<small>可选 · models.dev 公开目录'+(count?' · CLI 已列出 '+s.available.length+'，其余待接入':'')+'</small>':'')+'</span>'+
+      const rows=tools.map(s=>{
+        const count=s.models.size,valid=eligible(s),at=Math.max(...s.rows.map(x=>x.at||0));
+        const reason=s.rows.find(x=>x.reason)?.reason;
+        return '<div class="gt-source"><label class="gt-check"><input type="checkbox" data-source="'+esc(s.id)+'"'+checked(valid.some(x=>selected.has(x.id)))+disabled(!valid.length)+'>'+
+          '<span><strong>'+esc(s.label)+'</strong><small>'+esc([s.nodeName,account(s),s.version].filter(Boolean).join(' · '))+'</small></span></label>'+
+          '<span class="gt-meta">'+esc(reason||(at?new Date(at).toLocaleString():'待确认'))+
+            (s.publicCatalog||s.rows.some(x=>x.publicCatalog)?'<small>可选 · models.dev 公开目录'+(count?' · CLI 已列出 '+s.liveModels.size+'，其余待接入':'')+'</small>':'')+'</span>'+
           (count?btn('catalog',count+' 个模型',s.id):'<span class="gt-meta">暂无目录</span>')+'</div>';
       }).join('');
       return '<section class="gt-body"><div class="gt-headline"><h3>工作区工具</h3>'+btn('reload','重新检测')+'</div>'+
         '<p>选择工作端上的工具，一次确认后直接获取模型目录。此操作不发送项目内容，也不发起推理。</p>'+
         (rows||'<p class="gt-empty">还没有可用的工具。请检查当前工作端的 CLI 安装和登录状态，然后重新检测。</p>')+
-        (lib.scans.some(x=>x.channel==='agy'&&x.ready)?'<p>agy 使用本机 Antigravity 账号的额度，历史会话由 Antigravity 管理。</p>':'')+
-        (lib.scans.some(s=>s.canPublic)?'<label class="gt-check"><input type="checkbox" data-upstream'+checked(lib.scans.some(s=>s.canPublic&&s.publicCatalog))+
+        (lib.scans.some(x=>x.channel==='agy'&&x.ready)?'<p>agy 使用所选工作端的 Antigravity 账号，历史会话由 Antigravity 管理。</p>':'')+
+        (lib.scans.some(s=>s.canPublic)?'<label class="gt-check"><input type="checkbox" data-upstream'+checked(upstream)+
           '>同时获取 models.dev 公开目录（由主控读取，仅用于已选择的 OpenCode 工作端）</label>':'')+
         '<div class="gt-actions">'+btn('scan',lib.scans.some(s=>s.selected)?'确认并刷新目录':'确认并获取模型','','gt-solid',!lib.scans.length)+
           btn('tab','为角色选模型','roles')+'</div>'+
         '<div class="gt-sub"><label class="gt-check"><input type="checkbox" data-chat'+checked(lib.chat)+'><b>允许角色使用所选模型对话</b></label>'+
         '<p>本工作区已应用团队的项目会将对话和上下文发送给所选服务，可能消耗额度或产生已确认的费用。此项不授权访问项目目录。</p></div></section>';
     }
+    function guidance(r){
+      const ref=r.models[0],s=channel(ref?.tool);
+      if(!ref)return '未选模型';
+      if(!s?.selected||!s.catalog.includes(ref.name))return '模型需重新配置';
+      if(!s.ready)return '工作端不可用';
+      if(s.publicCatalog&&!s.available?.includes(ref.name))return '待接入账号';
+      return '';
+    }
+    function warning(){
+      const missing=lib.roles.filter(r=>team().roles.includes(r.kind)&&guidance(r));
+      const message=[!lib.chat?'未授权角色对话':'',missing.length?missing.length+' 个角色尚未就绪':'',
+        lib.project&&(!lib.project.enabled||!lib.project.team||lib.project.team!==teamId)?'所选团队尚未应用到本项目':''].filter(Boolean);
+      return message.length?'<div class="gt-warning"><span>'+esc(message.join(' · '))+'</span>'+
+        (!lib.chat?btn('tab','设置对话授权','tools','gt-link'):missing.length&&tab==='teams'?btn('role','检查角色',missing[0].kind,'gt-link'):'')+'</div>':'';
+    }
     function renderRoles(){
       const r=role(),sources=catalogues(),actions=Object.entries(lib.actions[kind]||{});
       const permissions=actions.length?'<fieldset class="gt-permissions"><legend>角色工具</legend>'+
         actions.map(([k,v])=>'<label class="gt-check"><input type="checkbox" data-permission="'+esc(k)+'"'+checked(r.permissions.includes(k))+'>'+esc(v)+'</label>').join('')+
         '<p>保存后立即用于已关联的项目。关闭后，角色无法调用对应工具。</p></fieldset>':'';
-      if(!sources.some(s=>s.id===toolId))toolId=sources.find(s=>s.id===r.models[0]?.tool)?.id||sources[0]?.id||'';
+      if(!sources.some(s=>s.id===toolId))toolId=sources.find(s=>s===group(r.models[0]?.tool))?.id||sources[0]?.id||'';
       const choices=r.models.map((ref,i)=>{
         const s=channel(ref.tool);
         const connected=!s?.publicCatalog||s.available.includes(ref.name);
@@ -100,7 +145,7 @@ window.GlobalTeam=(()=>{
           '</small></span><div class="gt-ops">'+btn('up','上移',i,'',!i)+btn('down','下移',i,'',i===r.models.length-1)+btn('remove','移除',i)+'</div></div>';
       }).join('');
       const picker=sources.length?
-        '<label>工作端与工具<select data-picker>'+sources.map(s=>option(s.id,title(s)+' · '+s.catalog.length,s.id===toolId)).join('')+'</select></label>'+
+        '<label>AI 工具与账号<select data-picker>'+sources.map(s=>option(s.id,title(s)+' · '+s.models.size+' 个模型',s.id===toolId)).join('')+'</select></label>'+
         '<div data-public hidden><label class="gt-check"><input type="checkbox" data-available checked>仅显示工作端 CLI 已列出的模型</label>'+
         '<p>取消勾选可查看 models.dev 公开的文本模型。待接入的模型可以先分给角色，需在工作端连接对应账号并刷新目录后才能使用。</p></div>'+
         '<div class="gt-formrow"><label>搜索目录<input type="search" data-search placeholder="按名称筛选" autocomplete="off"></label>'+
@@ -109,7 +154,7 @@ window.GlobalTeam=(()=>{
         '<div class="gt-actions">'+btn('tab','先获取 AI 工具目录','tools')+'</div>';
       return '<div class="gt-split"><aside>'+lib.roles.map(x=>btn('role',lib.labels[x.kind]+' · '+x.models.length,x.kind,x===r?'gt-active':'')).join('')+'</aside>'+
         '<section class="gt-body"><div class="gt-headline"><h3>'+esc(lib.labels[kind])+'</h3>'+btn('tab','AI 工具','tools')+'</div>'+
-        '<label>成员昵称<input data-nick value="'+esc(r.name)+'" maxlength="40"></label>'+picker+
+        warning()+'<label>成员昵称<input data-nick value="'+esc(r.name)+'" maxlength="40"></label>'+picker+
         (choices?'<h4>模型优先级</h4>'+choices+
           '<div class="gt-actions">'+btn('share','将首选模型用于所有未配置的角色')+'</div>':'<p>尚未配置模型，角色暂时无法应答。</p>')+permissions+
         '<div class="gt-sub"><div class="gt-headline"><h4>ROLE.md</h4><div class="gt-ops"><input type="file" accept=".md,text/markdown" data-file hidden>'+
@@ -118,7 +163,7 @@ window.GlobalTeam=(()=>{
         '<p>每个角色独立保存一份 ROLE.md，同一角色的职责由各个团队共享。保存后下次对话生效，各实例独立保留自己的记录。</p></div></section></div>';
     }
     function setCharge(){
-      const name=find('[data-match]')?.value,s=channel(toolId),pay=find('.gt-charge');
+      const name=find('[data-match]')?.value,s=pick(name),pay=find('.gt-charge');
       if(!pay)return;
       pay.hidden=!name||!cost(s,name);
       find('[data-paid]').checked=false;
@@ -128,11 +173,11 @@ window.GlobalTeam=(()=>{
     function fillModels(){
       const field=find('[data-match]');
       if(!field)return;
-      const search=find('[data-search]').value.trim().toLowerCase(),s=channel(toolId);
-      const picked=new Set(role().models.filter(ref=>ref.tool===toolId).map(ref=>ref.name));
-      const active=new Set(s.available||[]);
+      const search=find('[data-search]').value.trim().toLowerCase(),s=group(toolId);
+      const picked=new Set(role().models.filter(ref=>group(ref.tool)===s).map(ref=>ref.name));
+      const active=s.liveModels;
       find('[data-public]').hidden=!s.publicCatalog;
-      const choices=s.publicCatalog&&find('[data-available]').checked?s.available:s.catalog;
+      const choices=s.publicCatalog&&find('[data-available]').checked?[...active]:[...s.models.keys()];
       const models=choices.filter(name=>name.toLowerCase().includes(search)&&!picked.has(name));
       field.innerHTML=models.slice(0,300).map(name=>option(name,(s.publicCatalog&&!active.has(name)?'待接入 · ':'')+name)).join('')||option('','无匹配的可选模型');
       if(models.length>300)field.innerHTML+='<option disabled>输入关键词筛选剩余模型</option>';
@@ -143,14 +188,14 @@ window.GlobalTeam=(()=>{
       return '<div class="gt-split"><aside>'+lib.teams.map(x=>btn('team',x.name+(x.id===lib.defaultTeam?' · 默认':''),x.id,x===t?'gt-active':'')).join('')+
         btn('new-team','＋ 新团队','','',lib.teams.length>=64)+'</aside>'+
         '<section class="gt-body"><div class="gt-headline"><h3>团队成员 · '+t.roles.length+' 人</h3>'+btn('delete','删除团队','','',lib.teams.length<2)+'</div>'+
-        '<label>团队名称<input data-title value="'+esc(t.name)+'" maxlength="80"></label>'+
+        warning()+'<label>团队名称<input data-title value="'+esc(t.name)+'" maxlength="80"></label>'+
         '<label class="gt-check"><input type="radio" name="gt-default" data-default'+checked(lib.defaultTeam===t.id)+'>作为新项目默认团队</label>'+
         '<p>点击角色配置工具与模型。成员和模型变更需在对应项目中应用团队后生效。增派成员继承所属角色设置，独立保留记录。</p>'+
         lib.roles.map(r=>{
           const n=t.roles.filter(k=>k===r.kind).length;
           const choice=r.models[0],single=!lib.copies.includes(r.kind);
           return '<div class="gt-line">'+btn('role',lib.labels[r.kind],r.kind,'gt-link')+
-            '<span>'+esc(choice?.name||'未选模型')+'<small>'+esc(choice?title(channel(choice.tool)):r.name)+'</small></span>'+
+            '<span'+(n&&guidance(r)?' class="gt-incomplete"':'')+'>'+esc(choice?.name||'未选模型')+'<small>'+esc(choice?title(channel(choice.tool))+(guidance(r)?' · '+guidance(r):''):r.name)+'</small></span>'+
             '<div class="gt-ops">'+btn('less','−',r.kind,'',r.kind==='director'||!n)+'<b>'+n+'</b>'+btn('more','＋',r.kind,'',single&&n||t.roles.length===48)+'</div></div>';
         }).join('')+
         (lib.project?'<div class="gt-sub"><b>当前项目</b><p>'+esc(lib.project.name||'尚未应用团队')+'。应用后按角色更新模型与成员，保留相同成员的历史记录。</p>'+
@@ -165,6 +210,10 @@ window.GlobalTeam=(()=>{
         '</div><footer><div role="status" class="gt-note"></div>'+btn('save','保存全局设置','','',!dirty)+
         (scope?btn('apply',tab==='teams'?'将所选团队应用到本项目':'选择项目团队','','gt-solid'):'')+'</footer></div>';
       if(tab==='roles')fillModels();
+      if(tab==='tools')for(const box of ui.querySelectorAll('[data-source]')){
+        const rows=eligible(group(box.dataset.source)),count=rows.filter(x=>selected.has(x.id)).length;
+        box.indeterminate=count>0&&count<rows.length;
+      }
       notice(message);
     }
     async function save(){
@@ -181,7 +230,7 @@ window.GlobalTeam=(()=>{
       switch(cmd){
         case 'tab': tab=id;break;
         case 'reload':{
-          if(dirty&&!confirm('重新检测会放弃尚未保存的修改，继续吗？'))return;
+          if((dirty||selectionChanged())&&!confirm('重新检测会放弃尚未保存的修改，继续吗？'))return;
           loadData(await api(url(scope)));break;
         }
         case 'catalog':toolId=id;tab='roles';break;
@@ -195,17 +244,17 @@ window.GlobalTeam=(()=>{
           loadData(await api('/global-team/scan',{expectedRevision:lib.revision,confirmed:true,selected:ids,includeUpstream}));
           changed=true;
           const removed=total-lib.roles.reduce((a,x)=>a+x.models.length,0);
-          info='已读取 '+catalogues().reduce((a,s)=>a+s.catalog.length,0)+' 个模型。'+(removed?'已清除 '+removed+' 条失效配置，请重新选模。':'');
+          info='已读取 '+catalogues().reduce((a,s)=>a+s.models.size,0)+' 个模型。'+(removed?'已清除 '+removed+' 条失效配置，请重新选模。':'');
           break;
         }
         case 'role':kind=id;toolId='';tab='roles';break;
         case 'team':teamId=id;break;
         case 'add-model':{
-          const name=find('[data-match]').value,s=channel(toolId);
+          const name=find('[data-match]').value,s=pick(name);
           if(!name||!s?.catalog.includes(name))return;
           if(cost(s,name)&&!find('[data-paid]').checked)throw Error('请确认计费方式后再添加此模型。');
           if(r.models.length>=48)throw Error('每个角色最多添加 48 个模型。');
-          const ref={tool:toolId,name};
+          const ref={tool:s.id,name};
           if(cost(s,name))ref.billing='accepted';
           r.models.push(ref);
           changedData();preserve=true;break;
@@ -251,9 +300,12 @@ window.GlobalTeam=(()=>{
           lib.project=(await api(url(scope))).project;
           changed=true;info=ws.authorized?'已撤销目录访问。':'已启用本项目工作目录。';preserve=true;break;
         }
-        case 'save':await save();info='已保存。请在对应项目应用团队以更新模型和成员。';preserve=true;break;
+        case 'save':
+          if(selectionChanged())throw Error('请先在「AI 工具」中确认工具并获取目录，再保存设置。');
+          await save();info='已保存。请在对应项目应用团队以更新模型和成员。';preserve=true;break;
         case 'apply':{
           if(tab!=='teams'){tab='teams';break;}
+          if(selectionChanged()){tab='tools';info='请先确认工具并获取模型，再应用团队。';break;}
           await save();
           await apply(scope,teamId,lib);
           ui.close();ui.remove();return;
@@ -298,8 +350,11 @@ window.GlobalTeam=(()=>{
       if(x.matches('[data-picker]')){toolId=x.value;find('[data-search]').value='';fillModels();}
       if(x.matches('[data-match]'))setCharge();
       if(x.matches('[data-available]'))fillModels();
-      if(x.matches('[data-source]')){
-        if(x.checked)selected.add(x.dataset.source);else selected.delete(x.dataset.source);
+      if(x.matches('[data-source],[data-upstream]')){
+        if(x.matches('[data-upstream]'))upstream=x.checked;
+        else for(const row of eligible(group(x.dataset.source))){
+          if(x.checked)selected.add(row.id);else selected.delete(row.id);
+        }
         notice(selectionChanged()?'请点击确认按钮更新工具和目录。':'');
       }
       if(x.matches('[data-chat]')){lib.chat=x.checked;changedData();}
@@ -323,8 +378,12 @@ window.GlobalTeam=(()=>{
       loadData(await api(url(scope)));
       kind=lib.project?.roster.find(x=>x.id===memberId)?.kind||'director';
       if(!role())kind='director';
-      tab=memberId?'roles':catalogues().length?'teams':'tools';
+      tab=section||(memberId?'roles':catalogues().length?'teams':'tools');
       render();
+      if(section==='tools'){
+        const chat=find('[data-chat]');
+        if(!lib.chat)chat?.scrollIntoView({block:'center'});
+      }
     });
   }
   return Object.freeze({open,list,initialize,apply});

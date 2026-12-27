@@ -95,11 +95,11 @@ function tools(req){
       const cap=JSON.parse(d.capabilities),client=network.clients.get(d.id);
       const live=!!(client?.metrics&&client.session===d.session&&client.at>Date.now()-network.lifetime&&cap.expires>Date.now());
       for(const a of cap.adapters){
-        if(!['codex','opencode'].includes(a.type)||!a.quota)continue;
+        if(!['codex','opencode','agy'].includes(a.type)||!a.quota)continue;
         const id=hash(stable(['remote',d.id,d.revision,cap.policy,a.id,a.quota]));
         result.push({id,nodeId:d.id,nodeName:d.name,remote:true,adapter:a.id,channel:a.type,
           provider:a.quota.provider,account:a.quota.alias,label:title[a.type],mode:a.write?'patch':'read',
-          localOnly:a.terms==='local',dynamic:Roles.dynamic(a),canPublic:Roles.dynamic(a),live,ready:live,
+          localOnly:a.terms==='local',dynamic:Roles.catalogRole(a),canPublic:Roles.dynamic(a),live,ready:live,
           reason:!live?'工作端离线或许可到期':'',fixed:a.model!=='@role'?a.model:''});
       }
     }

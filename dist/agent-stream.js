@@ -42,7 +42,15 @@ const AgentStream=(()=>{
         ws.onmessage=e=>{
           if(closed||ws!==socket)return;
           let fresh;
-          try{fresh=consume(s,JSON.parse(e.data));}catch{ws.close();return;}
+          try{
+            const packet=JSON.parse(e.data);
+            if(packet?.type==='crew-preview'){
+              if(JSON.stringify(m.scope)===signature&&typeof packet.preview==='string'&&packet.preview.length<=4000)
+                window.Crew?.preview?.(m,packet);
+              return;
+            }
+            fresh=consume(s,packet);
+          }catch{ws.close();return;}
           try{sessionStorage.setItem(cursor,String(s.after));}catch{}
           const change=!m.live;m.live=true;attempt=0;
           if(change||fresh.length)update(fresh);

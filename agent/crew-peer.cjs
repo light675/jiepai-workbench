@@ -15,24 +15,29 @@ const status=msg=>Object.assign(Error(msg),{expose:true,code:'DEVICE_WAIT',waiti
 const wire=['type','session','epoch','id'];
 function boundSelection(m,tool,check){
   const r=tool.resource;
-  ensure(['codex','opencode'].includes(tool.type)&&check?.version);
+  ensure(['codex','opencode','agy'].includes(tool.type)&&r.channel===tool.type&&check?.version);
+  if(Roles.subscription(r)){
+    ensure(r.mode==='read'&&r.endpoint===''&&m.terms==='subscription'&&m.cents===null);
+    if(!check.catalog?.includes(Roles.subscriptionId(r,m.model)))throw Object.assign(Error(),{reason:'NO_MODEL'});
+    return Roles.resolve(r,{model:m.model,terms:'subscription'});
+  }
   if(Roles.dynamic(r)){
     const selected=Roles.select({channel:r.channel,name:m.model,...(m.terms==='paid'?{billing:m.cents?{kind:'metered',upperCents:m.cents}:{kind:'accepted'}}:
       m.terms==='included'?{billing:{kind:'included'}}:{})},check.catalog,{cents:Number.MAX_SAFE_INTEGER});
     ensure(selected.terms===m.terms);
     return Roles.resolve(r,selected);
   }
-  ensure(r.model===m.model&&r.terms===m.terms&&!Roles.codexRole(r));
+  ensure(tool.type!=='agy'&&r.model===m.model&&r.terms===m.terms&&!Roles.codexRole(r));
   return r;
 }
-async function runText({tools,details,state,driver},packet,signal,timeoutMs){
+async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onText}={}){
   const tool=tools.find(x=>x.id===packet.adapter);
   const check=details.get(packet.adapter);
   ensure(tool&&check);
   const resource=boundSelection(packet,tool,check);
   const dir=fs.mkdtempSync(path.join(state,'dialog-'));
   try{
-    const result=await driver.start({resource,version:check,signal,dir,onPid:()=>{},input:packet.input,emit:()=>{},
+    const result=await driver.start({resource,version:check,signal,dir,onPid:()=>{},input:packet.input,emit:()=>{},onText,
       timeoutMs:Math.min(timeoutMs,tool.timeout*1000)}).done;
     if(result.error)return {error:cleanCode(result.error)};
     Roles.confirm({...resource,roleSelected:true},result.observedModel);
@@ -56,7 +61,8 @@ function worker({cfg,tools,can,meters,busy,connection}){
       object(m,wire);running.get(id)?.abort();return true;
     }
     const reply=out=>{if(peer&&peer===connection())peer.send('crew-result',{id,...out});};
-    object(m,[...wire,'policy','input','model','terms','cents','adapter','expires']);
+    object(m,[...wire,'policy','input','model','terms','cents','adapter','expires','stream']);
+    if(m.stream!==undefined)ensure(typeof m.stream==='string'&&/^[a-f0-9]{64}$/.test(m.stream));
     const now=Date.now();
     for(const [token,expires] of seen)if(expires<=now)seen.delete(token);
     if(running.has(id))return true;
@@ -66,7 +72,8 @@ function worker({cfg,tools,can,meters,busy,connection}){
     if(running.size+busy()>=cfg.parallel){reply({error:'BUSY'});return true;}
     try{
       const info=tools.capabilities(),a=info.adapters.find(x=>x.id===m.adapter);
-      ensure(typeof tools.chat==='function'&&a?.quota&&['connected','tested'].includes(a.status)&&m.policy===info.policy);
+      ensure(typeof tools.chat==='function'&&a?.quota&&['connected','tested','configured','unavailable'].includes(a.status)&&m.policy===info.policy);
+      if(Roles.subscription(a))ensure(Roles.subscriptionId(a,m.model)&&m.terms==='subscription'&&m.cents===null);
       ensure(string(m.model,512)&&string(m.terms,32)&&integer(m.expires,1));
       if(m.cents!==null)integer(m.cents,1,1000000000);
       safeText(string(m.input,98304));
@@ -76,9 +83,33 @@ function worker({cfg,tools,can,meters,busy,connection}){
     const expires=m.expires-now;
     seen.set(id,m.expires);running.set(id,controller);
     const timer=setTimeout(()=>controller.abort(),expires).unref();
-    Promise.resolve().then(()=>tools.chat(m,controller.signal,expires)).then(
-      result=>reply(result.error==='UNCONFIRMED'?result:controller.signal.aborted?{error:'CANCELLED'}:result),
-      e=>reply({error:cleanCode(e.reason||e.code)})).catch(()=>{}).finally(()=>{clearTimeout(timer);running.delete(id);});
+    const current=()=>!!peer&&peer===connection()&&running.get(id)===controller&&can()&&
+      !controller.signal.aborted&&Date.now()<m.expires;
+    let seq=0,last=0,total=0,waiting,flushTimer;
+    function flush(){
+      clearTimeout(flushTimer);flushTimer=null;
+      if(!waiting||!current()||seq>=512||total+Buffer.byteLength(waiting)>8*1024*1024)return;
+      last=Date.now();total+=Buffer.byteLength(waiting);
+      try{peer.send('crew-result',{id,stream:m.stream,seq:++seq,text:waiting});}
+      catch{/* Preview delivery cannot fail the underlying invocation. */}
+      waiting=null;
+    }
+    // Coalesce cumulative snapshots to stay below the node's message limit
+    // even with twelve simultaneous roles. Only a final frame completes a call.
+    const onText=m.stream?text=>{
+      if(typeof text!=='string'||!text||Buffer.byteLength(text)>98304||controller.signal.aborted||running.get(id)!==controller)return;
+      try{waiting=safeText(text);}catch{return;}
+      if(Date.now()-last>=400)flush();
+      else if(!flushTimer)flushTimer=setTimeout(flush,400-(Date.now()-last)).unref();
+    }:undefined;
+    const onProbe=()=>{if(current())peer.pulse?.();};
+    Promise.resolve().then(()=>tools.chat(m,controller.signal,expires,{onText,current,onProbe})).then(
+      result=>{
+        if(!result.error&&waiting)flush();
+        reply(result.error==='UNCONFIRMED'?result:controller.signal.aborted?{error:'CANCELLED'}:result);
+      },
+      e=>reply({error:controller.signal.aborted?'CANCELLED':cleanCode(e.reason||e.code)}))
+      .catch(()=>{}).finally(()=>{clearTimeout(flushTimer);clearTimeout(timer);running.delete(id);});
     return true;
   }
   return {message,cancel,count:()=>running.size};
@@ -102,16 +133,24 @@ function remoteChoice(req,key,memberId,gt){
   if(!s?.metrics||s.at<=Date.now()-network.lifetime)throw status('工作端离线，等待重新连接。');
   network.assertCurrent(s);
   const adapter=s.info.adapters.find(a=>a.id===pick.source.adapter&&a.type===model.channel&&a.quota&&
-    hash(stable(['remote',node.id,device.revision,s.info.policy,a.id,a.quota]))===pick.source.id&&['connected','tested'].includes(a.status)&&
-    [a.quota,Rights.providerAccount(a.quota,model.name)].some(x=>Rights.quotaId(actor,x)===model.quota)&&
-    (Roles.dynamic(a)?Roles.listed(a.catalog,model.name):a.model===model.name));
+    hash(stable(['remote',node.id,device.revision,s.info.policy,a.id,a.quota]))===pick.source.id&&
+    [a.quota,Rights.providerAccount(a.quota,model.name)].some(x=>Rights.quotaId(actor,x)===model.quota));
   ensure(adapter,'工作端没有与此角色匹配的在线模型，请重新扫描。');
-  const selected=Roles.dynamic(adapter)?Roles.select(refs.models.get(model.id),adapter.catalog,{cents:Number.MAX_SAFE_INTEGER}):
-    {model:model.name,terms:adapter.terms};
-  ensure(!refs.models.get(model.id).endpoint,'请使用执行端已确认的模型来源。');
+  const cold=s.crewStream&&['configured','unavailable'].includes(adapter.status);
+  ensure(cold||['connected','tested'].includes(adapter.status),'工作端未确认模型目录，请重新扫描。');
+  // A stored selection can route the first request after a restart. The worker
+  // must still probe this exact adapter and validate the slug before inference.
+  const catalog=cold?(pick.source.available||pick.source.catalog):adapter.catalog;
+  const item=refs.models.get(model.id);
+  ensure(item.name===pick.model.name&&!item.endpoint,'请使用执行端已确认的模型来源。');
+  let selected={model:model.name,terms:adapter.terms};
+  if(Roles.dynamic(adapter))selected=Roles.select(item,catalog,{cents:Number.MAX_SAFE_INTEGER});
+  else if(Roles.subscription(adapter)){
+    ensure(!item.billing&&catalog?.includes(Roles.subscriptionId(adapter,model.name)),'请刷新工作端的订阅模型目录。');
+  }else ensure(adapter.model===model.name,'工作端的固定模型已改变。');
   const expires=Math.min(s.info.expires,Date.now()+adapter.timeout*1000);
   ensure(expires>Date.now(),'工作端许可已过期。');
-  return {s,node,model:selected.model,team,member,packet:{policy:s.info.policy,adapter:adapter.id,model:selected.model,
+  return {s,scope:key,node,model:selected.model,team,member,packet:{policy:s.info.policy,adapter:adapter.id,model:selected.model,
     terms:selected.terms,cents:selected.cents??null,expires}};
 }
 function hub(network){
@@ -121,37 +160,58 @@ function hub(network){
   }
   function message(s,m){
     if(m.type!=='crew-result')return false;
-    object(m,[...wire,'output','error']);
     const active=pending.get(uuid(m.id));
-    if(active?.s!==s)return true;
+    if(!active||active.s!==s||active.session!==m.session||active.epoch!==m.epoch||
+       s.session!==active.session||s.epoch!==active.epoch||s.id!==active.node)return true;
+    if(Object.hasOwn(m,'stream')){
+      object(m,[...wire,'stream','seq','text']);
+      if(!active.stream||m.stream!==active.stream||active.stopping||active.expires<=Date.now()||
+          active.policy!==s.info.policy||integer(m.seq,1,512)<=active.seq)return true;
+      const size=Buffer.byteLength(string(m.text,98304,true));
+      if(!size||size>98304||active.bytes+size>8*1024*1024)return true;
+      active.bytes+=size;active.seq=m.seq;
+      network.assertCurrent(s);
+      // Previews never commit model output or execute a proposed action.
+      try{Promise.resolve(active.onText(safeText(m.text))).catch(()=>{});}catch{/* Suppress invalid previews. */}
+      return true;
+    }
+    object(m,[...wire,'output','error']);
     if(m.error)active.finish({error:m.error==='BUSY'?'BUSY':cleanCode(m.error)});
+    else if(active.stopping)active.finish({error:'CANCELLED'});
     else{
       ensure(m.output&&typeof m.output==='object'&&Buffer.byteLength(JSON.stringify(m.output))<=98304);
       active.finish({output:m.output});
     }
     return true;
   }
-  function run({s,packet},id,input,signal){
+  function run({s,packet,scope},id,input,signal,{onText}={}){
     if(signal.aborted)return Promise.resolve({error:'CANCELLED'});
     network.assertCurrent(s);
     const slots=[...pending.values()].filter(x=>x.s===s).length+s.metrics.running.length;
     if(slots>=s.info.parallel)throw status('工作端仍在忙，等待空闲。');
     ensure(!pending.has(id));
     return new Promise(resolve=>{
+      const stream=s.crewStream&&scope&&typeof onText==='function'?
+        hash(stable([scope,s.id,s.session,s.epoch,id,packet.policy])):null;
+      const job={s,finish,session:s.session,epoch:s.epoch,node:s.id,policy:packet.policy,expires:packet.expires,
+        stream,onText,seq:0,bytes:0,stopping:false};
       function finish(result){
-        if(!pending.delete(id))return;
+        if(pending.get(id)!==job)return;
+        pending.delete(id);
         clearTimeout(timeout);signal.removeEventListener('abort',stop);
         resolve(result);
       }
       function stop(){
+        if(job.stopping||pending.get(id)!==job)return;
+        job.stopping=true;
         try{network.send(s,'crew-stop',{id});}catch{}
         clearTimeout(timeout);
         timeout=setTimeout(()=>finish({error:'UNCONFIRMED'}),12000).unref();
       }
       let timeout=setTimeout(stop,Math.max(1,packet.expires-Date.now())).unref();
       signal.addEventListener('abort',stop,{once:true});
-      pending.set(id,{s,finish});
-      try{if(!network.send(s,'crew-call',{id,...packet,input}))finish({error:'OFFLINE'});}
+      pending.set(id,job);
+      try{if(!network.send(s,'crew-call',{id,...packet,input,...stream?{stream}:{}}))finish({error:'OFFLINE'});}
       catch{finish({error:'OFFLINE'});}
     });
   }

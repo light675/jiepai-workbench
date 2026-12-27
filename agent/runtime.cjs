@@ -103,7 +103,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
         hub.attach?.(store);
       }
       if(store.version>=11){
-        store.crew=require('./crew.cjs').create({store,local,calls,flags});
+        store.crew=require('./crew.cjs').create({store,local,calls,flags,stream});
         store.studio=require('./studio.cjs').create(store,{hub:!!hub,manualClock,env});
       }
       if(!manualClock)timer=setInterval(()=>{
@@ -154,7 +154,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     if(!stream)return socket.destroy();
     if(hub&&req.url==='/node/v1')return store.network.upgrade(req,socket,head);
     if(hub&&req.url==='/hub/console/v1')return store.terminals.upgrade(req,socket,head,hub.session(req));
-    stream.upgrade(req,socket,head,hub?.origin);
+    stream.upgrade(req,socket,head,hub?.origin,hub?.session(req));
   }
   const close=()=>{ clearInterval(timer);disconnect();store?.crew?.close();store?.studio?.close();store?.candidateTests?.close();store?.notices?.close();store?.terminals?.close();store?.network?.close();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.automation?.close();store?.close();store=null; };
   const monitor=()=>store?require('./supervision.cjs').summary(store):null;

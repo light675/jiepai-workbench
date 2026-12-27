@@ -104,6 +104,7 @@ const AgentViews=(()=>{
   }
   function feed(m){
     const messages=[];
+    const progress=window.Crew?.progress(m);
     if(m.sample){
       const list=AgentDemo.conversations[m.channel]||[];
       for(const [who,when,text,taskId] of list)messages.push({who,when,text,taskId,key:who+when});
@@ -133,7 +134,7 @@ const AgentViews=(()=>{
         '<h3>'+esc(lead?'这个项目想做什么？':who?who.name+' · '+StudioUI.role(who):AgentDiscussion.label(m,m.channel))+'</h3>'+
         '<p>'+esc(message)+'</p>'+
         (m.sample?'<p class="ag-muted">隔离样例只回放预设事件。</p>':'')+
-        (lead&&!m.sample&&m.health?.ready&&storedValue&&!m.loadingTeam&&(!m.custom||!who?.effective?.models?.length)?act('team','配置团队与模型','agent','ag-quiet'):'')+'</div>';
+        (lead&&!m.sample&&m.health?.ready&&storedValue&&!m.loadingTeam&&!m.crew?.readiness?.[m.channel]&&(!m.custom||!who?.effective?.models?.length)?act('team','配置团队与模型','agent','ag-quiet'):'')+'</div>';
     }
     return messages.map(x=>{
       const author=member(m,x.who)||(x.who!=='user'?{name:'已归档成员',role:'历史会话'}:null);
@@ -141,7 +142,7 @@ const AgentViews=(()=>{
       return '<article class="ag-post">'+avatar(author)+'<div><div class="ag-sender"><strong>'+esc(author?.name||'我')+'</strong>'+
         '<small>'+esc(x.activity?'运行记录':author?StudioUI.role(author):x.flag)+'</small><time>'+esc(x.when)+'</time></div><p>'+esc(x.text)+'</p>'+
         AgentDiscussion.message(m,x.raw)+(x.activity?act('run','查看原始记录','clock','ag-quiet',idAttr(x.key)):'')+
-        (task?taskButton(m,task):'')+'</div></article>';
+        (task?taskButton(m,task):'')+(progress?.(x.raw)||'')+'</div></article>';
     }).join('');
   }
   function chat(m,control){
@@ -161,8 +162,8 @@ const AgentViews=(()=>{
       '<span class="ag-muted">'+esc(r?StudioUI.role(r):AgentDiscussion.audience(m,m.channel).length+' 位成员')+'</span>'+
       helpButton('agent-chat','会话')+'</div><div class="studio-shortcuts">'+
       StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>'+
-      '<section class="ag-log ag-scroll" aria-label="会话内容">'+feed(m)+'</section>'+
-      '<div class="ag-compose-wrap">'+(t?'<div class="ag-context">'+icon('tasks')+
+      '<section class="ag-log ag-scroll" aria-label="会话内容" data-room="'+esc(m.channel)+'" data-crew="'+(window.Crew?.viewId(m)||'')+'">'+feed(m)+'</section>'+
+      '<div class="ag-compose-wrap">'+(!archived&&window.Crew?window.Crew.warning(m):'')+(t?'<div class="ag-context">'+icon('tasks')+
         '<button data-ag="task" '+idAttr(t.id)+'>'+esc(recordNumber('tasks',t)+' · '+t.title)+'</button>'+tag(m,t)+
         mini('unpin','取消引用','close')+'</div>':'')+
       (archived?'<div class="studio-archived">已归档，仅供查看。'+act('coop','管理群聊','sliders','ag-quiet',idAttr('topics'))+'</div>':

@@ -23,8 +23,8 @@ function pin(tool){
     ensure(!tool.sha256||tool.sha256===sha256,'本机检查程序与已确认版本不同。');
     return {...tool,sha256};
   }
-  if(!['opencode','codex'].includes(tool.type))return tool;
-  const r=resource(tool.resource);
+  if(!['opencode','codex','agy'].includes(tool.type))return tool;
+  const r=resource(tool.resource,false,true);
   ensure(path.isAbsolute(tool.resource.exe));
   const exe=executable(r.exe,r.channel,r.binaryHash);
   return {...tool,resource:{...r,binaryHash:binaryHash(exe)}};

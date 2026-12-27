@@ -7,6 +7,15 @@ const codexId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(
 const agyRole=r=>r?.channel==='agy'&&r.terms==='subscription'&&r.model===marker;
 const agyId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(s)&&!s.includes('..');
 const dynamic=r=>r?.terms==='role'&&(r.type||r.channel)==='opencode'&&r.model===marker;
+// OpenCode supports provider IDs and separate billing. Subscription tools use
+// exact CLI slugs and cannot accept billing, a URL or a provider override.
+const subscription=r=>r?.terms==='subscription'&&r.model===marker&&['codex','agy'].includes(r.type||r.channel);
+const catalogRole=r=>dynamic(r)||subscription(r);
+function subscriptionId(r,name){
+  ensure(subscription(r)&&((r.type||r.channel)==='agy'?agyId(name):codexId(name)));
+  noCredentials(name);
+  return name;
+}
 const pattern=/^[A-Za-z0-9][A-Za-z0-9_.+-]*\/[\p{L}\p{N}_.+:@~ -]+(?:\/[\p{L}\p{N}_.+:@~ -]+)*(?:#[A-Za-z0-9_.+:@-]+)?$/u;
 function identifier(s){
   string(s,512);
@@ -98,6 +107,7 @@ function ordered({db,actor,member,account,candidates,catalog,limits,localOnly=fa
 }
 function resolve(resource,selected){
   ensure((dynamic(resource)||codexRole(resource)||agyRole(resource))&&selected.model!==marker);
+  if(subscription(resource))ensure(selected.terms==='subscription'&&subscriptionId(resource,selected.model));
   if(agyRole(resource))ensure(agyId(selected.model)&&selected.terms==='subscription'&&resource.mode==='read');
   return {...resource,...selected,roleSelected:true};
 }
@@ -107,4 +117,4 @@ function confirm(resource,report){
   if(report!==resource.model&&report!==target&&report!==short&&report!==resource.model.slice(resource.model.indexOf('/')+1))
     throw Object.assign(Error('工作端回报的模型与角色选择不一致。'),{reason:'MODEL_MISMATCH'});
 }
-module.exports={marker,dynamic,codexRole,codexId,agyRole,agyId,identifier,free,listed,parse,declaration,select,ordered,resolve,confirm};
+module.exports={marker,dynamic,codexRole,codexId,agyRole,agyId,subscription,subscriptionId,catalogRole,identifier,free,listed,parse,declaration,select,ordered,resolve,confirm};

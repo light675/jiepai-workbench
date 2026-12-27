@@ -90,7 +90,7 @@ function create(store,network){
        db.prepare("SELECT 1 FROM node_jobs WHERE device=? AND step IN ('offered','committed')").get(device))
       reject(409,'CHECK_WAIT','工作端正忙或尚未连接。');
     network.assertCurrent(s);
-    const a=s.info.adapters.find(x=>x.id===adapter&&x.quota&&['codex','opencode'].includes(x.type));
+    const a=s.info.adapters.find(x=>x.id===adapter&&x.quota&&['codex','opencode','agy'].includes(x.type));
     ensure(a,'未找到已配对的 AI 工具。');
     const id=randomUUID(),slot=Promise.withResolvers(),source={adapter,policy:s.info.policy};
     s.probe={id,source,resolve:slot.resolve,timer:setTimeout(()=>close(s),62000).unref()};

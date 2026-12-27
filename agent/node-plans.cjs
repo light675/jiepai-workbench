@@ -54,6 +54,9 @@ function target(req,key,node,body,team,member,sync){
   const grant=D.access(db,key,d);
   if(!grant.active||!grant.policy.roots.includes(body.root)||!grant.policy.adapters.includes(body.adapter))deny();
   const cap=JSON.parse(d.capabilities);
+  // A dormant CLI needs its real version and model list before a plan can be
+  // sealed. Never mark it connected or manufacture a version for the preview.
+  if(cold(req,node,cap,body))reject(409,'NODE_COLD','正在核对工作端工具。',{node,adapter:body.adapter});
   const {a,r}=P.pair(cap,body.root,body.adapter,body.workspace,body.write,body.files);
   const x=available(req,key,node,cap,a,member,team,body.write);
   const manifest=(sync||r).manifest,baseline=(sync||r).digest;
@@ -125,7 +128,14 @@ function preview(req,key){
   const {plan,proof}=build(req,key,false);
   return {proof,plan:view(plan),selection:select(req,key,plan)};
 }
-function current(req,key,plan,item){
+function cold(req,node,cap,plan){
+  const s=req.store.network?.clients.get(node);
+  return s?.crewStream&&s.info.policy===cap.policy&&
+    cap.adapters.some(a=>a.id===plan.adapter&&a.quota&&a.status==='configured')&&
+    cap.roots.some(r=>r.id===plan.root&&r.actions.includes(plan.adapter)&&r.modes.includes(plan.workspace)&&
+      (plan.workspace!=='fixed'||!plan.baseline||r.digest===plan.baseline));
+}
+function current(req,key,plan,item,onCold){
   const {store:{db},actor}=req;
   const b=D.scoped(db,actor,item.node);
   if(!b||b.status!=='paired'||item.identity!==b.revision||hash(b.capabilities)!==b.digest)return '设备身份已变化';
@@ -134,6 +144,11 @@ function current(req,key,plan,item){
   const cap=JSON.parse(b.capabilities);
   if(item.policy!==cap.policy)return '本机授权已改变';
   const a=cap.adapters.find(x=>x.id===plan.adapter);
+  if(onCold&&grant.policy.roots.includes(plan.root)&&grant.policy.adapters.includes(plan.adapter)&&
+      cold(req,item.node,cap,plan)){
+    onCold(item.node,plan.adapter);
+    return '等待核对工作端工具';
+  }
   if(!a||!['connected','tested'].includes(a.status)||item.version!==a.version)return '工具已变化';
   if(item.roleSelected){
     if(!Roles.dynamic(a)||!Roles.listed(a.catalog,item.model))return '角色选择的模型已不在工作端目录';
@@ -154,11 +169,11 @@ function validate(req,row,plan){
     reject(409,'CONTEXT_CHANGED','任务或上下文已变化。');
   return r;
 }
-function select(req,key,plan,now=Date.now()){
+function select(req,key,plan,now=Date.now(),onCold){
   const {store}=req,{db,network}=store;
   const options=plan.options.map(item=>{
     const s=network.clients.get(item.node),m=s?.metrics;
-    const error=current(req,key,plan,item),reasons=error?[error]:[];
+    const error=current(req,key,plan,item,onCold),reasons=error?[error]:[];
     if(!m||s.at<=now-network.lifetime)reasons.push('节点离线或心跳过期');
     if(s?.probe)reasons.push('设备正在检查账号可用性');
     if(now+item.timeout*1000+1000>=item.expires)reasons.push('授权时间不足');

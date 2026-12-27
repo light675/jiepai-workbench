@@ -11,7 +11,7 @@ const AgentSpace=(()=>{
   function remember(m=current){
     if(!m)return;
     const {layout,channel,drafts,selected,phase,runId,member,notes,impact,previewDrafts,localMessages}=m;
-    store(m.key,{layout,channel,drafts,selected,phase,runId,member,notes,impact,previewDrafts,localMessages,linked:m.linked,retry:m.retry,
+    store(m.key,{layout,channel,drafts,selected,phase,runId,member,notes,impact,previewDrafts,localMessages,linked:m.linked,retry:m.retry,receipts:m.receipts,
       panel:m.forcePanel||m.panel!=='list'?m.panel:'list'});
     store('jiepai-agent-sample',m.sample);
   }
@@ -84,7 +84,8 @@ const AgentSpace=(()=>{
       member:saved.member||'alpha',people:window.innerWidth>=1060,forcePanel:panel==='detail'||panel==='member',
       busy:false,loadingTeam:!sample&&!!storedValue&&!storageWarning&&!protectedExample,issue:'',health:null,records:[],active:[],events:[],control:'open',detail:null,panel,messages:[],
       drafts:saved.drafts||{},notes:saved.notes||{},previewDrafts:saved.previewDrafts||{},localMessages:saved.localMessages||[],
-      topics:[],linked:saved.linked||{},retry:saved.retry||{},impact:!!saved.impact,historyLimit:30,eventLimit:30,serial:0,composition:false};
+      topics:[],linked:saved.linked||{},retry:saved.retry||{},receipts:Array.isArray(saved.receipts)?saved.receipts:[],
+      impact:!!saved.impact,historyLimit:30,eventLimit:30,serial:0,composition:false};
   }
   function model(m,project){
     m.project=m.sample?AgentDemo.project:project||currentProject();
@@ -96,6 +97,27 @@ const AgentSpace=(()=>{
       m.detail=m.latest.get(m.selected)||null;
     }
     return m;
+  }
+  // A routine refresh can update the feed while the composer has an active
+  // selection. Keep that exact textarea (including its edit history) in place.
+  function refreshAroundInput(box,html,input,m){
+    if(!input?.matches('#ag-compose textarea')||box.querySelector('.ag-log')?.dataset.room!==m.channel)return false;
+    const next=document.createElement('template');
+    next.innerHTML=html;
+    const copy=next.content.querySelector('#ag-compose textarea');
+    if(!copy||input.value!==copy.value||input.disabled!==copy.disabled)return false;
+    const path=[];
+    for(let a=input,b=copy;a!==box;a=a.parentNode,b=b.parentNode){
+      if(!b||a.tagName!==b.tagName||a.className!==b.className)return false;
+      path.push([a,b]);
+    }
+    for(const [a,b] of path){
+      while(a.previousSibling)a.previousSibling.remove();
+      while(a.nextSibling)a.nextSibling.remove();
+      while(b.previousSibling)a.parentNode.prepend(b.previousSibling);
+      while(b.nextSibling)a.parentNode.append(b.nextSibling);
+    }
+    return true;
   }
   function paint(m=current,force=false,project){
     if(!m || current!==m || view!=='agent')return;
@@ -111,15 +133,19 @@ const AgentSpace=(()=>{
     const selector=oldFocus?.matches('textarea')?(oldFocus.name?'textarea[name="'+CSS.escape(oldFocus.name)+'"]':'[data-ag-note]'):
       oldFocus?.dataset.ag?'[data-ag="'+CSS.escape(oldFocus.dataset.ag)+'"]'+(oldFocus.dataset.id?'[data-id="'+CSS.escape(oldFocus.dataset.id)+'"]':''):'';
     const positions=new Map([...box.querySelectorAll('.ag-scroll')].map(n=>[n.className,[n.scrollLeft,n.scrollTop]]));
+    const log=box.querySelector('.ag-log');
+    const follow=log?.dataset.room===m.channel&&log.scrollHeight-log.clientHeight-log.scrollTop<56;
     const opened=[...box.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent);
-    box.innerHTML=html;hydrate(box);StudioUI.mount(box);
+    if(force||!refreshAroundInput(box,html,oldFocus,m))box.innerHTML=html;
+    hydrate(box);StudioUI.mount(box);
     const drawer=window.innerWidth<1060 && (m.people&&m.layout==='chat'||m.forcePanel&&m.panel!=='closed');
     for(const el of box.querySelectorAll('.ag-chat,.ag-org'))el.inert=!!drawer;
     for(const d of box.querySelectorAll('details'))if(opened.includes(d.querySelector('summary')?.textContent))d.open=true;
+    window.Crew?.sync(m);
     for(const region of box.querySelectorAll('.ag-scroll')){
       const pos=positions.get(region.className);if(pos)region.scrollTo(...pos);
     }
-    if(m.toBottom){
+    if(m.toBottom||follow){
       const feed=box.querySelector('.ag-log');if(feed)feed.scrollTop=feed.scrollHeight;
       m.toBottom=false;
     }
@@ -462,11 +488,11 @@ const AgentSpace=(()=>{
         if(m.panel==='closed')m.forcePanel=false;
         break;
       case 'reset-read':m.resetRead=true;paint(m);return;
-      case 'team':
+      case 'configure-teams':case 'configure-tools':case 'configure-roles':case 'team':
         if(!m.sample)return perform(m,async()=>{
           if(!m.scope&&storedValue&&!storageWarning&&!protectedExample&&!pendingSync)m.scope=await flow.ensure(m.project.id);
           if(current!==m)return;
-          if(window.GlobalTeam)return window.GlobalTeam.open(m,id);
+          if(window.GlobalTeam)return window.GlobalTeam.open(m,id,action==='team'?null:action.slice('configure-'.length));
           return AgentTeam.open(m,id,work=>perform(m,work));
         });
         return;
@@ -622,7 +648,12 @@ const AgentSpace=(()=>{
     }
   });
   document.addEventListener('compositionstart',e=>{if(current && e.target.closest('#ag-root'))current.composition=true;});
-  document.addEventListener('compositionend',()=>{if(current)current.composition=false;});
+  document.addEventListener('compositionend',()=>{
+    const m=current;
+    if(!m?.composition)return;
+    m.composition=false;
+    requestAnimationFrame(()=>paint(m));
+  });
   matchMedia('(min-width:1060px)').addEventListener('change',e=>{
     if(!current)return;
     current.people=e.matches && current.layout==='chat';

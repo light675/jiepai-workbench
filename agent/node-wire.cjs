@@ -58,6 +58,7 @@ function list(items,fn,limit=32){
   return result;
 }
 function capabilities(input){
+  const roles=require('./role-models.cjs');
   object(input,['name','os','arch','version','roots','adapters','policy','parallel','terminal','expires']);
   noCredentials(input);
   const roots=list(input.roots,x=>{
@@ -73,19 +74,20 @@ function capabilities(input){
   });
   const adapters=list(input.adapters,x=>{
     object(x,['id','name','type','version','status','model','terms','quota','timeout','write','grade','catalog']);
-    const type=choice(x.type,['check','opencode','codex','inventory']);
+    const type=choice(x.type,['check','opencode','codex','agy','inventory']);
     const out={id:identifier(x.id),name:label(x.name),type,
       version:label(x.version,40),status:choice(x.status,['connected','unavailable','tested','configured']),
       timeout:integer(x.timeout,1,3600),write:x.write,grade:choice(x.grade,['C','B','A','S'])};
     ensure(typeof x.write==='boolean');
-    const roles=require('./role-models.cjs');
-    if(!roles.dynamic(x))ensure(x.catalog===undefined);
-    if(['opencode','codex'].includes(type)){
-      if(roles.dynamic(x)){
-        out.catalog=list(x.catalog,roles.identifier,8192);
+    if(!roles.catalogRole(x))ensure(x.catalog===undefined);
+    if(type==='agy')ensure(roles.subscription(x));
+    if(['opencode','codex','agy'].includes(type)){
+      if(roles.catalogRole(x)){
+        if(roles.subscription(x))ensure(!x.write);
+        out.catalog=list(x.catalog,roles.dynamic(x)?roles.identifier:v=>roles.subscriptionId(x,v),8192);
         ensure(Buffer.byteLength(JSON.stringify(out.catalog))<=512*1024);
         ensure(!['connected','tested'].includes(out.status)||out.catalog.length);
-        out.model=roles.marker;out.terms='role';
+        out.model=roles.marker;out.terms=x.terms;
       }else{
         ensure(/^[a-zA-Z0-9._:/+-]{1,110}$/.test(string(x.model,110)));
         out.model=x.model;out.terms=choice(x.terms,['subscription','local','free']);
@@ -94,7 +96,8 @@ function capabilities(input){
     }
     return out;
   });
-  ensure(roots.every(r=>r.actions.every(id=>adapters.some(a=>a.id===id))));
+  ensure(roots.every(r=>r.actions.every(id=>adapters.some(a=>a.id===id&&!roles.subscription(a)))),
+    '订阅选模只供角色对话，不能加入工程文件操作。');
   return {name:label(input.name),os:choice(input.os,['win32','linux','darwin']),arch:label(input.arch,28),version:label(input.version,40),
     policy:checksum(input.policy),roots,adapters,expires:integer(input.expires),parallel:integer(input.parallel,1,12),
     terminal:choice(input.terminal,['disabled','available'])};

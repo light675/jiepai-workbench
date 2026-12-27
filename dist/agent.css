@@ -96,6 +96,14 @@ button.ag-person:hover,.ag-group.ag-btn:hover{background:var(--hover)}
 .ag-post{display:flex;gap:14px;align-items:flex-start;max-width:820px;width:100%;align-self:center}
 .ag-post>div{flex:1}
 .ag-post p{margin-top:5px;white-space:pre-wrap;line-height:1.78}
+.ag-post .crew-receipt,.crew-job{display:block;margin-top:6px;font-size:12px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
+.crew-job:is([data-job-state=running],[data-job-state=queued])>span{color:var(--accent)}
+.crew-job:is([data-job-state=failed],[data-job-state=interrupted])>span{color:var(--rose)}
+.ag-post .crew-receipt[data-queued=false],.crew-job:is([data-job-state=paused],[data-job-state=waiting])>span{color:var(--amber)}
+.crew-job [data-crew-preview]{margin-top:6px;border-left:2px solid var(--accent);padding:2px 0 2px 12px;color:var(--text);font-size:14px}
+.crew-job [data-crew-preview]:empty{display:none}
+.crew-warning{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;border-radius:7px;background:color-mix(in srgb,var(--amber) 10%,var(--panel));padding:6px 12px;color:var(--text);font-size:13px;line-height:1.5}
+.ag-app .crew-warning .ag-btn{color:var(--accent);min-height:28px;padding:3px 5px;font-weight:600}
 .ag-sender{gap:10px;flex-wrap:wrap}
 .ag-post .ag-task{border-radius:7px;border:1px solid var(--line);background:var(--panel);width:min(400px,100%);padding:11px 15px;margin-top:12px}
 .ag-compose-wrap{width:min(100%,908px);margin-inline:auto;padding:8px clamp(15px,3vw,38px) 12px;flex:none}

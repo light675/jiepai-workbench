@@ -1,0 +1,45 @@
+[Unit]
+Description=Jiepai role tools (text only)
+After=network-online.target jiepai-hub.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=/opt/jiepai/v10
+ExecStart=/opt/jiepai/bin/node agent/node-worker.cjs start /var/lib/jiepai-role-cli/device/active.json
+Restart=on-failure
+RestartSec=8
+TimeoutStopSec=30
+KillMode=mixed
+UMask=0077
+Environment=HOME=/run/jiepai-role-home CODEX_HOME=/run/jiepai-role-home PATH=/opt/jiepai/bin:/usr/bin:/bin NODE_DISABLE_COMPILE_CACHE=1 LANG=C.UTF-8
+Environment=JIEPAI_SIMULATE=0 JIEPAI_REAL=0 JIEPAI_NOTICES=0
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+ReadWritePaths=/var/lib/jiepai-role-cli/device/state
+InaccessiblePaths=-/run/user -/run/dbus -/var/lib/jiepai-hub -/var/lib/jiepai-worker -/etc/jiepai
+TemporaryFileSystem=/run/jiepai-role-home:mode=0700,uid=@UID@,gid=@GID@,size=160M,nosuid,nodev
+TemporaryFileSystem=/run/jiepai-role-home/.gemini:mode=0700,uid=@UID@,gid=@GID@,size=64M,nosuid,nodev
+TemporaryFileSystem=/run/jiepai-role-home/.gemini/antigravity-cli:mode=0700,uid=@UID@,gid=@GID@,size=128M,nosuid,nodev
+BindReadOnlyPaths=@HOME@/.codex/auth.json:/run/jiepai-role-home/auth.json
+BindReadOnlyPaths=@HOME@/.gemini/antigravity-cli/antigravity-oauth-token:/run/jiepai-role-home/.gemini/antigravity-cli/antigravity-oauth-token
+MemoryMax=2048M
+CPUQuota=150%
+TasksMax=180
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

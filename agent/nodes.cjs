@@ -238,6 +238,8 @@ function createNetwork(store,settings){
           clearTimeout(timer);
           if(outcome.pending){ws.send(JSON.stringify({type:'pending',id:outcome.id}));ws.close(1000);return;}
           s=outcome;
+          // Optional protocol extension, only used after device authentication.
+          s.crewStream=req.headers['x-jiepai-crew-stream']==='1';
           send(s,'connected',{id:s.id,revision:s.revision,interval:3500,lifetime});return;
         }
         if(msg.session!==s.session||msg.epoch!==s.epoch)refuse();

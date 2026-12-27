@@ -56,6 +56,82 @@ function setup(t,handler,extras={}){
   };
   return {req,settings,list,member,send,drain,pump,store,db,history,ids,body,key,project,dir,start};
 }
+test('角色流式帧只发给同一会话中有权限的工作区主人',async t=>{
+  const {once}=require('node:events'),WS=require('ws');
+  const server=require('node:http').createServer();
+  const c=setup(t,()=>({summary:'ok'}));
+  const stream=require('../../agent/stream.cjs').createStream(c.store);
+  t.after(()=>{stream.close();server.close();});
+  server.on('upgrade',(req,socket,head)=>stream.upgrade(req,socket,head,undefined,'live-owner'));
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const host='127.0.0.1:'+server.address().port,source='http://'+host;
+  const actor={...c.req.actor,source},key=scope(actor,c.body);
+  async function connect(member,body,session='live-owner'){
+    const {ticket}=stream.issue({actor:{...actor,member},body,session});
+    const ws=new WS('ws://'+host+'/api/agent/stream',{origin:source});
+    await once(ws,'open');
+    const first=once(ws,session==='live-owner'?'message':'close',{signal:AbortSignal.timeout(5000)});
+    ws.send(JSON.stringify({ticket,after:0}));
+    const [packet]=await first;
+    if(session!=='live-owner')assert.equal(packet,1008);
+    return ws;
+  }
+  await connect('',c.body,'wrong-session');
+  const owner=await connect('',c.body);
+  const member=await connect('other',c.body);
+  const second=await connect('',{...c.body,projectId:'other'});
+  const received=[];
+  for(const ws of [member,second])ws.on('message',s=>received.push(s.toString()));
+  const next=once(owner,'message',{signal:AbortSignal.timeout(3000)});
+  stream.preview(key,{id:'job',channel:'room',scope:key,member:'alpha'},'本轮回答');
+  assert.equal(JSON.parse((await next)[0].toString()).preview,'本轮回答');
+  for(const ws of [member,second]){
+    const pong=once(ws,'pong',{signal:AbortSignal.timeout(3000)});
+    ws.ping();await pong;
+  }
+  assert.deepEqual(received,[]);
+});
+test('角色未配置时给出具体原因，收件记录不会触发派工',t=>{
+  const c=setup(t,()=>assert.fail('不能调用模型'));
+  c.settings.auth=false;
+  assert.equal(c.list().readiness[c.ids.director].code,'NO_MODEL');
+  const receipt=c.send('开始执行');
+  assert.equal(receipt.scheduled,0);
+  assert.match(receipt.notice,/选择模型/);
+  assert.equal(c.list().directive,'discuss');
+  assert.equal(c.list().jobs.length,0);
+});
+test('流式摘要只显示可见文本，忽略截断的转义、敏感字段和操作指令',()=>{
+  const {summaryPrefix:f}=require('../../agent/crew-feedback.cjs');
+  assert.equal(f('{"summary":"工作\\u5b8c\\u6'),'工作完');
+  assert.equal(f('{"summary":"工作\\'),'工作');
+  assert.equal(f('{"summary":"完成\\n核对","actions":[{"text":"其他"}]}'),'完成\n核对');
+  assert.equal(f('{"summary":"凭据 sk-12345'),'');
+  assert.equal(f('{"actions":[{"summary":"越权"}]}'),'');
+  assert.equal(f('{"summary":"\\uD83D'),'');
+  assert.equal(f('{"summary":"\\uD83D\\uDE04'),'😄');
+});
+test('运行中可补取摘要，结束后清空，活动记录不保存片段',async t=>{
+  let finish,emit;
+  const packets=[];
+  const c=setup(t,(_packet,_i,o)=>new Promise(resolve=>{finish=resolve;emit=o.onText;}),
+    {stream:{preview:(key,job,value)=>packets.push({key,job,value})}});
+  const receipt=c.send('讨论测试范围');
+  await c.pump();
+  emit('{"summary":"尚未校验的片段');
+  assert.equal(c.list().jobs[0].messageId,receipt.id);
+  assert.equal(c.list().jobs[0].preview,'尚未校验的片段');
+  await new Promise(r=>setTimeout(r,110));
+  assert.equal(packets.length,1);
+  assert.equal(packets[0].job.scope,c.key);
+  assert.equal(packets[0].value,'尚未校验的片段');
+  finish({summary:'完成核对'});
+  await c.drain();
+  emit('{"summary":"过期');
+  assert.equal(c.list().jobs[0].preview,undefined);
+  for(const table of ['activity','messages','crew_jobs'])
+    assert.doesNotMatch(JSON.stringify(c.db.prepare('SELECT * FROM '+table).all()),/尚未校验的片段|过期/);
+});
 test('只有明确指令可开工、审查及自动下一阶段',()=>{
   for(const text of ['开始执行吗？','请告诉我如何开工','不要执行','“自动下一阶段”','开始执行之前需要准备什么','阶段怎么拆分？'])
     assert.equal(Brain.command(text),text==='不要执行'?'discuss':null,text);

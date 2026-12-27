@@ -56,6 +56,9 @@ dialog.gt-window{
 .gt-window .gt-sub details{padding:12px;background:var(--side);border-radius:7px}
 .gt-window .gt-sub summary{color:var(--accent)}
 .gt-window .gt-charge{color:var(--amber)}
+.gt-window .gt-warning{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 12px;border-radius:7px;background:color-mix(in srgb,var(--amber) 9%,var(--panel));font-size:13px}
+.gt-window .gt-warning .gt-link{font-size:13px;padding:0}
+.gt-window .gt-incomplete{color:var(--amber)}
 .gt-window .gt-permissions{display:flex;flex-wrap:wrap;gap:6px 16px;padding:12px 0 0;margin:18px 0 0;min-width:0;border:0}
 .gt-window .gt-permissions legend{font-weight:650;padding:0}
 .gt-window .gt-permissions label{margin:0}

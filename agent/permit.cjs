@@ -31,7 +31,7 @@ function executable(file,channel,pin){
   if(pin&&binaryHash(abs)!==pin)reject(403,'CHANGE','CLI 文件已变化，请重新签发授权。');
   return abs;
 }
-function resource(x,spaces=false){
+function resource(x,spaces=false,worker=false){
   object(x,['id','channel','model','provider','alias','mode','exe','endpoint','timeoutSec','terms','binaryHash','profileFile']);
   if(x.profileFile!==undefined){
     ensure(Roles.dynamic(x)&&path.isAbsolute(string(x.profileFile,1024)),'专用账号文件只允许在工作端指定绝对路径。');
@@ -39,11 +39,14 @@ function resource(x,spaces=false){
   }
   if(x.binaryHash!==undefined)ensure(/^[0-9a-f]{64}$/.test(x.binaryHash));
   ensure(/^[a-z][a-z0-9-]{0,50}$/.test(string(x.id,51)));
-  choice(x.channel,channels);choice(x.mode,['read','patch']);integer(x.timeoutSec,5,1800);
-  if(!Roles.dynamic(x)&&!(spaces===true&&Roles.codexRole(x)))ensure(/^[A-Za-z0-9][a-zA-Z0-9_./:+#-]{0,158}$/.test(string(x.model,160))&&!x.model.includes('..'),'模型标识无效。');
+  const remoteSubscription=worker===true&&Roles.subscription(x);
+  choice(x.channel,remoteSubscription?['codex','agy']:channels);choice(x.mode,['read','patch']);integer(x.timeoutSec,5,1800);
+  if(!remoteSubscription&&!Roles.dynamic(x)&&!(spaces===true&&Roles.codexRole(x)))ensure(/^[A-Za-z0-9][a-zA-Z0-9_./:+#-]{0,158}$/.test(string(x.model,160))&&!x.model.includes('..'),'模型标识无效。');
   string(x.alias,60);string(x.provider,60);string(x.exe,1024);string(x.endpoint,300,true);
   noCredentials([x.alias,x.provider,x.endpoint,x.model]);
-  if(x.channel==='codex'){
+  if(remoteSubscription){
+    ensure(x.mode==='read'&&x.endpoint===''&&!x.profileFile,'按角色选模的订阅工具只接受执行端登录的文本对话。');
+  }else if(x.channel==='codex'){
     // patch authorizes checked edits in the service's copy. The CLI itself always runs read-only.
     ensure(!x.endpoint&&x.terms==='subscription','Codex 仅允许现有 ChatGPT 登录，不可覆盖接口地址。');
   }else if(Roles.dynamic(x)){
