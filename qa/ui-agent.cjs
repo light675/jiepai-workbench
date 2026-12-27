@@ -3,7 +3,50 @@ const {sample,service,edge,read}=require('./lab.cjs');
 const assert=require('node:assert/strict');
 const attr=(k,id)=>'['+k+'="'+id+'"]';
 const pick=(p,k,id)=>p.locator(attr('data-ag',k)+(id?attr('data-id',id):'')+':visible').first();
-const click=(p,k,id)=>pick(p,k,id).click();
+// Exercise retained legacy capabilities without adding compatibility buttons
+// to the product. Current entry points are tested through real clicks.
+async function openPanel(p,screen,key=''){
+  await p.waitForFunction(()=>{const s=document.querySelector('.ag-link-status');return s&&s.textContent!=='连接中';});
+  await p.evaluate(async ({screen,key})=>AgentSpace.openPanel(screen,key),{screen,key});
+  await p.locator('#ag-coop[data-screen="'+screen+'"]').waitFor();
+}
+// V3–V10 retained the seven fixed member IDs until a team was explicitly
+// configured. Seed a real historical discussion via the public API before
+// opening that project, so the migration path must preserve those IDs.
+async function legacyProject(tab,w){
+  const p=await tab('overview',w);
+  await p.evaluate(async()=>{
+    const scope=await AgentWorkflow.ensure(currentProject().id);
+    await AgentClient.request('/messages',{...scope,id:crypto.randomUUID(),channel:'sigma',text:'旧版审计会话',impact:false,taskId:''});
+    AgentSpace.enter();
+  });
+  await p.locator('#ag-compose textarea:enabled').waitFor({state:'attached'});
+  const team=await p.evaluate(()=>AgentClient.request('/teams/roster?'+new URLSearchParams(AgentWorkflow.scope())));
+  assert.equal(team.revision,0);assert.equal(team.lead,'alpha');
+  return p;
+}
+async function openLegacyTeam(p,id=''){
+  await p.locator('.ag-app').waitFor();
+  await p.evaluate(async id=>{
+    const m={project:currentProject(),health:await AgentClient.request('/health')};
+    await AgentTeam.open(m,id,async work=>{
+      try{
+        await work();
+        if(!dialog.open)window.dispatchEvent(new CustomEvent('jiepai-team-changed',{detail:{scope:m.scope}}));
+      }catch(err){
+        const box=document.querySelector('#ag-team .form-error');
+        if(!box)throw err;
+        box.hidden=false;box.textContent=err.message;
+      }
+    });
+  },id);
+  await p.locator('#ag-team').waitFor();
+}
+async function click(p,k,id){
+  if(k==='coop'&&['queue','meetings','breakdownResources','engineering','cycles'].includes(id))return openPanel(p,id);
+  if(['task','sample','history'].includes(k)&&!(await pick(p,k,id).isVisible()))await pick(p,'tasks').click();
+  await pick(p,k,id).click();
+}
 const nav=async (p,view)=>{if(await p.locator('#ag-root').count())await click(p,'back');await p.locator('#navigation a[href="#'+view+'"]').click();};
 function ready(){
   const w=sample();w.projects[0].tasks[0].status='done';w.projects[0].tasks[0].completedOn='2026-01-03';return w;
@@ -43,4 +86,4 @@ async function restore(p,w){
   await p.locator('#dialog [data-action=apply-import]').click();await closed(p);
 }
 const task=async(p,id='b')=>(await read(p)).projects[0].tasks.find(t=>t.id===id);
-module.exports={pick,click,nav,ready,lab,preview,submit,closed,dispatch,history,approve,complete,restore,task,read};
+module.exports={legacyProject,openPanel,openLegacyTeam,pick,click,nav,ready,lab,preview,submit,closed,dispatch,history,approve,complete,restore,task,read};

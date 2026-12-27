@@ -42,6 +42,7 @@ function activity(server,store,writes){
   if(any("SELECT 1 FROM runs WHERE status IN ('running','pausing','stopping')")||
     any("SELECT 1 FROM notice_outbox WHERE status='sending'")||
     any("SELECT 1 FROM conversation_calls WHERE state IN ('running','stopping')"))return 'ACTIVE';
+  if(store.version>=11&&any("SELECT 1 FROM crew_jobs WHERE state IN ('queued','waiting')"))return 'SCHEDULED';
   if(any("SELECT 1 FROM runs WHERE status='queued'")||
     any("SELECT 1 FROM rules WHERE state='enabled'")||
     any("SELECT 1 FROM rule_fires WHERE state IN ('queued','waiting','running')")||
@@ -99,7 +100,7 @@ function presence(server,port,notify){
 // The checker reads the entire engine tree before the service or its database is opened.
 function verifyEngine(app){
   const proof=require(path.join(app,'agent/integrity.cjs')).check(app);
-  if(proof.version!=='10.5.0'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
+  if(proof.version!=='11.0.0'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
      typeof proof.commit!=='string'||!(/^[a-f0-9]{40}$/.test(proof.commit))||/^0+$/.test(proof.commit))throw Error('PACKAGE');
   return proof;
 }

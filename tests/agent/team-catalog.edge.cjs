@@ -2,6 +2,7 @@
 // Real editor, loopback team routes and a throwaway database. Only the host's
 // model directory is simulated; this suite never starts a CLI or submits work.
 const test=require('node:test'),assert=require('node:assert/strict');
+const {legacyProject}=require('../../qa/ui-agent.cjs');
 const {lab,click,closed,ready}=require('../../qa/ui-agent.cjs');
 const {until}=require('../../qa/lab.cjs');
 async function setup(t,directory){
@@ -18,8 +19,8 @@ async function setup(t,directory){
       await r.fulfill({json:directory});
     });
   }
-  const p=await tab('agent',ready()),form=p.locator('#ag-team');
-  const open=async()=>{await click(p,'team');await form.waitFor();};
+  const p=await legacyProject(tab,ready()),form=p.locator('#ag-team');
+  const open=async()=>{await require('../../qa/ui-agent.cjs').openLegacyTeam(p);};
   const action=op=>form.locator('[data-team='+op+']').first().click();
   const section=k=>form.locator('[data-team=tab][data-key='+k+']').click();
   const team=()=>p.evaluate(()=>AgentClient.request('/teams?'+new URLSearchParams(AgentWorkflow.scope())));

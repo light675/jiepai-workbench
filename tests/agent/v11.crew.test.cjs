@@ -1,0 +1,430 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {randomUUID}=require('node:crypto');
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const {tmp,clean,sample}=require('../../qa/lab.cjs');
+const {openDatabase,hash}=require('../../agent/database.cjs');
+const {scope}=require('../../agent/records.cjs');
+const GT=require('../../agent/global-team.cjs');
+const Studio=require('../../agent/studio.cjs');
+const Crew=require('../../agent/crew.cjs');
+const Brain=require('../../agent/crew-brain.cjs');
+const Peer=require('../../agent/crew-peer.cjs');
+const Teams=require('../../agent/teams.cjs');
+function setup(t,handler,extras={}){
+  const dir=tmp(),store=openDatabase({dir}),db=store.db;
+  const actor={owner:hash(randomUUID()),source:'http://127.0.0.1:11322'};
+  const flags={real:true,enabled:true,simulate:false};
+  const project=sample().projects[0];
+  Object.assign(project,{name:'会话测试',tasks:[],requirements:[],defects:[]});
+  const body={instance:randomUUID(),generation:randomUUID(),projectId:project.id},key=scope(actor,body);
+  const req={actor,store,method:'POST',body,flags};
+  const settings={auth:true,model:'test/model-a'};
+  const history=[];
+  let at=Date.now();
+  t.after(()=>{store.crew?.close();store.close();clean(dir);});
+  store.write(()=>GT.apply(req,key));
+  const ids=Object.fromEntries(Teams.roster(db,key).team.config.members.map(m=>[m.kind,m.id]));
+  Studio.route({...req,body:{...body,project}},'/studio/open');
+  const local={driver:{fixture:true,start:o=>{
+    const packet=JSON.parse(o.input.split('\n').at(-1));
+    history.push(packet);
+    const value=handler(packet,history.length,o);
+    return {done:Promise.resolve(value).then(output=>output.error?output:{output})};
+  }}};
+  const globalTeam={...GT,chatAllowed:()=>settings.auth,allows:(...args)=>!settings.deny&&GT.allows?.(...args)!==false,
+    chatAuth:async()=>({textOnly:true,cfg:{expiresAt:Date.now()+60000},check:{version:'test'},node:{id:'test-node'},
+      resource:{timeoutSec:30,model:settings.model}}),
+    recheckChat:(_r,_k,auth)=>settings.auth&&auth.resource.model===settings.model};
+  const start=()=>{store.crew=Crew.create({store,local,flags,globalTeam,...extras});};
+  start();
+  const route=(url,body)=>store.crew.route({...req,body},url);
+  const send=(text,fields={})=>route('/crew/messages',{...body,channel:ids.director,id:randomUUID(),impact:false,taskId:'',text,...fields});
+  const member=(id,mode)=>route('/crew/control',{...body,member:id,mode});
+  const list=()=>store.crew.route({...req,method:'GET',url:new URL('http://localhost/crew?'+new URLSearchParams(body))},'/crew');
+  const pump=async(delay=350)=>{store.crew.pulse(at+=delay);await tick();await tick();};
+  const drain=async()=>{
+    for(let i=0;i<180;i++){
+      await pump();
+      const jobs=list().jobs;
+      if(!jobs.some(x=>['queued','waiting','running','stopping'].includes(x.state)))return jobs;
+      if(jobs.some(x=>x.state==='running'))await new Promise(resolve=>setTimeout(resolve,15));
+    }
+    assert.fail('队列未收敛。');
+  };
+  return {req,settings,list,member,send,drain,pump,store,db,history,ids,body,key,project,dir,start};
+}
+test('只有明确指令可开工、审查及自动下一阶段',()=>{
+  for(const text of ['开始执行吗？','请告诉我如何开工','不要执行','“自动下一阶段”','开始执行之前需要准备什么','阶段怎么拆分？'])
+    assert.equal(Brain.command(text),text==='不要执行'?'discuss':null,text);
+  for(const text of ['ok，就这样，开始修改吧','开始执行','下一步，开始执行','修改执行','开始吧','请开始执行：分阶段作业'])
+    assert.equal(Brain.command(text),text.startsWith('下一步')?null:'step',text);
+  for(const text of ['自动下一阶段','开始执行，自动下一个阶段','阶段完成后自动进入下一阶段'])
+    assert.equal(Brain.command(text),'continuous',text);
+  assert.equal(Brain.command('请审查'),'review');
+  assert.equal(Brain.command('只讨论'),'discuss');
+  assert.equal(Brain.command('先不要修改'),'discuss');
+  assert.equal(Brain.command('请审查第一阶段'),'review');
+  assert.equal(Brain.command('直接'),null);
+  assert.equal(Brain.command('开始执行后自动下一阶段'),'continuous');
+});
+test('首次对话前就能收到通用面板的秘书通知，不擅自启动模型',async t=>{
+  const c=setup(t,()=>{throw Error('未授权');});
+  c.store.crew.changed(c.key,{id:randomUUID(),text:'目标调整',taskIds:[]});
+  assert.equal(c.db.prepare("SELECT count(*) n FROM messages WHERE channel='team' AND speaker=?").get(c.ids.secretary).n,1);
+  assert.equal((await c.drain()).length,0);
+  assert.equal(c.history.length,0);
+  assert.equal(c.send('讨论设计').scheduled,1);
+});
+test('只讨论不派工，群聊需点名，相同消息不重复调用，撤回授权立即生效',async t=>{
+  const c=setup(t,()=>({summary:'仅讨论',actions:[{type:'task',title:'越权任务'}]}));
+  const {send,drain,history,ids,db,settings,key}=c;
+  const id=randomUUID();
+  assert.equal(send('讨论设计',{id}).scheduled,1);
+  assert.equal(send('讨论设计',{id}).duplicate,true);
+  assert.equal(send('所有人好',{channel:'team'}).scheduled,0);
+  assert.equal(send('@全体成员',{channel:'team',mentions:['all']}).scheduled,0);
+  assert.equal(send('仅供本轮参考',{channel:'team',mentions:[ids.engineer]}).scheduled,1);
+  const jobs=await drain();
+  assert.equal(jobs.length,2);
+  assert.ok(jobs.every(x=>x.state==='done'),JSON.stringify(jobs));
+  assert.ok(history.every(p=>p.roleMd&&p.projectMd.includes('会话测试')&&p.mode==='discuss'));
+  assert.ok(!JSON.stringify(history.find(x=>x.role==='engineer')).includes('讨论设计'));
+  assert.equal(JSON.parse(db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(key).project).tasks.length,0);
+  settings.auth=false;
+  assert.equal(send('开始执行').scheduled,0);
+  assert.equal(history.length,2);
+});
+test('授权开工后总设计师拆出真实任务，成员在私聊提交源码并由秘书写入普通项目',async t=>{
+  const c=setup(t,({role},n)=>{
+    if(n===1)return {summary:'安排实现',actions:[{type:'task',title:'输入校验',phase:'一期',to:[c.ids.engineer],text:'导出校验函数'}]};
+    if(role==='engineer')return {summary:'提供候选',actions:[{type:'release',title:'一期',files:[{name:'src/check.js',text:'module.exports=x=>x>0;'}]}]};
+    return {summary:'汇总交付',actions:[{type:'next',text:'二期'}]};
+  });
+  c.send('开始执行');
+  const jobs=await c.drain();
+  assert.equal(jobs.length,3,JSON.stringify(jobs));
+  assert.ok(jobs.every(x=>x.state==='done'),JSON.stringify(jobs));
+  const member=jobs.find(x=>x.member===c.ids.engineer);
+  assert.ok(member.taskId);
+  const state=JSON.parse(c.db.prepare('SELECT project FROM studio_projects').get().project);
+  assert.equal(state.tasks[0].id,member.taskId);
+  assert.equal(state.tasks[0].status,'todo');
+  assert.match(state.tasks[0].progressLog[0].note,/候选/);
+  assert.equal(Studio.files(c.store,c.key,member.id)[0].name,'src/check.js');
+  assert.equal(c.history.at(-1).delegatedResults[0].from,c.ids.engineer);
+  assert.equal(c.db.prepare("SELECT count(*) n FROM conversation_topics WHERE kind='pair'").get().n,1);
+  await c.pump(310000);
+  assert.match(c.db.prepare("SELECT body FROM messages WHERE channel='team'").get().body,/成员动态/);
+  assert.equal(c.history.length,3);
+});
+test('独立审查不实施，明确连续推进才安排下一阶段，支持增派四类中的角色',async t=>{
+  const c=setup(t,(p,n)=>{
+    if(p.mode==='review')return {summary:'证据待核实',actions:[{type:'task',title:'不应新增'}]};
+    if(n===4)return {summary:'增派',actions:[{type:'hire',kind:'architect',text:'核对范围'}]};
+    if(n===6)return {summary:'下一步',actions:[{type:'next',text:'双方议定的第二阶段'}]};
+    return {summary:'核对反馈'};
+  });
+  c.send('请审查');
+  let jobs=await c.drain();
+  assert.equal(jobs.length,3,JSON.stringify(jobs));
+  assert.ok(jobs.some(x=>x.member===c.ids.auditor&&x.directive==='review'));
+  assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='task'").get().n,0);
+  c.send('自动下一阶段');
+  jobs=await c.drain();
+  assert.equal(jobs.length,7,JSON.stringify(jobs));
+  assert.equal(c.history.at(-1).question.text,'按已确认方案进入下一阶段 · 双方议定的第二阶段');
+  const extra=Teams.roster(c.db,c.key).team.config.members.find(m=>m.temporary);
+  assert.equal(extra.kind,'architect');
+  assert.throws(()=>c.store.write(()=>GT.expand(c.req,c.key,c.ids.director,'director')));
+});
+test('旧项目升级后，只有项目主人可以按页查阅旧成员的私聊原文，排除群聊、转抄和其他项目',t=>{
+  const Chat=require('../../agent/conversations.cjs');
+  const c=setup(t,()=>{throw Error('只读查询不能启动角色');});
+  const {db,store,req,body}=c,actor=req.actor;
+  const old={...body,projectId:randomUUID()},key=scope(actor,old);
+  const base={...req,body:old};
+  const get=(more={},who=actor,space=old)=>Chat.messages({...base,actor:who,method:'GET',
+    url:new URL('http://localhost/messages?'+new URLSearchParams({...space,archive:'direct',...more}))});
+  const send=(channel,text,space=old)=>Chat.messages({...base,body:{...space,id:randomUUID(),text,channel,taskId:'',impact:false}});
+  const a=send('alpha','旧版本用户原文');
+  // V2 had no message metadata. An upgraded database must preserve this message too.
+  db.prepare('DELETE FROM message_links WHERE message_id=?').run(a.id);
+  store.write(()=>Chat.send({...base,body:{...old,id:randomUUID(),channel:'alpha',taskId:'',impact:false,text:'第一轮答复',ref:a.id}},key,{member:'alpha'}));
+  send('team','不能混入项目群');
+  const pair=Chat.topics({...base,body:{...old,kind:'pair',label:'成员讨论',audience:['alpha','gamma']}},key);
+  send(pair.id,'双人讨论不属于私人对话');
+  Chat.messages({...base,body:{...old,id:randomUUID(),channel:'gamma',text:'只在 Gamma 原频道保留',taskId:'t',impact:true}});
+  assert.equal(get().items.length,0);
+  const upgraded=store.write(()=>GT.apply(base,key));
+  const lead=Teams.roster(db,key).lead;
+  send(lead,'正在使用的新私聊');
+  const summary=get().items;
+  assert.deepEqual(summary.map(x=>x.id).sort(),['alpha','gamma']);
+  assert.equal(summary.find(x=>x.id==='alpha').count,2);
+  assert.equal(summary.find(x=>x.id==='alpha').name,'Alpha');
+  const first=get({channel:'alpha',limit:1});
+  assert.equal(first.more,true);
+  assert.equal(first.items[0].text,'旧版本用户原文');
+  assert.equal(first.items[0].speaker,'user');
+  const second=get({channel:'alpha',limit:1,after:first.after});
+  assert.equal(second.more,false);
+  assert.equal(second.items[0].text,'第一轮答复');
+  assert.equal(second.items[0].speaker,'alpha');
+  assert.deepEqual(Object.keys(second.items[0]).sort(),['at','id','seq','speaker','taskId','text']);
+  for(const channel of ['team',pair.id,lead,randomUUID()])assert.throws(()=>get({channel}),{code:'ARCHIVE'});
+  assert.throws(()=>get({channel:'alpha'},{...actor,member:lead,scope:key}),{code:'OWNER'});
+  assert.throws(()=>get({channel:'alpha'},{...actor,owner:hash('other')}),{code:'ARCHIVE'});
+  assert.deepEqual(get({},actor,body).items,[]);
+  assert.throws(()=>send('alpha','不可继续写入'));
+  assert.throws(()=>Chat.messages({...base,url:new URL('http://localhost/messages?archive=direct')}),{code:'READ_ONLY'});
+  assert.equal(Teams.roster(db,key).team.revision,upgraded.revision);
+  assert.equal(c.history.length,0);
+});
+test('团队撤下的 UUID 成员按原名保留，恢复成员后历史自动回到活动私聊',t=>{
+  const Chat=require('../../agent/conversations.cjs');
+  const c=setup(t,()=>({summary:'未调用'})),id=c.ids.tester;
+  const {store,db,req,key,body}=c;
+  const url=new URL('http://localhost/messages?'+new URLSearchParams({...body,archive:'direct'}));
+  const get=()=>Chat.messages({...req,method:'GET',url});
+  const team=Teams.state(db,key),config=team.config;
+  const member=config.members.find(m=>m.id===id);
+  Chat.messages({...req,body:{...body,id:randomUUID(),channel:id,text:'撤下前的记录',taskId:'',impact:false}});
+  assert.deepEqual(get().items,[]);
+  const next={...config,members:config.members.filter(m=>m.id!==id)};
+  store.write(()=>Teams.publish(db,req.actor,key,next,true,team.revision+1,'studio.apply'));
+  assert.equal(get().items[0].id,id);
+  assert.equal(get().items[0].role,member.role);
+  assert.equal(get().items[0].name,member.name);
+  url.searchParams.set('channel',id);
+  assert.equal(get().items[0].text,'撤下前的记录');
+  store.write(()=>Teams.publish(db,req.actor,key,config,true,team.revision+2,'restore'));
+  assert.throws(get,{code:'ARCHIVE'});
+  url.searchParams.delete('archive');
+  assert.equal(get().items[0].text,'撤下前的记录');
+});
+test('主控按授权角色选取精确的配对端、账号及上游 ID，断线前已发的调用不重试',async t=>{
+  const c=setup(t,()=>{throw Error('不能回退到本机。');});
+  const {stable}=require('../../dist/project-access.js');
+  const {db,store,req,key}=c;
+  const {owner,source}=req.actor,node=randomUUID(),invitation=randomUUID(),session=randomUUID(),at=Date.now();
+  const model='demo/provider-model',quota={alias:'sample',provider:'OpenCode'};
+  const adapter={id:'fixture',type:'opencode',quota,status:'connected',terms:'role',model:'@role',catalog:[model],timeout:60};
+  const info={name:'测试端',policy:hash('policy'),expires:at+120000,adapters:[adapter],parallel:1},caps=stable(info);
+  const s={session,id:node,at,info,epoch:1,metrics:{running:[]}};
+  c.store.crew.close();
+  const sent=[];
+  store.network={lifetime:30000,clients:new Map([[node,s]]),assertCurrent:x=>assert.equal(x,s),
+    send:(_s,type,fields)=>{sent.push({...fields,type});return true;}};
+  store.remoteJobs={enabled:()=>true};
+  const scan={id:hash(stable(['remote',node,1,info.policy,adapter.id,quota])),nodeId:node,nodeName:info.name,
+    remote:true,adapter:adapter.id,channel:'opencode',provider:quota.provider,account:quota.alias,catalog:[model]};
+  const {revision,...profile}=GT.initial();
+  profile.chat=true;
+  profile.scans=[scan];
+  profile.roles.find(r=>r.kind==='director').models=[{tool:scan.id,name:model,billing:'accepted'}];
+  const payload=stable(profile);
+  store.write(()=>{
+    const library=db.prepare('SELECT library FROM global_team_links WHERE scope=?').get(key).library;
+    db.prepare('INSERT INTO global_team_libraries VALUES(?,?,?,?,?)').run(library,revision+1,payload,hash(payload),at);
+    db.prepare('INSERT INTO node_invitations(id,owner,source,scope,code_hash,created_at,expires,state) VALUES(?,?,?,?,?,?,?,?)')
+      .run(invitation,owner,source,key,hash('fixture'),at,at+120000,'used');
+    db.prepare('INSERT INTO devices(id,owner,source,invited,name,os,public_key,fingerprint,status,revision,epoch,session,created_at,capabilities,digest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(node,owner,source,invitation,info.name,'linux','fixture',hash('pubkey'),'paired',1,1,session,at,caps,hash(caps));
+    GT.apply(req,key);
+  });
+  assert.ok(GT.chatAllowed(req,key,c.ids.director));
+  const choice=Peer.remoteChoice(req,key,c.ids.director,GT);
+  assert.equal(choice.packet.model,model);
+  assert.equal(choice.packet.cents,null);
+  assert.equal(choice.packet.terms,'paid');
+  c.start();
+  c.send('讨论设计');
+  await c.pump();
+  assert.equal(sent[0]?.type,'crew-call',JSON.stringify(c.list().jobs));
+  assert.equal(sent[0].adapter,scan.adapter);
+  store.crew.lost(s);
+  const jobs=await c.drain();
+  assert.equal(jobs[0].state,'interrupted');
+  assert.equal(sent.length,1);
+  s.info.policy=hash('changed');
+  assert.throws(()=>Peer.remoteChoice(req,key,c.ids.director,GT));
+});
+test('执行者、测试、审核以真实隔离版本为据，固定检查可运行而候选源码不执行',async t=>{
+  const path=require('node:path');
+  const c=setup(t,(p,n)=>{
+    if(n===1)return {summary:'分配',actions:[{type:'task',title:'输入校验',to:[c.ids.engineer],text:'新增样例'}]};
+    if(p.role==='engineer')return {summary:'待验证',actions:[{type:'release',title:'初稿',files:[
+      {name:'src/check.js',text:'throw new Error("这段候选代码不应执行");'},
+      {name:'src/ok.json',text:'{"value":"OK"}'}]}]};
+    if(n===3)return {summary:'开始测试',actions:[{type:'assign',taskId:c.list().jobs.find(x=>x.member===c.ids.engineer).taskId,to:[c.ids.tester],text:'检查格式'}]};
+    if(p.role==='tester')return {summary:'核查',actions:[{type:'test',program:'test-json',expected:'OK'}]};
+    return {summary:'等待用户核验'};
+  });
+  const program=pathAt('fixed.cjs'),source='console.log(JSON.parse(require("node:fs").readFileSync("src/ok.json","utf8")).value);';
+  function pathAt(name){return path.join(c.dir,name);}
+  fs.writeFileSync(program,source,{flag:'wx'});
+  const cfg={digest:'fixture',tests:[{key:'test-json',label:'核对格式',path:program,digest:hash(source)}]};
+  c.store.engine={sources:()=>[{main:true,id:'approved'}],authorized:(_key,id,right)=>{
+    assert.equal(id,'approved');assert.equal(right,'test');return {s:{files:['src/check.js','src/ok.json']},cfg};
+  }};
+  c.send('开始执行');
+  const jobs=await c.drain();
+  assert.equal(jobs.length,5,JSON.stringify(jobs));
+  const tested=jobs.find(x=>x.member===c.ids.tester);
+  assert.equal(tested.state,'done',tested.reason);
+  assert.match(tested.reason,/输出与预期相符/);
+  assert.match(tested.reason,/语法通过/);
+  Studio.record(c.store,c.key,{id:randomUUID(),type:'release',title:'人工挂载',files:[{name:'manual.js',text:'user-source'}]});
+  c.send('请审查');
+  await c.drain();
+  const audit=c.history.find(p=>p.role==='auditor');
+  assert.ok(audit?.candidate?.checks[0].includes('程序摘要'));
+  assert.equal(audit.candidate.title,'初稿');
+  assert.ok(!JSON.stringify(audit).includes('user-source'));
+  const malformed=await require('../../agent/crew-check.cjs').inspect({files:[
+    {name:'bad.js',text:'var x = ;'},{name:'bad.json',text:'not a value'}]},new AbortController().signal);
+  assert.match(malformed,/语法失败/);assert.match(malformed,/格式失败/);
+});
+test('关掉角色工具阻止检索和任务变更，工具失败不可显示成功',async t=>{
+  let web=0;
+  const c=setup(t,p=>p.role==='researcher'?{summary:'检索前',actions:[{type:'search',engine:'docs',query:'Node'}]}:
+    {summary:'工作计划',actions:[{type:'task',title:'不应创建'}]},{search:async()=>{web++;return [];}});
+  // Replace only the isolated test project's permission predicate.
+  c.settings.deny=true;
+  c.send('开始执行');c.send('查一下',{channel:c.ids.researcher});
+  const jobs=await c.drain();
+  assert.equal(web,0);
+  assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='task'").get().n,0);
+  assert.ok(jobs.every(x=>x.state==='done'&&x.reason.includes('工具已关闭')));
+});
+test('执行中暂停待确认退出后恢复，终止后不自动重放，人工修改优先且通知对口成员',async t=>{
+  const c=setup(t,(_p,n,o)=>n===2?{summary:'已恢复'}:new Promise(resolve=>{
+    o.signal.addEventListener('abort',()=>resolve({error:'CANCELLED'}),{once:true});
+  }));
+  c.send('讨论项目');
+  await c.pump();
+  assert.equal(c.list().jobs[0].state,'running');
+  c.member(c.ids.director,'paused');
+  assert.equal((await c.drain())[0].state,'paused');
+  c.member(c.ids.director,'open');
+  assert.equal((await c.drain())[0].state,'done');
+  c.send('讨论中止');
+  await c.pump();
+  c.member(c.ids.director,'stopped');
+  assert.equal((await c.drain())[0].state,'stopped');
+  c.member(c.ids.director,'open');
+  await c.drain();
+  assert.equal(c.history.length,3);
+  c.send('手动调整',{channel:c.ids.engineer,taskId:'t'});
+  await c.pump();
+  const event={id:randomUUID(),text:'目标调整',taskIds:['t']};
+  c.store.crew.changed(c.key,event);c.store.crew.changed(c.key,event);
+  assert.equal((await c.drain())[0].state,'stopped');
+  const count=c.db.prepare("SELECT count(*) n FROM messages WHERE speaker=? AND channel='team' AND body LIKE '%目标调整%'").get(c.ids.secretary).n;
+  assert.equal(count,1);
+  assert.equal(fs.readdirSync(c.dir).filter(x=>x.startsWith('crew-')).length,0);
+});
+test('换模保留角色记忆，区分会话并压缩长历史',async t=>{
+  const c=setup(t,()=>({summary:'已了解。'}));
+  for(let i=0;i<11;i++){
+    c.send('讨论第'+i+'轮');await c.drain();
+  }
+  c.settings.model='test/model-b';
+  c.send('回顾方案');
+  const jobs=await c.drain(),last=c.history.at(-1);
+  assert.equal(jobs[0].model,'test/model-b');
+  assert.match(last.memory,/第0轮/);
+  assert.equal(last.turns.length,15);
+  c.send('只向秘书说明',{channel:c.ids.secretary});
+  await c.drain();
+  assert.equal(c.history.at(-1).memory,'');
+  assert.equal(c.history.at(-1).turns.length,0);
+});
+test('明确问题可拉多人群聊，重复询问不循环，项目以外的成员不参与',async t=>{
+  const c=setup(t,(p,n)=>n===1||p.role==='director'?
+    {summary:'征求建议',actions:[{type:'ask',text:'方案的风险？',label:'讨论风险',to:[c.ids.architect,c.ids.tester]}]}:
+    {summary:'有一条反馈'});
+  c.send('征求建议');
+  const jobs=await c.drain();
+  assert.equal(jobs.length,4,JSON.stringify(jobs));
+  assert.ok(jobs.every(x=>x.state==='done'));
+  const group=c.db.prepare("SELECT audience,id FROM conversation_topics WHERE kind='discussion'").get();
+  assert.deepEqual(JSON.parse(group.audience),[c.ids.director,c.ids.architect,c.ids.tester].sort());
+  assert.throws(()=>c.send('越界',{channel:group.id,mentions:[c.ids.secretary]}));
+});
+test('未能确认退出、工具授权撤销及异常重启都不能重放已发出的请求',async t=>{
+  const c=setup(t,(_p,n,o)=>n===1?{error:'UNCONFIRMED'}:
+    new Promise(resolve=>o.signal.addEventListener('abort',()=>resolve({error:'CANCELLED'}),{once:true})));
+  c.send('首次');
+  assert.equal((await c.drain())[0].state,'interrupted');
+  c.send('撤销');
+  await c.pump();
+  c.settings.auth=false;
+  assert.equal((await c.drain())[0].state,'failed');
+  c.settings.auth=true;
+  c.send('重启');
+  await c.pump();
+  c.store.crew.close();c.start();
+  const jobs=await c.drain();
+  assert.equal(jobs[0].state,'interrupted');
+  assert.equal(c.history.length,3);
+});
+test('技术研究员按固定资料源检索，写知识库并保留出处；拒绝任意网址、命令和交付路径穿越',async t=>{
+  let searched=0;
+  const search=(a,s)=>Brain.research(a,s,async url=>{
+    assert.equal(url.hostname,'api.github.com');searched++;
+    return new Response(JSON.stringify({items:[{full_name:'example/test',html_url:'https://github.com/example/test'}]}));
+  });
+  const c=setup(t,(_p,n)=>n===1?{summary:'查询',actions:[{type:'search',engine:'github',query:'SQLite Node'}]}:
+    {summary:'查到仓库',actions:[{type:'knowledge',title:'数据库技术',text:'保留待核对的来源'}]},{search});
+  c.send('技术检索',{channel:c.ids.researcher});
+  const jobs=await c.drain();
+  assert.equal(jobs[0].state,'done',jobs[0].reason);
+  assert.equal(searched,1);
+  assert.match(c.history.at(-1).publicSearch[0].url,/example\/test/);
+  assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='knowledge'").get().n,1);
+  await assert.rejects(search({engine:'github',query:'https://localhost'},new AbortController().signal));
+  await assert.rejects(search({engine:'other',query:'command'},new AbortController().signal));
+  assert.equal(searched,1);
+  assert.throws(()=>Brain.releaseFiles([{name:'../project.txt',text:'no'}]));
+  assert.throws(()=>Brain.releaseFiles([{name:'.github/workflows/publish.yml',text:'no'}]));
+  assert.throws(()=>Brain.releaseFiles([{name:'index.js',text:'a'},{name:'Index.js',text:'b'}]));
+});
+test('真实结果必须匹配授权 model，配对执行端只接收有效文本，拒绝重复发包和越权工具',async t=>{
+  const dir=tmp();t.after(()=>clean(dir));
+  const adapter='test-agent',model='demo/model-a',policy=hash('rules'),details=new Map([[adapter,{version:'v0',catalog:[model]}]]);
+  const tool={id:adapter,type:'opencode',timeout:60,resource:{channel:'opencode',terms:'role',model:'@role'}};
+  const packet={adapter,policy,model,terms:'paid',cents:null,expires:Date.now()+10000};
+  const observed=[];
+  const driver={start:({resource,input,dir})=>{
+    assert.ok(fs.existsSync(dir));observed.push({resource,input});
+    return {done:Promise.resolve({output:{summary:'远端答复'},observedModel:model})};
+  }};
+  assert.throws(()=>Peer.boundSelection({...packet,model:'demo/unknown'},tool,details.get(adapter)));
+  const info={policy,parallel:1,adapters:[{id:adapter,status:'connected',quota:{provider:'demo'}}]};
+  const s={session:'abc',epoch:2,info,metrics:{running:[]}};
+  const tools={capabilities:()=>info,rules:{maxLoad:100,minFreeMB:0,minDiskMB:0,from:0,to:0},
+    chat:(packet,signal,timeout)=>Peer.runText({tools:[tool],details,state:dir,driver},packet,signal,timeout)};
+  const sent=[];
+  const connection={send:(type,body)=>{sent.push(body);return hub.message(s,{...body,type,session:s.session,epoch:s.epoch});}};
+  const worker=Peer.worker({cfg:{parallel:1,expires:packet.expires+200},tools,busy:()=>0,meters:()=>({}),can:()=>true,connection:()=>connection});
+  const net={assertCurrent:peer=>assert.equal(peer,s),
+    send:(_s,type,fields)=>worker.message({...fields,type,session:s.session,epoch:s.epoch})};
+  const hub=Peer.hub(net),id=randomUUID();
+  const first=await hub.run({s,packet},id,'用户提问',new AbortController().signal);
+  await tick();
+  assert.equal(first.output?.summary,'远端答复',JSON.stringify(first));
+  assert.equal(observed[0].resource.terms,'paid');
+  assert.equal(observed[0].resource.cents,null);
+  assert.equal(observed[0].resource.model,model);
+  assert.equal(observed[0].input,'用户提问');
+  const again=await hub.run({s,packet},id,'用户提问',new AbortController().signal);
+  assert.equal(again.error,'TERMS');
+  assert.throws(()=>net.send(s,'crew-call',{...packet,id:randomUUID(),command:'invalid'}));
+  assert.equal(observed.length,1);
+  assert.ok(sent.length>=2);
+  assert.deepEqual(fs.readdirSync(dir),[]);
+});

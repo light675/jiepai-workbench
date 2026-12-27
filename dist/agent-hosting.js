@@ -12,7 +12,7 @@ const AgentHosting=(()=>{
   const equal=(a,b)=>stable(a)===stable(b);
   const clone=x=>JSON.parse(JSON.stringify(x));
   const stop=message=>{throw Object.assign(Error(message),{hosting:true});};
-  const stale=()=>stop('托管来源或修订待核对。请保留草稿，到项目协作的「项目托管」重新读取。');
+  const stale=()=>stop('托管来源或修订待核对。请保留草稿，到「数据管理」核对与退回。');
   const find=(w,id)=>w?.projects.find(p=>p.id===id);
   const ref=h=>({hostId:h.id,expectedRevision:h.revision,digest:h.digest});
   const scope=id=>AgentWorkflow.scope(id);
@@ -65,15 +65,15 @@ const AgentHosting=(()=>{
     if(!AgentClient.hub)return '';
     const {kind,host}=locationState();
     const [label,note]={
-      active:['服务器 · 已托管','当前主本 r'+host?.revision+'，本机保留切换前的原件。'],
-      personal:['这台电脑 · 未托管','仅保存在当前入口。如需转到服务器，请打开「项目托管」。'],
+      active:['甲骨文','第 '+host?.revision+' 版 · 本设备离线后仍可工作。'],
+      personal:['本机副本','仅保存在当前入口，可迁移到甲骨文。'],
       example:['未保存的示例','新建时可选择服务器或仅本机。'],
       prepared:['托管待确认','已预备服务器主本，尚未启用。'],
       draining:['服务器 · 退回中','主本已冻结，请完成退回核对。'],
       pending:['数据位置待核对','请检查登录、网络和项目托管状态。']
     }[kind];
     const control=kind==='example'?button('新建项目','new-project','plus'):
-      hub&&!protectedExample&&!storageWarning?button('项目托管','hub-hosting','chevron-right','','aria-haspopup="dialog"'):'';
+      !host&&hub&&!protectedExample&&!storageWarning?button(kind==='personal'?'迁移到甲骨文':'核对数据位置','hub-hosting','chevron-right','','aria-haspopup="dialog"'):'';
     return '<section class="hs-location" data-hub-location="'+kind+'" aria-label="项目数据位置">'+
       '<div class="hs-place">'+icon('database')+'<strong>'+label+'</strong>'+helpButton('hub-project')+'<span>'+note+'</span></div>'+
       '<div class="hs-links">'+(host?button('Windows 测试记录','windows-history','','ghost','aria-haspopup="dialog"')+helpButton('windows-history'):'')+control+'</div></section>';
@@ -127,6 +127,24 @@ const AgentHosting=(()=>{
       if(!box.isConnected||!dialog.open)return;
       if(!equal(ctx,getTestContext())){box.textContent='项目或托管修订已变化，请关闭后重新核对。';return;}
       box.innerHTML=historyList(data,ctx);
+      if(data.enabled&&ctx.tasks.length&&typeof ProjectStudio!=='undefined'){
+        const row=document.createElement('div');
+        row.className='ps-version';
+        row.innerHTML='<label>关联任务 <select name="smokeTask"></select></label><button class="button" type="button">申请隔离测试</button>';
+        const select=row.querySelector('select'),button=row.querySelector('button');
+        for(const t of ctx.tasks)select.add(new Option(t.title,t.id));
+        button.onclick=async()=>{
+          button.disabled=true;
+          try{
+            if(!equal(ctx,getTestContext()))throw Error('项目已更新，请先刷新。');
+            const s=scope();
+            await ProjectStudio.attach(currentProject(),s);
+            await api('/studio/request-test',{...s,taskId:select.value});
+            dialog.close();toast('测试已排队。请在左下角工作区菜单打开 Windows 测试。');
+          }catch(e){button.disabled=false;toast(e.message);}
+        };
+        box.prepend(row);
+      }
     }catch(error){
       if(error.status===401||error.status===403){verified.clear();status();}
       if(box.isConnected&&dialog.open)box.textContent=[404,405,501].includes(error.status)?
@@ -529,8 +547,10 @@ const AgentHosting=(()=>{
   }
   function settings(){
     if(!has())return '';
-    return '<section class="recovery-notice"><h3>包含托管项目</h3><p>备份会重新读取服务端项目。个人 JSON 不包含附加前置、调度、运行历史、授权和资源。'+
-      '请另行备份运行库与工程。替换工作区前，先在 Agent 视图的「项目协作 → 项目托管」逐个退回。</p></section>';
+    let selected=false;
+    try{selected=!!here(state.selected);}catch{ /* The original marker remains recoverable. */ }
+    return '<section class="recovery-notice"><h3>项目数据位置</h3><p>备份会重新读取服务端项目。请另行备份工程与运行库，保留授权、运行历史和附加依赖。替换整个工作区前，需选中使用服务端主本的项目，逐个核对与退回。</p>'+
+      (selected?button('核对与退回当前项目','data-location','database'):'')+'</section>';
   }
   async function renderPanel(c,name){
     const {scope:s,get,show,btn,raw,note,title,check:box,when,empty,route,close}=c;
@@ -591,7 +611,7 @@ const AgentHosting=(()=>{
           await back(s,h,file,fd.get('backup'));done('已核对并恢复到个人项目。');
         });
     }
-    return show('项目托管',title('服务端主本 · r'+h.revision,btn('log','修订记录'))+summary+
+    return show('数据位置与退回',title('服务端主本 · r'+h.revision,btn('log','修订记录'))+summary+
       note('主控在线时可继续已授权的工作。主控离线期间，个人界面保留只读副本。切换前备份不包含新产生的内容。')+
       '<div class="co-line">'+btn('original','下载切换前单项目')+btn('return','导出并退回')+btn('use','使用最新修订','','ag-primary')+'</div>',
       {original:()=>backupFile(s),log:()=>route('hostLog'),return:()=>route('hostExport'),use:()=>done('已读取主本 r'+h.revision)});

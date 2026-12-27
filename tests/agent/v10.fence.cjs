@@ -69,7 +69,7 @@ test('V10 · V9 运行库首次启用主控标识时原始表数据可读，旧�
   try{assert.equal(b.server.runtime.health().accessReset,true);}finally{await b.stop();}
   const check=openDatabase({dir});
   try{
-    assert.equal(check.version,10);assert.ok(check.db.prepare('SELECT revoked_at FROM seat_grants').get().revoked_at);
+    assert.equal(check.version,11);assert.ok(check.db.prepare('SELECT revoked_at FROM seat_grants').get().revoked_at);
     assert.ok(proof);
   }finally{check.close();}
 });

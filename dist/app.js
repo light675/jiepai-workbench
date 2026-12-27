@@ -148,11 +148,10 @@ const SECTION_GUIDES = {
     ['打开记录','按上下方向键选择，按回车打开。选择另一个项目的结果时会切换到该项目，沿用它的职业界面。']]
 };
 if(typeof AgentClient!=='undefined' && AgentClient.enabled){
-  SECTION_GUIDES.agent=['Agent 工作空间','三种视图共享项目、任务、草稿和运行记录。进入时不自动派工。',
-    ['对话工作台','选择成员记录指令。委派前先检查本机快照、前置条件和验收要求。'],
-    ['阶段看板','项目完成按末级任务统计。Agent 验收按本阶段曾委派任务的最新运行统计。个人已完成不会自动标为 Agent 已验收。'],
-    ['团队组织图','查看职责、关联任务和成员会话。样例为隔离回放，模拟执行不接触工程。'],
-    ['停止与回写','暂停派发会保留运行中的任务。紧急停止会取消模拟、请求终止本机进程，需核实停止回执。验收可只添加进度，或添加进度并完成个人任务。']];
+  SECTION_GUIDES.agent=['Agent 工作空间','在同一个项目里与团队讨论、查看成员进展和交付成果。',
+    ['对话工作台','新项目默认与总设计师讨论。确认开工后执行。可明确要求自动推进阶段或交给独立审核员审查。'],
+    ['团队运行图','查看成员所在的设备、当前任务及执行状态。可直接回到对应成员的对话。'],
+    ['项目秘书','自动整理计划和任务。修改通用项目时，秘书会通知相关成员。暂停和终止入口位于聊天界面。']];
   SECTION_GUIDES['agent-local']=['本机 CLI','使用节点上已授权的命令行模型。程序、工程目录、文件、模型和期限从节点的授权文件读取。',
     ['核对范围','执行前核对实际输入和数据去向。Codex 使用已有登录。OpenCode 按角色选择已授权工作端的模型。请核对账号、网络和费用上限。'],
     ['产物','只读交付返回原文位置和结论。修改型交付仅对副本应用原文唯一的替换。采纳进度不会合并工程。'],
@@ -211,14 +210,19 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
   if(AgentClient.hub){
     SECTION_GUIDES['hub-project']=['项目数据位置','登录主控后，尚未托管的项目仍保存在这台电脑的当前浏览器中。',
       ['新建项目','选择「服务器」并创建后，只发送新项目的记录，自动核对、预备和启用托管。本机保留初始副本，不上传工程文件。'],
-      ['已有项目','在「项目托管」中点「检查当前项目」会把该项目内容发给服务器核对。请事先移除密码和密钥。'],
+      ['已有项目','从「迁移到甲骨文」进入并点「检查当前项目」会把该项目内容发给服务器核对。请事先移除密码和密钥。'],
       ['确认切换','核对项目和任务，备份并预备，再确认启用。服务器随后保存修改，本机仍保留切换前的原件。'],
       ['待核对','切换中、断线或修订不一致时，请在原浏览器重新核对主本。其他项目不会一起迁移。']];
     SECTION_GUIDES['windows-history']=['Windows 测试记录','这里仅展示当前托管项目的 Windows 隔离样例记录。',
-      ['发起测试','在桌面版打开左下角的「甲骨文」菜单，选择「Windows 测试」，核对任务和授权后再确认。查看记录不会发起测试。'],
+      ['发起测试','可在这里选择任务并申请隔离样例。左下角「甲骨文」菜单内的 Windows 测试开关仅对开启时选中的项目生效，关闭或断线即撤销。'],
       ['如何解读','每次请求只显示最新状态。记录中的修订号对应发起时的项目，任务名称取自当前修订。'],
       ['验收范围','通过只说明隔离样例的检查通过，不代表业务验收，也不会改变任务状态。']];
   }
+  SECTION_GUIDES['agent-releases']=['工程交付','按阶段查看团队交付和手动保存的版本。',
+    ['保留历史','每次保存都生成新版本。点击查看，可下载当时的记录和所附文件。'],
+    ['版本库','启用后，桌面端使用本机登录的 GitHub 账号，在单独的私有仓库中保存这些版本。']];
+  SECTION_GUIDES['agent-progressNotice']=['进度通知','设置项目秘书记录摘要的时间间隔。异常另行记录。',
+    ['通知范围','当前只保留 DSH QQ Bot 接口数据，尚未发到 QQ。全员群的工作汇报独立运行。']];
   SECTION_GUIDES['agent-coop']=['项目协作','只管理当前项目。独立运行数据与个人项目分开保存。',
     ['派工与依赖','先核对项目目录。附加前置须全部通过，母任务仍需在原项目手动确认。租约失联须先核对旧作业。'],
     ['指令与通知','抄送的有效要求会让旧结果待复核。只有指定的接收人能读取本会话附件。'],
@@ -338,7 +342,7 @@ function hydrate(container) {
 // Only a paired desktop mounts this menu. These are ordinary same-origin links:
 // the host cancels the four exact, user-initiated navigations in the same window.
 window.JiepaiWorkspace=(()=>{
-  let trigger,menu,cloud=false,phase='ready',message='';
+  let trigger,menu,cloud=false,phase='ready',message='',winProject='';
   const states={ready:'',offline:'连接已断开',starting:'正在连接…',testing:'Windows 测试中',cancelling:'正在取消测试…'};
   const footer=$('.sidebar-footer'),saved=$('#save-status');
   const links=()=>[...menu.querySelectorAll('a')].filter(x=>!x.inert&&x.getClientRects().length);
@@ -396,8 +400,10 @@ window.JiepaiWorkspace=(()=>{
     retry.hidden=phase!=='offline';
     testing.inert=phase==='cancelling';
     testing.setAttribute('aria-disabled',String(testing.inert));
-    testing.lastElementChild.textContent=phase==='testing'?'取消 Windows 测试':
-      phase==='cancelling'?'正在取消…':'Windows 测试';
+    testing.setAttribute('aria-checked',String(!!winProject));
+    testing.title=winProject?'当前授权项目 · '+winProject+'。点击关闭并停止测试。':'仅允许当前甲骨文项目按需反向连接，运行本机自带的 WindowsSmoke 隔离样例。关闭客户端或断线后自动关闭。';
+    testing.lastElementChild.textContent=phase==='testing'?'关闭并取消测试':
+      phase==='cancelling'?'正在关闭…':winProject?'Windows 测试 · 开':'Windows 测试 · 关';
     // Healthy save status already appears on the switch. Keep the menu compact.
     menu.querySelector('.ws-details').hidden=phase==='ready'&&!issue&&note===save;
     menu.querySelector('.ws-message').textContent=detail;
@@ -454,8 +460,9 @@ window.JiepaiWorkspace=(()=>{
     cloud=isCloud;update();
     return true;
   }
-  function status(state,text=''){
+  function status(state,text='',project=''){
     if(!trigger||!Object.hasOwn(states,state)||typeof text!=='string')return false;
+    winProject=typeof project==='string'?project:'';
     phase=state;message=text.trim().slice(0,256);
     update();
     return true;
@@ -506,6 +513,7 @@ function save(next, restore = false, expected = storedValue) {
     damagedOriginal = null;
     if ($('#toast button')) dismissToast();
     $('#save-status').textContent = '已保存到本机';
+    if(!restore&&typeof ProjectStudio!=='undefined')ProjectStudio.saved();
     if(!restore&&typeof AgentQueue!=='undefined'&&AgentClient.enabled)
       queueMicrotask(()=>AgentQueue.saved().catch(()=>{}));
     return true;
@@ -1381,6 +1389,7 @@ function modal(title, body) {
   const guide = editorGuide(title);
   if (guide) $('#dialog-title').insertAdjacentHTML('afterend',helpButton(guide));
   const editor = dialog.querySelector(localEditors);
+  if(typeof ProjectStudio!=='undefined')ProjectStudio.populate(dialog.querySelector('select[name="studioTeam"]')?.form);
   if (editor && !baselines.has(editor)) baselines.set(editor,editorValues(editor));
   if (pendingSync) showSyncWarning();
   const saveButton = editor?.querySelector('button[type=submit]');
@@ -1854,7 +1863,7 @@ const projectPeer = (() => {
     if (!dialog.open&&state.selected===project.id) {
       ganttOffset=0;
       route('overview');
-      toast(status==='pending'?hostingPendingMessage:'已创建项目 · '+(AgentClient.hub?'服务器已托管':'本机工作区'));
+      toast(status==='pending'?hostingPendingMessage:'已创建项目 · '+(AgentClient.hub?'已保存到甲骨文':'本机工作区'));
     }
   }
   function receive(nonce,project){
@@ -1894,15 +1903,15 @@ const projectPeer = (() => {
   Object.defineProperty(window,'JiepaiPeer',{value:Object.freeze({enable,take,finish,receive,status})});
   return {paired:()=>enabled,send};
 })();
-const hostingPendingMessage='本机已保留副本。服务器托管尚未确认，请在「项目托管」中核对后继续。';
+const hostingPendingMessage='本机已保留副本。服务器托管尚未确认，请核对项目数据后继续。';
 function projectLocationNote(value) {
-  if (value==='server') return (projectPeer.paired()&&!AgentClient.hub?'在同一窗口的甲骨文工作区创建并托管。':'创建后自动托管新项目和任务。') +
+  if (value==='server') return (projectPeer.paired()&&!AgentClient.hub?'在甲骨文工作区创建。':'项目与任务保存在甲骨文工作区。') +
     '本机保留初始副本。不上传工程文件，请勿填写密钥。';
   if (projectPeer.paired())return AgentClient.hub?
     '在同一窗口的本地工作区创建，项目和任务仅保存在本机。':
     (navigator.onLine===false?'当前离线。':'')+'仅保存在本机工作区，不会自动上传。';
   if (AgentClient.hub) return (AgentHosting.canCreateOnServer() ? '' : '服务器暂不可用。') +
-    '仅保存在此入口的本机存储中，不会自动上传。可稍后在「项目托管」中切换。';
+    '仅保存在此入口的本机存储中，不会自动上传。';
   return '仅保存在当前入口。需要服务器时，请先从桌面版切换到「甲骨文」再新建。';
 }
 function projectLocationField(preferred) {
@@ -1914,11 +1923,11 @@ function projectLocationField(preferred) {
   return '<div class="hs-destination"><label class="field"><span>保存位置</span>' +
     '<select name="saveLocation" aria-describedby="destination-note"' + (available ? '' : ' disabled') +
     (paired ? ' data-paired' : '') + '>' + options + '</select></label><p id="destination-note" aria-live="polite">' +
-    projectLocationNote(destination) + '</p></div>';
+    projectLocationNote(destination) + '</p></div>'+(typeof ProjectStudio==='undefined'?'':ProjectStudio.teamField());
 }
 // A local commit always precedes server activation. A missing acknowledgement
 // leaves a recoverable copy and must not invite a second insertion.
-async function saveCreatedProject(next,server,onHosting) {
+async function saveCreatedProject(next,server,onHosting,selection=null) {
   const projectId=next.selected;
   if (!await persist(next)) return 'error';
   let scope=null;
@@ -1931,8 +1940,9 @@ async function saveCreatedProject(next,server,onHosting) {
   if (!pendingSync && state.selected===projectId && (server || !AgentClient.hub) && window.JiepaiProjectCreated) {
     try {
       if (!server && AgentClient.enabled) scope=await AgentWorkflow.ensure(projectId);
-      await window.JiepaiProjectCreated?.({projectId,location:server?'server':'local',scope});
-    } catch { /* Team setup is optional and does not change the project's save result. */ }
+      if(selection)await ProjectStudio.activate(scope,currentProject(),selection);
+      else await window.JiepaiProjectCreated?.({projectId,location:server?'server':'local',scope});
+    } catch (error) { if(selection)return 'team-pending'; }
   }
   return 'ok';
 }
@@ -1964,6 +1974,7 @@ async function createNewProject(form,next,count=0) {
   const destination = form.elements.saveLocation;
   const server = destination.value==='server';
   const transfer = projectPeer.paired() && destination.hasAttribute('data-paired') && server!==AgentClient.hub;
+  const selection=!transfer&&typeof ProjectStudio!=='undefined'?ProjectStudio.selection(form):null;
   const submit = form.querySelector('[type=submit]');
   const label = submit.textContent;
   const controls = [...dialog.querySelectorAll('input:enabled,select:enabled,textarea:enabled,button:enabled')];
@@ -1975,7 +1986,7 @@ async function createNewProject(form,next,count=0) {
   try {
     // No await before send(): WebView2 requires the original user gesture.
     status=transfer ? await projectPeer.send(form,project) :
-      await saveCreatedProject(next,server,()=>{submit.textContent='正在托管…';});
+      await saveCreatedProject(next,server,()=>{submit.textContent='正在保存项目…';},selection);
   } catch (error) {
     return formError(form,error.message||'未能保存项目，请核对后重试。');
   } finally {
@@ -1986,17 +1997,21 @@ async function createNewProject(form,next,count=0) {
     if (pendingSync && form.isConnected) showSyncWarning();
   }
   if (!form.isConnected || !dialog.open) return;
+  if(status==='team-pending'){
+    dialog.close();route('overview');return toast('项目已保存，团队或版本库尚未启用。请在「团队与资源」和「工程交付」中核对。');
+  }
   if (status!=='ok' && status!=='pending') {
     if (transfer) return peerFailure(form,status);
     return formError(form,'未能保存到本机，请检查存储空间和工作区状态。草稿已保留。');
   }
   dialog.close();
   if (transfer) return toast(status==='pending'?'目标工作区已保存副本，请在甲骨文工作区核对托管状态。':
-    server?'项目已在甲骨文工作区创建并托管。':'项目已在本地工作区创建。');
+    server?'项目已在甲骨文工作区创建。':'项目已在本地工作区创建。');
   ganttOffset = 0;
+  if(selection&&status==='ok'){AgentSpace.enter();return;}
   route(status==='ok' && count && VIEWS.tree ? 'tree' : 'overview');
   toast(status==='pending' ? hostingPendingMessage :
-    '已创建项目' + (count ? '，共 ' + count + ' 项任务' : '') + (server ? ' · 服务器已托管' : ' · 仅本机'));
+    '已创建项目' + (count ? '，共 ' + count + ' 项任务' : '') + (server ? ' · 已保存到甲骨文' : ' · 仅本机'));
 }
 function showProjectForm(edit) {
   const project = edit ? currentProject() : {};
@@ -2353,6 +2368,7 @@ const actions = {
   roles: showRoles,
   'choose-role': ({role}) => chooseRole(role),
   delegate: ({id}) => AgentSpace.enter(id),
+  'data-location': () => {dialog.close();queueMicrotask(()=>{if(view==='agent')AgentSpace.openPanel('hosting');else AgentSpace.openHosting();});},
   'hub-hosting': () => AgentSpace.openHosting(),
   'windows-history': () => AgentHosting.history(),
   goto: ({view}) => route(view),
@@ -2447,6 +2463,7 @@ const actions = {
   },
   alerts: () => modal('项目风险提醒',riskList(risks(currentProject()))),
   search: showSearch,
+  'global-team':()=>ProjectStudio.openTeam(),
   settings: showSettings,
   'storage-warning': showSettings,
   export: () => exportWorkspace(),
@@ -2562,6 +2579,7 @@ document.addEventListener('input',event => {
   }
 });
 document.addEventListener('change',event => {
+  if (event.target.matches('[name="studioTeam"],[name="saveLocation"]')&&typeof ProjectStudio!=='undefined')ProjectStudio.locationChanged(event.target.form);
   if (event.target.matches('.hs-destination [name="saveLocation"]')) {
     event.target.form.querySelector('#destination-note').textContent = projectLocationNote(event.target.value);
     return;
@@ -2750,6 +2768,7 @@ setupHelp();
 refreshAppearance();
 syncRoute();
 if(typeof AgentHosting!=='undefined')AgentHosting.start();
+if(typeof ProjectStudio!=='undefined')ProjectStudio.init();
 if (storageWarning) toast(storageWarning);
 
 

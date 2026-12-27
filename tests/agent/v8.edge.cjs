@@ -1,4 +1,5 @@
 'use strict';
+const {legacyProject}=require('../../qa/ui-agent.cjs');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {lab,closed,read,nav}=require('../../qa/ui-agent.cjs');
@@ -103,7 +104,7 @@ test('V8-01 · 预备后关闭页面，不确定的启用回执和退回回执�
   assert.deepEqual((await read(other)).projects,JSON.parse(out).projects);
 });
 test('V8-01 · 仅服务端落库的托管采纳，重开后进度唯一，用户撤回后不会重做',async t=>{
-  const {tab,server}=await lab(t,{manualClock:true}),w=transfer(),p=await tab('agent',w);await active(p);
+  const {tab,server}=await lab(t,{manualClock:true}),w=transfer(),p=await legacyProject(tab,w);await active(p);
   const run=await p.evaluate(()=>AgentWorkflow.dispatch(AgentWorkflow.preview('b'),{goal:'核对客户端',acceptance:['完成交付']},crypto.randomUUID()));
   server.runtime.advance(Date.now()+500);server.runtime.advance(Date.now()+2600);
   const result=await p.evaluate(async id=>AgentWorkflow.decide(await AgentClient.request('/runs/'+id),'complete',{note:'托管验收'}),run.id);
@@ -181,7 +182,7 @@ test('V8-01 · 预备回执中断可以重新关联并撤销，保留原件和�
 
 
 test('V8-04 · Edge 登记预算读取和时段，拦截超限派工，解除后执行并按类型查流水',async t=>{
-  const {tab,server}=await lab(t,{manualClock:true}),p=await tab('agent',transfer());
+  const {tab,server}=await lab(t,{manualClock:true}),p=await legacyProject(tab,transfer());
   const data=()=>p.evaluate(()=>AgentClient.request('/capacity?'+new URLSearchParams(AgentWorkflow.scope())));
   await panel(p,'capacity');await co(p,'read');await screen(p,'capRead');
   await p.selectOption('#ag-coop [name=kind]','reported');

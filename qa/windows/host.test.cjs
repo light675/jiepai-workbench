@@ -34,7 +34,7 @@ const probe=(mode,grants=[])=>config(mode,grants,home,engine);
 
 test('桌面端校验运行清单，版本与架构固定，提交和文件数随构建变化',t=>{
   const root=path.resolve(__dirname,'../..');
-  const proof={version:'10.5.0',system:'win32-x64',commit:'1'.repeat(40),files:217};
+  const proof={version:'11.0.0',system:'win32-x64',commit:'1'.repeat(40),files:217};
   const stub=t.mock.method(require('../../agent/integrity.cjs'),'check',app=>{
     assert.equal(app,root);
     return proof;
@@ -76,11 +76,11 @@ test('拒绝混用演练与许可、替换端口或数据根目录和重复许�
   for(const grants of [undefined,null,{},['--port','17641'],['--data-dir',home],['--demo'],['--execution',123],['--web','']])
     assert.throws(()=>config('app',grants,home,engine));
 });
-test('关闭检查的查询适配 V10 十次迁移后的实际数据库',t=>{
+test('关闭检查的查询适配 V11 十一次迁移后的实际数据库',t=>{
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   const files=fs.readdirSync(dir).filter(name=>name.endsWith('.sql')).sort();
-  assert.equal(files.length,10);
+  assert.equal(files.length,12);
   for(const file of files)db.exec(fs.readFileSync(path.join(dir,file),'utf8'));
   const store={db},runtime={health:()=>({ready:true}),monitor:()=>require('../../agent/supervision.cjs').summary(store)};
   assert.equal(activity({runtime},store,new Set()),'IDLE');

@@ -1,67 +1,50 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {lab}=require('../../qa/ui-agent.cjs'),{workspace}=require('../../qa/ztransfer.cjs');
-const {screen,panel}=require('../../qa/host-ui.cjs');
-const {until}=require('../../qa/lab.cjs');
-const active=p=>p.evaluate(()=>document.activeElement?.dataset.tab||document.activeElement?.type);
-test('V10 · 协作导航可用别名搜索，回车和方向键不触发表单提交',async t=>{
-  const app=await lab(t,{manualClock:true}),p=await app.tab('agent',workspace());
-  await panel(p,'plan');
-  const form=p.locator('#ag-coop'),nav=form.locator('.co-nav'),search=nav.getByRole('searchbox'),visible=nav.locator('button:visible');
-  assert.equal(await nav.getByRole('group').count(),6);
-  assert.equal(await visible.count(),23);
-  const requests=[];
-  p.on('request',r=>{if(r.method()==='POST')requests.push(new URL(r.url()).pathname);});
-  await search.fill('QQ');
-  await search.press('Control+Enter');
-  await screen(p,'plan');
-  assert.equal(await visible.count(),1);
-  await search.press('Escape');
-  assert.equal(await search.inputValue(),'');
-  assert.equal(await visible.count(),23);
-  await search.fill('XYZ123');
-  await search.press('Enter');
-  assert.ok(await nav.locator('.co-no-match').isVisible());
-  await search.fill('工程与验收');
-  await search.press('Enter');
-  assert.equal(await active(p),'sources');
-  await p.keyboard.press('End');assert.equal(await active(p),'shapes');
-  await p.keyboard.press('Home');assert.equal(await active(p),'sources');
-  await p.keyboard.press('ArrowUp');assert.equal(await active(p),'search');
-  await search.press('ArrowUp');assert.equal(await active(p),'shapes');
-  await p.keyboard.press('Escape');assert.equal(await active(p),'search');
-  assert.deepEqual(requests,[]);
-  for(const [label,key] of [['git','sources'],['成本','capacity'],['审计','engineering'],['qq 消息','notifications'],['SSH','nodes']]){
-    await search.fill(label);
-    assert.equal(await visible.count(),1);
-    await search.press('Enter');await screen(p,key);
-    assert.equal(await search.inputValue(),'');
-    assert.equal(await nav.locator('[aria-pressed=true]').getAttribute('data-tab'),key);
+const {lab,click,ready,closed}=require('../../qa/ui-agent.cjs');
+const {screen}=require('../../qa/host-ui.cjs');
+const active=p=>p.evaluate(()=>document.activeElement?.dataset?.id);
+test('导航 · 会话列表用方向键、Home、End 定位，Enter 才切换，资料面板没有多层菜单',async t=>{
+  const {tab}=await lab(t,{manualClock:true}),p=await tab('agent',ready());
+  const selected=()=>p.locator('.ag-peers [aria-pressed=true]').getAttribute('data-id');
+  await p.locator('[data-connection=live]').waitFor();
+  const peers=p.locator('.ag-peers [data-ag=talk]');
+  const alpha=peers.first(),first=await alpha.getAttribute('data-id'),second=await peers.nth(1).getAttribute('data-id');
+  const requests=[];p.on('request',r=>{if(r.method()!=='GET')requests.push(new URL(r.url()).pathname);});
+  await alpha.focus();await p.keyboard.press('ArrowUp');assert.equal(await active(p),'team');
+  await p.keyboard.press('ArrowDown');assert.equal(await active(p),first);
+  await p.keyboard.press('End');assert.equal(await active(p),'team');
+  await p.keyboard.press('Home');assert.equal(await active(p),first);
+  await p.keyboard.press('ArrowDown');assert.equal(await active(p),second);
+  assert.equal(await selected(),first);assert.deepEqual(requests,[]);
+  await p.keyboard.press('Enter');
+  assert.equal(await selected(),second);
+  for(const name of ['bulletins','knowledge','progressNotice']){
+    await click(p,'coop',name);await screen(p,name);
+    assert.equal(await p.locator('#ag-coop .co-nav').count(),0);
+    assert.ok(await p.locator('#ag-coop .co-heading .help-button').isVisible());
+    await p.keyboard.press('Escape');await closed(p);
+    assert.equal(await selected(),second);
   }
 });
-test('V10 · 横排菜单保持当前项可见，同一布局缩小时仍能定位，退出窄屏恢复所有功能',async t=>{
-  const app=await lab(t,{manualClock:true}),p=await app.tab('agent',workspace());
-  await panel(p,'nodes');
-  const nav=p.locator('#ag-coop .co-nav'),search=nav.getByRole('searchbox');
-  await search.fill('qq');
-  await p.setViewportSize({width:375,height:710});
-  await until(p,()=>document.querySelector('.co-nav input').value==='');
-  assert.equal(await nav.locator('button:visible').count(),23);
-  const link=nav.locator('[aria-pressed=true]');
-  const visible=()=>{
-    const box=document.querySelector('.co-links').getBoundingClientRect(),sel=document.querySelector('.co-nav [aria-pressed=true]').getBoundingClientRect();
-    return sel.left>=box.left-1&&sel.right<=box.right+1&&sel.top>=box.top-1&&sel.bottom<=box.bottom+1;
-  };
-  await until(p,visible);
-  await p.setViewportSize({width:320,height:568});
-  await until(p,visible);
-  await link.focus();await p.keyboard.press('End');assert.equal(await active(p),'access');
-  await p.keyboard.press('ArrowRight');assert.equal(await active(p),'queue');
-  await p.keyboard.press('ArrowLeft');assert.equal(await active(p),'access');
-  await p.setViewportSize({width:1024,height:720});
-  await search.waitFor();assert.equal(await search.inputValue(),'');
-  await until(p,visible);
-  await p.setViewportSize({width:768,height:530});
-  await until(p,visible);
-  assert.equal(await nav.locator('button:visible').count(),23);
+test('导航 · 抽屉随窗口收起，Esc 回到切换按钮，展开时保持选中群聊',async t=>{
+  const {tab}=await lab(t),p=await tab('agent',ready());
+  await click(p,'talk','team');
+  const rail=p.locator('.ag-people'),switcher=p.locator('.ag-chat [data-ag=members]');
+  const selected=rail.locator('[aria-pressed=true]');
+  for(const [width,height] of [[768,530],[375,710],[320,568]]){
+    await p.setViewportSize({width,height});
+    await rail.waitFor({state:'hidden'});await switcher.click();
+    await selected.waitFor();assert.equal(await selected.getAttribute('data-id'),'team');
+    await selected.focus();
+    assert.ok(await selected.evaluate(el=>{
+      const a=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();
+      return a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1;
+    }));
+    await p.keyboard.press('Escape');await rail.waitFor({state:'hidden'});
+    assert.ok(await switcher.evaluate(el=>el===document.activeElement));
+  }
+  await p.setViewportSize({width:1280,height:720});
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute('data-id'),'team');
+  assert.equal(await rail.locator('[data-ag=talk]').count(),8);
 });

@@ -10,6 +10,7 @@ test('AT-01/20 · 未启用执行时仅看本页上下文和实际启动途径�
   const p=await tab('agent');
   await p.locator('.ag-link-status:text("本机执行关闭")').waitFor();
   const posts=[];p.on('request',req=>{if(req.method()==='POST')posts.push(new URL(req.url()).pathname);});
+  await click(p,'tasks');
   const id=await p.locator('.ag-task-list .ag-task').first().getAttribute('data-id');
   await click(p,'task',id);
   assert.equal(await p.locator('.ag-details [data-ag=preview]').innerText(),'委派预览');

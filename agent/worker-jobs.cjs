@@ -45,6 +45,7 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   const monitorPower=require('./device-power.cjs').start(cfg.telemetry===true);
   const snapshot=()=>({running:busy().map(({id,state,pid,seq})=>({id,state,pid,seq})),terminal:terminalDriver?.state()||'disabled',power:monitorPower.read()});
   const can=()=>{try{return !ending&&check();}catch{return false;}};
+  const crew=require('./crew-peer.cjs').worker({cfg,tools,can,meters,busy:()=>probing?cfg.parallel:busy().length,connection:()=>client});
   function notify(id){
     if(!client||ending||!db.isOpen)return;
     const r=find(id);
@@ -124,7 +125,7 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
     let reason='';
     try{
       ensure(can());
-      if(probing||busy().length>=cfg.parallel)throw {reason:'BUSY'};
+      if(probing||busy().length+crew.count()>=cfg.parallel)throw {reason:'BUSY'};
       tools.validate(task,keys.id,meters());
     }catch(e){reason=stopCode(e.reason||e.code);}
     const now=Date.now();
@@ -135,12 +136,13 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
     notify(id);
   }
   function message(msg){
+    if(crew.message(msg))return true;
     if(msg.type==='probe-adapter'){
       object(msg,['type','session','epoch','id','adapter','policy']);
       const source=client,ref={id:uuid(msg.id),adapter:W.identifier(msg.adapter)};
       const reply=ok=>{if(!ending&&source===client){client.pulse();client.send('adapter-result',{...ref,ok});}};
       const cap=tools.capabilities();
-      if(!can()||probing||busy().length||cap.policy!==msg.policy||!cap.adapters.find(a=>a.id===msg.adapter&&a.quota))reply(false);
+      if(!can()||probing||busy().length||crew.count()||cap.policy!==msg.policy||!cap.adapters.find(a=>a.id===msg.adapter&&a.quota))reply(false);
       else{
         probing=true;
         tools.probe(msg.adapter).then(out=>reply(out.adapters.some(x=>x.id===msg.adapter&&['connected','tested'].includes(x.status))),()=>reply(false))
@@ -182,16 +184,17 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
       else if(now-(watches.get(row.id)||row.changed)>30000)stop(row.id,'LEASE_EXPIRED');
     }
     if(!ok)terminalDriver?.close();
+    if(!ok||now>=cfg.expires)crew.cancel();
   }
   const timer=setInterval(monitor,500).unref();
   function close(){
     if(ending)return closed;
-    ending=true;clearInterval(timer);client=null;terminalDriver?.close();monitorPower.close();
+    ending=true;clearInterval(timer);client=null;terminalDriver?.close();monitorPower.close();crew.cancel();
     for(const x of busy())stop(x.id,'SHUTDOWN');
     finish();return closed;
   }
   const online=s=>{client=s;terminalDriver?.online(s);};
-  const offline=()=>{client=null;terminalDriver?.offline();};
+  const offline=()=>{client=null;terminalDriver?.offline();crew.cancel();};
   const capabilities=()=>({...tools.capabilities(),terminal:terminalDriver&&terminalDriver.state()!=='disabled'?'available':'disabled'});
   return {capabilities,snapshot,online,offline,close,closed,message,inspect:find,stop,monitor};
 }

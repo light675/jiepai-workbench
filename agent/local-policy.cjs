@@ -81,7 +81,7 @@ function setup(store,flags,policyFile,driver){
                   const actual=limits.nodes.find(n=>n.id===pick.node);
                   reason=blocked(actual?.grants||[],x,meta.localOnly);
                   const balance=require('./capacity.cjs').balance(db,result.quota,Date.now());
-                  if(!reason&&balance.blocked)reason=balance.reason;
+                  if(!reason&&balance.blocked&&!require('./teams.cjs').studio(db,key))reason=balance.reason;
                 }catch(e){reason=e.expose?e.message:'模型配置异常，请重新核对。';}
               }
               matches.push({member:m.id,model:pick.id,node:pick.node,reason,name:pick.name,terms:selected.terms,cents:selected.cents,fallback});
@@ -100,7 +100,7 @@ function setup(store,flags,policyFile,driver){
   function blocked(rights,res,localOnly=false){
     if(!rights.includes('read'))return '缺少副本读取权';
     if(res.mode==='patch'&&!rights.includes('write'))return '缺少副本写入权';
-    if(!localOnly&&res.terms!=='local'&&!rights.includes('network')&&!(Roles.dynamic(res)&&rights.includes('inference')))return '未授权外部模型联网';
+    if(!localOnly&&res.terms!=='local'&&!rights.includes('network')&&!((Roles.dynamic(res)||Roles.codexRole(res))&&rights.includes('inference')))return '未授权外部模型联网';
     return '';
   }
   function activate(req){
@@ -248,7 +248,39 @@ function setup(store,flags,policyFile,driver){
     if(g.id!==job.g.id||state(db,job.key).revision!==job.plan.teamRevision||job.check?.hostId&&!localHost.live(job.check.hostId))deny();
     return cfg;
   }
+  // Metadata only. Never activate a directory or look up project files to list models.
+  function inventory(){
+    if(!flags.real)reject(403,'REAL_OFF','尚未配置工作端程序许可。');
+    const cfg=config(policyFile,store.folder);
+    if(!cfg.spaces)reject(403,'SPACE_SCOPE','全局扫描需要独立工作区程序许可。');
+    return cfg;
+  }
+  async function inspectTool(id,policyHash){
+    const cfg=inventory(),resource=cfg.resources.find(r=>r.id===id);
+    if(cfg.policyHash!==policyHash||!resource)deny();
+    const temp=fs.mkdtempSync(path.join(store.folder,'probe-'));
+    const signal=new AbortController(),p=Symbol();
+    const timer=setTimeout(()=>signal.abort(),Math.min(55000,cfg.expiresAt-Date.now()));
+    probing.set(p,{signal});
+    try{
+      const local=!driver.fixture&&directory(resource).localOnly?await localHost.probe(resource,signal.signal):null;
+      const details=await driver.probe(local?{...resource,installedLocal:local.models}:resource,temp,signal.signal);
+      if(local){
+        if(!localHost.live(local.id))throw Object.assign(Error(),{reason:'OFFLINE'});
+        Object.assign(details,{hostId:local.id,installedLocal:local.models});
+      }
+      if(signal.signal.aborted||inventory().policyHash!==policyHash)deny();
+      return {...details,id:randomUUID(),at:Date.now(),stage:'connected'};
+    }finally{
+      clearTimeout(timer);probing.delete(p);
+      if(path.dirname(temp)===store.folder&&/^probe-[a-z0-9]{6}$/i.test(path.basename(temp))&&
+         fs.existsSync(temp)&&!fs.lstatSync(temp).isSymbolicLink()){
+        try{fs.rmSync(temp,{recursive:true,force:true,maxRetries:2});}catch{/* excluded from backup */}
+      }
+    }
+  }
   return {policy,grant,activate,describe,probe,preview,validatePlan,recordProbe,revoke,recheck,latest,authorize,
+    inventory,inspectTool,liveHost:localHost.live,
     close(){for(const x of probing.values())x.signal.abort();localHost.stop();}};
 }
 module.exports={setup};

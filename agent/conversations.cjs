@@ -4,7 +4,7 @@ const {object,choice,uuid,integer,ensure,string,noCredentials,reject}=require('.
 const {hash}=require('./database.cjs');
 const {names,page}=require('./records.cjs');
 const {owner,requireLead,project}=require('./actors.cjs');
-const {roster}=require('./teams.cjs');
+const {roster,fixedMembers}=require('./teams.cjs');
 const {graph,addDirective,invalidate}=require('./dependencies.cjs');
 const {push}=require('./stream.cjs');
 const {stable}=require('../dist/project-access.js');
@@ -147,9 +147,56 @@ function send(req,key,override={}){
   push(db,key,'message',id,{seq:result.lastInsertRowid,channel:to.id,revision});
   return {id,seq:result.lastInsertRowid};
 }
+// Before V3, a direct channel was just the fixed role id and there was no
+// message_links row. A V3+ member must also belong to this project's identity
+// ledger. Never include another room, copied impact or linked material here.
+const directArchiveFrom=(
+  " FROM messages m LEFT JOIN message_links l ON l.message_id=m.id WHERE m.scope=? AND m.channel<>'team'"+
+  " AND (m.speaker='user' OR m.speaker=m.channel) AND (l.message_id IS NULL OR l.visibility='direct')"+
+  ' AND NOT EXISTS(SELECT 1 FROM conversation_topics t WHERE t.scope=m.scope AND t.id=m.channel)'
+);
+function archivedDirect(req,key,fields){
+  owner(req.actor);
+  if(req.method!=='GET')reject(405,'READ_ONLY','历史私聊仅供查阅。');
+  object(fields,[...names,'archive','channel','after','limit']);
+  choice(fields.archive,['direct']);
+  const db=req.store.db,live=new Set(roster(db,key).ids);
+  const known=db.prepare('SELECT 1 FROM team_identities WHERE scope=? AND id=?');
+  const retired=id=>!live.has(id)&&(fixedMembers.includes(id)||!!known.get(key,id));
+  if(fields.channel!==undefined){
+    const id=string(fields.channel),{limit,after}=page(req.url.searchParams);
+    if(!retired(id))reject(404,'ARCHIVE','未找到已归档的成员私聊。');
+    const rows=db.prepare('SELECT m.seq,m.id,m.speaker,m.body AS text,m.task_id AS taskId,m.created_at AS at'+
+      directArchiveFrom+' AND m.channel=? AND m.seq>? ORDER BY m.seq LIMIT ?').all(key,id,after,limit+1);
+    const items=rows.slice(0,limit);
+    return {items,after:items.at(-1)?.seq??after,more:rows.length>limit};
+  }
+  const items=db.prepare('SELECT m.channel AS id,count(*) AS count,max(m.created_at) AS at'+directArchiveFrom+
+    ' GROUP BY m.channel ORDER BY max(m.seq) DESC').all(key).filter(r=>retired(r.id));
+  const pending=new Map(items.map(r=>[r.id,r]));
+  for(const [i,id] of fixedMembers.entries()){
+    if(!pending.has(id))continue;
+    const kind=['director','architect','engineer','tester','auditor','secretary','researcher'][i];
+    const [role,,name]=require('../dist/agent-roster.js').roles[kind];
+    Object.assign(pending.get(id),{name,role});pending.delete(id);
+  }
+  if(pending.size){
+    const history=db.prepare('SELECT payload,digest FROM team_versions WHERE scope=? ORDER BY revision DESC');
+    for(const v of history.iterate(key)){
+      if(hash(v.payload)!==v.digest)reject(409,'TEAM_CORRUPT','历史团队校验失败，请核对备份。');
+      for(const m of JSON.parse(v.payload).members||[]){
+        if(!pending.has(m.id))continue;
+        Object.assign(pending.get(m.id),{name:m.name,role:m.role});pending.delete(m.id);
+      }
+      if(!pending.size)break;
+    }
+  }
+  return {items:items.filter(r=>!pending.has(r.id))};
+}
 function messages(req){
   const {actor,store,url}=req,db=store.db;
   const {fields,key}=project(req);
+  if(url?.searchParams?.has('archive')||fields.archive!==undefined)return archivedDirect(req,key,fields);
   if(req.method==='POST')return store.write(()=>send(req,key));
   const channel=room(db,key,fields.channel,actor).id,{after,limit}=page(url.searchParams);
   const lead=roster(db,key).lead;

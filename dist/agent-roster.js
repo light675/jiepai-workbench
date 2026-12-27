@@ -12,7 +12,7 @@ const AgentRoster=(()=>{
     custom:['自定义职责','填写产物、责任和边界。','成员','blue','read,write,test,network']
   };
   const colors={gold:'金',blue:'蓝',green:'绿',purple:'紫',orange:'橙',cyan:'青',pink:'粉'};
-  const rights={read:'读取',write:'写入副本',test:'运行测试',network:'联网',inference:'仅允许 OpenCode 模型请求',coordinate:'协调派工'};
+  const rights={read:'读取',write:'写入副本',test:'运行测试',network:'联网',inference:'仅允许模型请求',coordinate:'协调派工'};
   const channels={codex:'Codex CLI',opencode:'OpenCode CLI',openai:'OpenAI 兼容 API',anthropic:'Anthropic API',ollama:'Ollama 本地服务'};
   const tools={mcp:'MCP',skill:'Skill',program:'专用程序'};
   const templates={

@@ -1,5 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
+const {legacyProject}=require('../../qa/ui-agent.cjs');
 const {lab,click,closed,read,approve,task}=require('../../qa/ui-agent.cjs');
 const {transfer}=require('../../qa/coop.cjs');
 const {until}=require('../../qa/lab.cjs');
@@ -7,7 +8,7 @@ const {consume}=require('../../dist/agent-stream.js');
 const form=p=>p.locator('#ag-coop');
 const field=(p,k)=>form(p).locator('[name="'+k+'"]');
 const co=(p,k)=>form(p).locator('[data-co="'+k+'"]').first().click();
-const open=(p,name)=>form(p).locator('[data-tab="'+name+'"]').first().click();
+const open=require('../../qa/ui-agent.cjs').openPanel;
 async function screen(p,key){
   try{await p.locator('#ag-coop[data-screen="'+key+'"]').waitFor();}
   catch(e){throw Error('未打开 '+key+' '+(await p.locator('#dialog').innerText()).slice(-420)+' '+e.message);}
@@ -41,7 +42,7 @@ test('V5-04 · 重连事件去重，交错项目的序号间断不会丢后续�
 });
 test('V5-01 · Edge 原任务图、三个派工、模拟验收与回写，直到必要前置全部完成',async t=>{
   const {tab,server}=await lab(t,{manualClock:true});
-  const p=await tab('agent',transfer()),before=await read(p);
+  const p=await legacyProject(tab,transfer()),before=await read(p);
   const q=await plan(p);
   assert.deepEqual(q.graph.tasks.find(t=>t.id==='join').extra,['b','srv']);
   await schedule(p,'b');await schedule(p,'srv');await schedule(p,'join');
@@ -64,7 +65,7 @@ test('V5-01 · Edge 原任务图、三个派工、模拟验收与回写，直到
   assert.equal((await task(p,'b')).dependency,'a');
 });
 test('V5-03 · Edge 讨论组、点名与文本附件、引用、网络丢回执后重试不重复，隔离标签实时接收',async t=>{
-  const {tab}=await lab(t);const p=await tab('agent',transfer());
+  const {tab}=await lab(t);const p=await legacyProject(tab,transfer());
   await click(p,'coop','topics');await screen(p,'topics');await co(p,'new');
   await screen(p,'newTopic');await field(p,'label').fill('接口讨论');
   await field(p,'kind').selectOption('discussion');await form(p).locator('[name=audience][value=gamma]').check();
@@ -78,7 +79,7 @@ test('V5-03 · Edge 讨论组、点名与文本附件、引用、网络丢回执
   await field(p,'files').setInputFiles({name:'规范.md',mimeType:'text/markdown',buffer:Buffer.from('版本二的独立样例')});
   await submit(p);await closed(p);
   await p.fill('#ag-compose textarea','检查协议');let interrupted=false;
-  await p.route('**/api/agent/messages',async route=>{
+  await p.route('**/api/agent/crew/messages',async route=>{
     if(!interrupted&&route.request().method()==='POST'){
       interrupted=true;await route.fetch();return route.abort('failed');
     }
@@ -97,7 +98,7 @@ test('V5-03 · Edge 讨论组、点名与文本附件、引用、网络丢回执
   assert.equal(await p.locator('.ag-post').count(),2);
 });
 test('V5-05 · Edge 首轮互不可见、异议纪要、凭单裁决与转任务草稿，全程不自动改个人项目',async t=>{
-  const {tab}=await lab(t);const p=await tab('agent',transfer()),before=await read(p);
+  const {tab}=await lab(t);const p=await legacyProject(tab,transfer()),before=await read(p);
   await click(p,'coop','meetings');await co(p,'new');await field(p,'topic').fill('协议重发策略');
   await submit(p,'meeting');
   for(const s of ['alpha','echo','sigma']){
@@ -124,7 +125,7 @@ test('V5-05 · Edge 首轮互不可见、异议纪要、凭单裁决与转任务
   assert.equal(await p.evaluate(val=>JSON.stringify(localStorage).includes(val)||JSON.stringify(sessionStorage).includes(val),value),false);
 });
 test('V5-06 · 新面板跨 4 档窗口及深浅色，无横向内容丢失、保存和导出没有混入执行库',async t=>{
-  const {tab}=await lab(t),p=await tab('agent',transfer()),before=await read(p);await click(p,'coop','queue');
+  const {tab}=await lab(t),p=await legacyProject(tab,transfer()),before=await read(p);await click(p,'coop','queue');
   for(const [width,height] of [[1536,864],[1024,768],[768,720],[390,720]]){
     await p.setViewportSize({width,height});
     for(const mode of ['dark','light']){

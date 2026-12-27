@@ -4,7 +4,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {tmp,env}=require('../../qa/lab.cjs');
-const {lab,click,closed,ready,read}=require('../../qa/ui-agent.cjs');
+const {lab,click,closed,ready,read,legacyProject}=require('../../qa/ui-agent.cjs');
 const {configFixture}=require('../../qa/real-lab.cjs');
 const {issue}=require('../../agent/permit.cjs'),{cli}=require('../../agent/cli.cjs');
 function isolated(t){
@@ -28,7 +28,7 @@ function isolated(t){
 }
 async function setup(t,f=isolated(t)){
   const {tab}=await lab(t,{env:f.env,driver:f.driver},{viewport:{width:400,height:760}});
-  const p=await tab('agent',ready());
+  const p=await legacyProject(tab,ready());
   const local=p.locator('#ag-local'),tools=p.locator('#ag-coop');
   const task=async()=>{await click(p,'task','b');await click(p,'local','b');await local.waitFor();};
   const execution=()=>p.evaluate(()=>AgentClient.request('/execution?'+new URLSearchParams(AgentWorkflow.scope())));
@@ -120,7 +120,7 @@ test('独立项目 UI · 同一工具切换外部账号、预览中变更范围�
   const resource=local.locator('[name=resource]'),files=local.locator('[name=files]:checked');
   await resource.waitFor({timeout:25000});
   fs.writeFileSync(path.join((await execution()).location,'selected.txt'),'用户明确选择的唯一文件',{flag:'wx'});
-  await action('team');
+  await p.keyboard.press('Escape');await require('../../qa/ui-agent.cjs').openLegacyTeam(p);
   await p.locator('#at-role-source').selectOption('1');
   await p.locator('#at-role-catalog').selectOption('opencode/catalog-free');
   await p.locator('#at-role-consent').check();await p.locator('[data-team=role-model]').click();

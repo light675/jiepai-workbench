@@ -144,6 +144,7 @@ function createNetwork(store,settings){
   function disconnect(s,reason='offline'){
     if(!s)return;
     store.remoteProbes?.close(s);
+    store.crew?.lost(s);
     clearTimeout(s.timer);
     if(clients.get(s.id)===s){
       clients.delete(s.id);
@@ -243,6 +244,7 @@ function createNetwork(store,settings){
         assertCurrent(s);
         if(msg.type==='heartbeat')heartbeat(s,msg);
         else if(msg.type==='adapter-result')store.remoteProbes.message(s,msg);
+        else if(msg.type==='crew-result'&&store.crew?.message(s,msg))return;
         else if(store.remoteJobs?.message(s,msg))return;
         else if(store.terminals?.message(s,msg))return;
         else refuse();

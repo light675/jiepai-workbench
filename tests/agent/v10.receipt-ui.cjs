@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {lab,click}=require('../../qa/ui-agent.cjs'),{active,host,confirm,screen}=require('../../qa/host-ui.cjs');
+const {lab,click,legacyProject}=require('../../qa/ui-agent.cjs'),{active,host,confirm,screen}=require('../../qa/host-ui.cjs');
 const {transfer}=require('../../qa/coop.cjs'),{spec}=require('../../qa/cycles.cjs'),{refs}=require('../../qa/hosting.cjs');
 const {stable}=require('../../dist/project-access.js'),{hash}=require('../../agent/database.cjs');
 async function download(p,op){
@@ -21,7 +21,7 @@ async function ready(p,server){
   await p.locator('[data-cycle-state=final]').waitFor();
 }
 test('V10 · Edge 最终签收前后，Markdown 与 JSON 分离演练、用户决定和仍待处理的业务记录',async t=>{
-  const {tab,server}=await lab(t,{manualClock:true}),p=await tab('agent',transfer());
+  const {tab,server}=await lab(t,{manualClock:true}),p=await legacyProject(tab,transfer());
   await ready(p,server);
   const r=p.locator('.cy-delivery');
   assert.match(await r.innerText(),/演练 · 最终交付 · 待用户确认/);

@@ -57,6 +57,53 @@ function profile(models,n){
   return value;
 }
 const freeProfile={freeOnly:true,providers:{}};
+// Independently selectable, credential-free upstream channel. The existing
+// free-only profile remains restricted. Never inherit a user's OpenCode home.
+const catalogProfile={providers:{}};
+function catalogResource(base,dir){
+  return {...base,id:'opencode-catalog',alias:'上游全目录',profileFile:path.join(dir,'catalog.json')};
+}
+function catalogOnly(o,inspect=inspectProgram){
+  const dir=box.folder(o.dir),grant=path.join(dir,'execution.json'),storage=path.join(dir,'service-check');
+  const original=read(dir,'execution.json');
+  const cfg=permit.config(grant,storage);
+  need(o.checkCatalog!==o.upgradeCatalog&&cfg.spaces&&cfg.resources.every(r=>r.mode==='read')&&
+    !cfg.write.length,'只能向现有只读项目工作区追加模型目录。');
+  const source=cfg.resources.find(x=>x.id==='opencode-free')||cfg.resources.find(x=>x.id==='local-ollama');
+  need(source?.channel==='opencode'&&Roles.dynamic(source)&&source.provider==='OpenCode'&&
+    source.endpoint===''&&source.binaryHash,'需要既有的只读 OpenCode 通道。');
+  permit.executable(source.exe,source.channel,source.binaryHash);
+  const candidate=catalogResource(source,dir);
+  const installed=cfg.resources.find(x=>x.id===candidate.id);
+  if(installed)need(equal(installed,candidate),'已有的上游通道与当前程序不符。');
+  const exists=fs.existsSync(candidate.profileFile);
+  if(installed||exists)need(equal(read(dir,'catalog.json'),catalogProfile),'请核对独立目录配置，拒绝覆盖已有文件。');
+  const verify={...candidate};
+  if(!exists)delete verify.profileFile;
+  const probe=inspect(verify,dir,[]);
+  const summary={ok:true,enabled:!!installed,action:'checked',models:probe.catalog.length,expiresAt:cfg.expiresAt};
+  if(o.checkCatalog||installed)return summary;
+  const backup='execution.before-catalog.json',tmp='execution-'+require('node:crypto').randomUUID()+'.tmp';
+  const backupFile=path.join(dir,backup),staged=path.join(dir,tmp);
+  need(equal(read(dir,'execution.json'),original),'核验期间配置已变化，请重新检查。');
+  // Only these two names can be introduced. The previous settings, expiry,
+  // paths, grants and original byte-for-byte file stay in the private folder.
+  if(!exists)save(dir,'catalog.json',catalogProfile);
+  const next={...original,resources:[...original.resources,candidate]};
+  permit.validate(next,storage);
+  if(fs.existsSync(backupFile))need(equal(read(dir,backup),original),'已有其他版本的备份，请先核对。');
+  else fs.copyFileSync(grant,backupFile,fs.constants.COPYFILE_EXCL);
+  need(equal(read(dir,backup),original));
+  save(dir,tmp,next);
+  try{
+    permit.config(staged,storage);
+    need(equal(read(dir,'execution.json'),original),'配置刚刚变更，升级已中止。');
+    fs.renameSync(staged,grant);
+  }finally{
+    if(fs.existsSync(staged)&&fs.lstatSync(staged).isFile())fs.unlinkSync(staged);
+  }
+  return {...summary,enabled:true,action:'upgraded',backup};
+}
 function plan(o){
   const base={channel:'opencode',provider:'OpenCode',model:'@role',terms:'role',exe:o.opencode,mode:'read',endpoint:'',timeoutSec:240};
   const resources=[{...base,id:'local-ollama',alias:'本机 Ollama',profileFile:path.join(o.dir,'local.json')}];
@@ -67,6 +114,10 @@ function plan(o){
       '请选择已安装的 Codex 和固定模型 ID。独立项目工作区还支持 @role。');
     resources.push({id:'codex-read',channel:'codex',provider:'OpenAI',alias:'本机 ChatGPT',mode:'read',
       model:o.model,terms:'subscription',endpoint:'',exe:o.codex,timeoutSec:240});
+  }
+  if(o.catalog){
+    need(o.spaces,'完整目录需要独立项目工作区。');
+    resources.push(catalogResource(base,o.dir));
   }
   return {label,root:path.join(o.dir,o.spaces?'workspaces':'project'),files:o.spaces?['README.md']:['README.md','sum.js'],
     write:[],resources,...(o.spaces?{spaces:true}:{})};
@@ -107,7 +158,7 @@ function inspectProgram(r,base,models){
     if(codex)return {...result,model:r.model,login:'pending'};
     const available=Roles.parse(run(['models','--standalone']));
     const free=env.JIEPAI_FREE_CATALOG==='1';
-    const names=free?available.filter(Roles.free):models.map(x=>'localbench/'+x);
+    const names=r.id==='opencode-catalog'?available:free?available.filter(Roles.free):models.map(x=>'localbench/'+x);
     need(free===(r.id==='opencode-free')&&names.length&&names.every(id=>available.includes(id)),'OpenCode 未列出已授权的模型。');
     return {...result,catalog:names};
   }finally{
@@ -119,11 +170,13 @@ async function initialize(input){
   const o={...input};
   const dir=box.folder(o.dir),repo=fs.realpathSync.native(path.resolve(__dirname,'../..'));
   need(dir===o.dir&&!box.inside(repo,dir)&&!box.inside(dir,repo));
+  if(o.checkCatalog||o.upgradeCatalog)return catalogOnly(o);
   const grant=path.join(dir,'execution.json'),storage=path.join(dir,'service-check');
   if(o.check){
     const previous=read(dir,'execution.json');
     o.spaces=previous.spaces===true;
     o.free=previous.resources.some(x=>x.id==='opencode-free');
+    o.catalog=previous.resources.some(x=>x.id==='opencode-catalog');
     o.model=previous.resources.find(x=>x.id==='codex-read')?.model||'';
     if(!o.port){
       const value=read(dir,'local.json').providers.localbench.endpoint;
@@ -144,10 +197,12 @@ async function initialize(input){
     }
     save(dir,'local.json',local);
     if(o.free)save(dir,'free.json',freeProfile);
+    if(o.catalog)save(dir,'catalog.json',catalogProfile);
     if(server)save(dir,'ollama-runtime.json',server);
   }
   need(equal(read(dir,'local.json'),local),'本机模型目录或端口发生变化，请使用新目录重新签发。');
   if(o.free)need(equal(read(dir,'free.json'),freeProfile));
+  if(o.catalog)need(equal(read(dir,'catalog.json'),catalogProfile));
   if(server)need(equal(read(dir,'ollama-runtime.json'),server),'Ollama 安装、路径或指纹发生变化。');
   const issued=o.check?null:permit.issue(scope,o.minutes);
   const policy=issued?.permit||read(dir,'execution.json');
@@ -180,4 +235,4 @@ if(require.main===module){
     process.exitCode=1;
   });
 }
-module.exports={modelNames,discover,profile,plan,initialize};
+module.exports={modelNames,discover,profile,plan,initialize,catalogOnly};

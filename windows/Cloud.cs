@@ -17,7 +17,8 @@ using Microsoft.Web.WebView2.Core;
 namespace Jiepai {
     internal sealed partial class WorkspacePane {
         Timer testTimer;
-        internal bool offline,testing,cancelling,choosing;
+        internal bool offline,testing,cancelling,choosing,windowsLinked;
+        string windowsProject="";
         internal string statusText="";
         string fingerprint,session;
 
@@ -28,7 +29,7 @@ namespace Jiepai {
                 var core=view.CoreWebView2;
                 if(!SafePage(core.Source))return;
                 var enc=new JavaScriptSerializer();
-                await core.ExecuteScriptAsync("window.JiepaiWorkspace?.status("+enc.Serialize(state)+","+enc.Serialize(message)+")");
+                await core.ExecuteScriptAsync("window.JiepaiWorkspace?.status("+enc.Serialize(state)+","+enc.Serialize(message)+","+enc.Serialize(windowsLinked?windowsProject:"")+")");
             }catch{ /* A closed view has no status line. */ }
         }
         void WorkspaceLoaded(){
@@ -84,7 +85,7 @@ namespace Jiepai {
                 splash.Text="正在验证安全连接…";
                 InitializeBrowser();
             }else if(line.StartsWith("TEST ",StringComparison.Ordinal)){
-                if(testing)TestSignal(line);
+                TestSignal(line);
             }else if(line.StartsWith("ERROR ",StringComparison.Ordinal)){
                 CloudOffline(line=="ERROR PORT"?"甲骨文连接端口 17646 已被占用。":"无法连接甲骨文，请检查网络和连接配置。");
             }
@@ -98,12 +99,12 @@ namespace Jiepai {
             control=null;
             if(pipe!=null){
                 try{
-                    if(testing)pipe.WriteLine("CANCELTEST");
+                    if(testing||windowsLinked)pipe.WriteLine("CANCELTEST");
                     pipe.WriteLine("EXIT");
                 }catch(IOException){}catch(ObjectDisposedException){}
                 try{pipe.Dispose();}catch(IOException){}
             }
-            testing=cancelling=false;
+            testing=cancelling=windowsLinked=false;
             stopped=true;
         }
         void CloudOffline(string message){
@@ -234,46 +235,9 @@ namespace Jiepai {
             return opt.Cloud&&selected&&Visible&&epoch==serviceEpoch&&ready&&!offline&&!requesting&&loaded&&Alive(view)&&
                 CloudOriginOnly(view.CoreWebView2.Source)&&SafePage(view.CoreWebView2.Source);
         }
-        string PickTask(TestContext ctx){
-            using(var form=new Form()){
-                form.SuspendLayout();
-                form.Text="Windows 测试";
-                form.Font=Font;
-                form.AutoScaleDimensions=new SizeF(96,96);
-                form.AutoScaleMode=AutoScaleMode.Dpi;
-                form.FormBorderStyle=FormBorderStyle.FixedDialog;
-                form.StartPosition=FormStartPosition.CenterParent;
-                form.MinimizeBox=form.MaximizeBox=form.ShowInTaskbar=false;
-                form.ClientSize=new Size(474,223);
-                var heading=new Label{Text="项目  ·  "+LabelText(ctx.name,80),UseMnemonic=false,AutoEllipsis=true};
-                heading.SetBounds(18,17,438,24);
-                var caption=new Label{Text="选择关联任务"};
-                caption.SetBounds(18,47,438,21);
-                var list=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="选择关联任务",MaxDropDownItems=10};
-                list.SetBounds(18,70,438,28);
-                list.DropDownWidth=Math.Min(730,Screen.FromControl(this).WorkingArea.Width-56);
-                list.BeginUpdate();
-                foreach(var task in ctx.tasks){
-                    if(task==null||!IsId(task.id)||String.IsNullOrWhiteSpace(task.title))throw new InvalidDataException();
-                    list.Items.Add((list.Items.Count+1)+"  "+LabelText(task.title,120));
-                }
-                list.EndUpdate();
-                list.SelectedIndex=0;
-                var note=new Label{Text="只在本机运行内置 WindowsSmoke 隔离样例，最长 40 秒。\n测试结果将回传甲骨文并关联到所选任务。"};
-                note.SetBounds(18,112,438,54);
-                var ok=new Button{Text="确认测试",DialogResult=DialogResult.OK};
-                ok.SetBounds(354,174,102,32);
-                var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};
-                cancel.SetBounds(254,174,90,32);
-                form.Controls.AddRange(new Control[]{heading,caption,list,note,cancel,ok});
-                form.AcceptButton=cancel;form.CancelButton=cancel;
-                form.ResumeLayout(true);
-                if(form.ShowDialog(host)!=DialogResult.OK||list.SelectedIndex<0)return null;
-                return ctx.tasks[list.SelectedIndex].id;
-            }
-        }
         async void SelectTest(){
             if(choosing||testing)return;
+            if(windowsLinked){CancelTest();return;}
             int epoch=serviceEpoch;
             choosing=true;
             try{
@@ -293,28 +257,37 @@ namespace Jiepai {
                 if(!IsUuid(ctx.instance)||!IsUuid(ctx.generation)||!IsUuid(ctx.hostId)||!IsId(ctx.projectId)||
                    !Regex.IsMatch(ctx.digest??"",@"\A[a-f0-9]{64}\z")||ctx.expectedRevision<=0||
                    ctx.expectedRevision>9007199254740991L||String.IsNullOrWhiteSpace(ctx.name))throw new InvalidDataException();
-                if(ctx.tasks==null||ctx.tasks.Length==0){Program.Error("请先在托管项目中添加可测试的任务。");return;}
-                string taskId=PickTask(ctx);
-                if(taskId==null||!CanTest(epoch))return;
-                var request=new {ctx.instance,ctx.generation,ctx.projectId,taskId,ctx.hostId,ctx.expectedRevision,ctx.digest};
-                string command="WINAPP "+Convert.ToBase64String(Encoding.UTF8.GetBytes(json.Serialize(request)));
-                testing=true;cancelling=false;
-                SetStatus("testing","准备 Windows 测试…");
-                testTimer.Start();
+                windowsProject=LabelText(ctx.name,46);
+                var request=new {ctx.instance,ctx.generation,ctx.projectId,taskId="WindowsSmoke",ctx.hostId,ctx.expectedRevision,ctx.digest};
+                string command="WINLINK "+Convert.ToBase64String(Encoding.UTF8.GetBytes(json.Serialize(request)));
                 Send(command);
             }catch{
-                if(!ended&&!closing&&!offline)Program.Error("无法核对当前任务。请确认项目已在甲骨文托管，刷新后重试。");
+                if(!ended&&!closing&&!offline)Program.Error("无法核对当前任务。请确认当前项目保存在甲骨文，刷新后重试。");
             }finally{
                 choosing=false;
             }
         }
         void CancelTest(){
-            if(!testing||cancelling)return;
+            if((!testing&&!windowsLinked)||cancelling)return;
             testTimer.Stop();cancelling=true;
             SetStatus("cancelling","正在取消测试…");
             Send("CANCELTEST");
         }
         void TestSignal(string line){
+            if(line=="TEST ON"){
+                windowsLinked=true;
+                SetStatus("ready","Windows 测试已开启 · "+windowsProject);return;
+            }
+            if(line=="TEST OFF"){
+                windowsLinked=false;
+                if(!testing){
+                    cancelling=false;SetStatus("ready","Windows 测试已关闭");
+                }
+                return;
+            }
+            if(line=="TEST START"){
+                testing=true;testTimer.Start();return;
+            }
             if(line=="TEST OPEN"){
                 if(!cancelling)SetStatus("testing","WindowsSmoke 测试中 · 最长 40 秒");
                 return;

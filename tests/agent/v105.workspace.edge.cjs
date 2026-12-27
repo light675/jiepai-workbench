@@ -128,7 +128,7 @@ test('10.5 工作区 · Agent 侧栏重绘和布局切换不会丢失入口，�
   await p.locator('.ag-rail-foot #workspace-switch').waitFor();
   await trigger(p).click();await fits(p);
   await p.keyboard.press('Escape');
-  await p.locator('[data-ag=layout][data-id=board]').click();
+  await p.locator('[data-ag=layout][data-id=org]').click();
   await p.locator('.ag-project #workspace-switch').waitFor();
   await trigger(p).click();await fits(p);
   await p.keyboard.press('Escape');

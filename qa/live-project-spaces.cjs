@@ -22,10 +22,11 @@ async function main(){
   x.root=file('workspaces');fs.mkdirSync(x.root,{mode:0o700});
   for(const a of x.resources)if(a.profileFile){
     const n=path.basename(a.profileFile);
-    assert.ok(['free.json','local.json'].includes(n));
+    assert.ok(['free.json','local.json','catalog.json'].includes(n));
     a.profileFile=file(n);
     const p=read(n);
-    assert.ok(p.freeOnly||p.localOnly&&!p.loginData&&p.providers.localbench.endpoint===url+'/v1');
+    if(n==='catalog.json')assert.deepEqual(p,{providers:{}});
+    else assert.ok(p.freeOnly||p.localOnly&&!p.loginData&&p.providers.localbench.endpoint===url+'/v1');
     fs.writeFileSync(file(n),JSON.stringify(p),{flag:'wx',mode:0o600});
   }
   fs.writeFileSync(file('ollama-runtime.json'),JSON.stringify(r),{flag:'wx',mode:0o600});

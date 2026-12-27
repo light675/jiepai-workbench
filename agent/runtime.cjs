@@ -31,7 +31,7 @@ function respond(res,status,value) {
 }
 async function json(req) {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']||'')) reject(415,'JSON_ONLY','请使用 JSON 提交。');
-  const limit=req.url.startsWith('/api/agent/hosting/')?8*1024*1024:512*1024;
+  const limit=/^\/api\/agent\/(?:hosting|studio)\//.test(req.url)?8*1024*1024:512*1024;
   // With Connection: close an early response to a still-uploading browser can
   // become ECONNRESET on Windows. Discard bounded overflow without storing it.
   const ceiling=limit+1024*1024;
@@ -64,6 +64,8 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     try{require('./cycles.cjs').pulse({store,local,calls,flags},now);}
     finally{store.candidateTests?.end();}
     store.remoteJobs?.pulse(now);
+    store.crew?.pulse(now);
+    if(store.version>=11)require('./studio.cjs').pulse(store,now);
     store.notices?.pulse(now,manualClock);
     store.lastPulse=now;
     if(now-lastCheckpoint>=30000){
@@ -99,6 +101,10 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
         store.remoteJobs=require('./remote-jobs.cjs').create(store,hub);
         store.terminals=require('./terminals.cjs').create(store,hub);
         hub.attach?.(store);
+      }
+      if(store.version>=11){
+        store.crew=require('./crew.cjs').create({store,local,calls,flags});
+        store.studio=require('./studio.cjs').create(store,{hub:!!hub,manualClock,env});
       }
       if(!manualClock)timer=setInterval(()=>{
         try {advance();}
@@ -150,7 +156,7 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
     if(hub&&req.url==='/hub/console/v1')return store.terminals.upgrade(req,socket,head,hub.session(req));
     stream.upgrade(req,socket,head,hub?.origin);
   }
-  const close=()=>{ clearInterval(timer);disconnect();store?.candidateTests?.close();store?.notices?.close();store?.terminals?.close();store?.network?.close();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.automation?.close();store?.close();store=null; };
+  const close=()=>{ clearInterval(timer);disconnect();store?.crew?.close();store?.studio?.close();store?.candidateTests?.close();store?.notices?.close();store?.terminals?.close();store?.network?.close();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.automation?.close();store?.close();store=null; };
   const monitor=()=>store?require('./supervision.cjs').summary(store):null;
   return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,monitor,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))

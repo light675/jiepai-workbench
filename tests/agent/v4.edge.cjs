@@ -6,12 +6,12 @@ const {configFixture}=require('../../qa/real-lab.cjs');
 async function setup(t,scenario='success',browserSettings={}){
   const f=configFixture(t,scenario);
   const app=await lab(t,{env:f.env,driver:f.driver},browserSettings);
-  const p=await app.tab('agent',ready());
+  const p=await app.tab('overview',ready());
   await p.evaluate(async config=>{
     const scope=await AgentWorkflow.ensure('p');
     await AgentClient.request('/teams',{...scope,action:'save',expectedRevision:0,config});
   },f.config);
-  await p.reload();await click(p,'task','b');
+  await nav(p,'agent');await click(p,'task','b');
   await click(p,'local','b');
   const form=p.locator('#ag-local');
   const submit=()=>form.locator('[type=submit]').click();

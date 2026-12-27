@@ -1,5 +1,5 @@
 'use strict';
-const {click,closed}=require('./ui-agent.cjs');
+const {openPanel,click,closed}=require('./ui-agent.cjs');
 const {until}=require('./lab.cjs');
 const {transfer}=require('./coop.cjs');
 const fs=require('node:fs');
@@ -8,9 +8,7 @@ const screen=(p,key)=>p.locator('#ag-coop[data-screen="'+key+'"]').waitFor();
 const apply=p=>p.locator('#ag-coop [type=submit]').click();
 const confirm=async p=>{await p.locator('#ag-coop [name=checked]').check();await apply(p);};
 async function panel(p,key='hosting'){
-  await click(p,'coop','queue');
-  await p.locator('#ag-coop [data-tab="'+key+'"]').click();
-  await screen(p,key);
+  await openPanel(p,key);
 }
 const host=p=>p.evaluate(()=>AgentClient.request('/hosting?'+new URLSearchParams(AgentWorkflow.scope())));
 async function preview(p){

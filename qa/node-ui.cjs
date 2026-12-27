@@ -41,8 +41,7 @@ async function login(p,origin,secret,s,w=transfer()){
   },{s,w});
   await p.reload();
   await until(p,()=>typeof AgentClient!=='undefined'&&AgentClient.hub&&AgentClient.enabled);
-  await click(p,'coop','queue');
-  await form(p).locator('[data-tab=nodes]').click();await screen(p,'nodes');
+  await require('./ui-agent.cjs').openPanel(p,'nodes');
 }
 async function ui(t,a,options={}){
   const web=await browser(a.origin,a.tls.ca,options);

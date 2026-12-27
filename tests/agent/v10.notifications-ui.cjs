@@ -5,7 +5,7 @@ const {co,screen,apply,confirm,panel,active}=require('../../qa/host-ui.cjs');
 const {until}=require('../../qa/lab.cjs');
 const input=(p,k,v)=>p.locator('#ag-coop [name="'+k+'"]'+(v?'[value="'+v+'"]':''));
 const act=(p,k,id)=>p.locator('#ag-coop [data-co="'+k+'"][data-key="'+id+'"]').click();
-const tab=async(p,key)=>{await p.locator('#ag-coop .co-nav [data-tab="'+key+'"]').click();await screen(p,key);};
+const tab=require('../../qa/ui-agent.cjs').openPanel;
 const read=p=>p.evaluate(()=>AgentClient.request('/notifications?'+new URLSearchParams(AgentWorkflow.scope())));
 async function connect(p,mode='online'){
   await act(p,'configure','simulation');await screen(p,'notificationConnection');

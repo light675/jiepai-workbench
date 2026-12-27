@@ -1,6 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs');
+const {legacyProject}=require('../../qa/ui-agent.cjs');
 const {lab,click,closed,read}=require('../../qa/ui-agent.cjs');
 const {transfer}=require('../../qa/coop.cjs');
 const {until}=require('../../qa/lab.cjs');
@@ -11,7 +12,7 @@ async function screen(p,name){
   try{await p.locator('#ag-coop[data-screen="'+name+'"]').waitFor();}
   catch{throw Error(name+' 页面未打开 '+(await p.locator('#dialog').innerText()).slice(-600));}
 }
-const open=async(p,name)=>{await form(p).locator('[data-tab="'+name+'"]').first().click();await screen(p,name);};
+const open=require('../../qa/ui-agent.cjs').openPanel;
 const submit=async(p,name)=>{await form(p).locator('[type=submit]').click();if(name)await screen(p,name);};
 const sign=async(p,action='approve',seat='')=>{
   await co(p,action);await screen(p,'signDoc');
@@ -20,7 +21,7 @@ const sign=async(p,action='approve',seat='')=>{
 };
 const upload=(p,content,name='示例手册.md')=>field(p,'md').setInputFiles({name,mimeType:'text/markdown',buffer:Buffer.from(content)});
 async function ready(t,config){
-  const app=await lab(t,{manualClock:true},config),p=await app.tab('agent',transfer()),before=await read(p);
+  const app=await lab(t,{manualClock:true},config),p=await legacyProject(app.tab,transfer()),before=await read(p);
   await click(p,'coop','queue');await screen(p,'queue');await co(p,'plan');await screen(p,'plan');
   await submit(p,'queue');await open(p,'knowledge');return {...app,p,before};
 }

@@ -223,4 +223,8 @@ function teamRoute(req,key,operation){
     return summary(db,actor,key,state(db,key),true);
   });
 }
-module.exports={state,roster,reserve,fixedMembers,teamRoute,portable,importTemplate,summary,initialize};
+// Keep older workspaces' own limits intact until the user deliberately adopts a studio team.
+function studio(db,key){
+  return !!db.prepare("SELECT action,enabled FROM team_versions WHERE scope=? ORDER BY revision DESC LIMIT 1").get(key)?.action?.startsWith('studio.');
+}
+module.exports={state,roster,reserve,fixedMembers,teamRoute,portable,importTemplate,summary,initialize,checkRelease,publish,studio};

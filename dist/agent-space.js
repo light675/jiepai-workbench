@@ -21,7 +21,7 @@ const AgentSpace=(()=>{
     store(returnKey,{...prior,filters:Object.fromEntries(Object.entries(filters).filter(([,v])=>typeof v!=='object'))});
   }
   function detach(){
-    clearTimeout(timer);current?.stream?.stop();remember();current=null;
+    clearTimeout(timer);StudioUI.unmount();current?.stream?.stop();remember();current=null;
     document.body.classList.remove('agent-open');
   }
   function enter(taskId){
@@ -30,15 +30,30 @@ const AgentSpace=(()=>{
     route('agent');
   }
   function openHosting(){
-    if(!AgentClient.hub||!AgentClient.enabled||view!=='overview'||dialog.open)return;
-    if(protectedExample||storageWarning||!storedValue)return toast('请先保存或恢复当前项目，再进入项目托管。');
+    if(!(AgentClient.hub||AgentHosting.here(state.selected))||!AgentClient.enabled||view==='agent'||dialog.open)return;
+    if(protectedExample||storageWarning||!storedValue)return toast('请先保存或恢复当前项目，再核对数据位置。');
     const id=state.selected;
     // Use the existing cooperation screen, including its source checks and both confirmations.
     enter();
     queueMicrotask(()=>{
       if(current&&!current.sample&&current.project.id===id&&view==='agent'&&!dialog.open){
-        current.fromHosting=true;
-        handle(current,'coop','hosting');
+        const m=current;
+        m.fromHosting=true;
+        // Subscreens reuse the same open dialog. Wait for the first panel
+        // before observing its close, so a preceding settings dialog cannot
+        // trigger the studio attachment while a migration is being reviewed.
+        const resume=()=>{
+          if(dialog.open&&current===m)return;
+          dialog.removeEventListener('close',resume);
+          if(current!==m||view!=='agent')return;
+          m.fromHosting=false;m.loadingTeam=true;
+          pull(m);
+        };
+        Promise.resolve(handle(m,'coop','hosting')).then(()=>{
+          if(current!==m)return;
+          if(dialog.open)dialog.addEventListener('close',resume);
+          else resume();
+        });
       }
     });
   }
@@ -60,20 +75,19 @@ const AgentSpace=(()=>{
     const layout=layouts.includes(saved.layout)?saved.layout:'chat';
     const projectTasks=project.tasks;
     const channel=[...roster.map(r=>r.id),'team'].includes(saved.channel)?saved.channel:'alpha';
-    const parentIds=new Set(projectTasks.map(t=>t.parent).filter(Boolean));
-    const selected=saved.selected??projectTasks.find(t=>t.status==='todo' && !parentIds.has(t.id))?.id??projectTasks[0]?.id??'';
+    const selected=projectTasks.some(t=>t.id===saved.selected)?saved.selected:'';
     const phase=sample?AgentDemo.phase:projectTasks.some(t=>t.phase===saved.phase)?saved.phase:'';
     const latest=new Map(sample?AgentDemo.demoRuns.map(r=>[r.taskId,r]):[]);
-    const panel=['list','member','history','closed','detail'].includes(saved.panel)?saved.panel:layout==='chat'?'list':'closed';
+    const panel=['list','member','history','closed','detail'].includes(saved.panel)?saved.panel:sample&&layout==='chat'?'list':'closed';
     return {key,scope,sample,project,roster,layout,channel,phase,selected,latest,notice,runId:saved.runId||'',
       lead:'alpha',custom:false,savedChannel:sample?null:saved.channel,
       member:saved.member||'alpha',people:window.innerWidth>=1060,forcePanel:panel==='detail'||panel==='member',
-      busy:false,issue:'',health:null,records:[],active:[],events:[],control:'open',detail:null,panel,messages:[],
+      busy:false,loadingTeam:!sample&&!!storedValue&&!storageWarning&&!protectedExample,issue:'',health:null,records:[],active:[],events:[],control:'open',detail:null,panel,messages:[],
       drafts:saved.drafts||{},notes:saved.notes||{},previewDrafts:saved.previewDrafts||{},localMessages:saved.localMessages||[],
       topics:[],linked:saved.linked||{},retry:saved.retry||{},impact:!!saved.impact,historyLimit:30,eventLimit:30,serial:0,composition:false};
   }
-  function model(m){
-    m.project=m.sample?AgentDemo.project:currentProject();
+  function model(m,project){
+    m.project=m.sample?AgentDemo.project:project||currentProject();
     m.tasks=new Map(m.project.tasks.map(t=>[t.id,t]));
     m.parents=new Set(m.project.tasks.map(t=>t.parent).filter(Boolean));
     m.rows=m.project.tasks.filter(t=>!m.phase||t.phase===m.phase);
@@ -83,25 +97,26 @@ const AgentSpace=(()=>{
     }
     return m;
   }
-  function paint(m=current,force=false){
+  function paint(m=current,force=false,project){
     if(!m || current!==m || view!=='agent')return;
     if(m.composition && !force)return;
     const box=document.getElementById('ag-root');
     if(!box)return;
-    const html=views.render(model(m));
+    const html=views.render(model(m,project));
     remember(m);
     if(!force && html===m.previousHTML)return;
     m.previousHTML=html;
     const oldFocus=box.contains(document.activeElement)?document.activeElement:null;
+    const selection=oldFocus?.matches('textarea')?[oldFocus.selectionStart,oldFocus.selectionEnd,oldFocus.selectionDirection]:null;
     const selector=oldFocus?.matches('textarea')?(oldFocus.name?'textarea[name="'+CSS.escape(oldFocus.name)+'"]':'[data-ag-note]'):
       oldFocus?.dataset.ag?'[data-ag="'+CSS.escape(oldFocus.dataset.ag)+'"]'+(oldFocus.dataset.id?'[data-id="'+CSS.escape(oldFocus.dataset.id)+'"]':''):'';
-    const positions=new Map([...box.querySelectorAll('.ag-scroll,.ag-columns')].map(n=>[n.className,[n.scrollLeft,n.scrollTop]]));
+    const positions=new Map([...box.querySelectorAll('.ag-scroll')].map(n=>[n.className,[n.scrollLeft,n.scrollTop]]));
     const opened=[...box.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent);
-    box.innerHTML=html;hydrate(box);
+    box.innerHTML=html;hydrate(box);StudioUI.mount(box);
     const drawer=window.innerWidth<1060 && (m.people&&m.layout==='chat'||m.forcePanel&&m.panel!=='closed');
-    for(const el of box.querySelectorAll('.ag-chat,.ag-board,.ag-org'))el.inert=!!drawer;
+    for(const el of box.querySelectorAll('.ag-chat,.ag-org'))el.inert=!!drawer;
     for(const d of box.querySelectorAll('details'))if(opened.includes(d.querySelector('summary')?.textContent))d.open=true;
-    for(const region of box.querySelectorAll('.ag-scroll,.ag-columns')){
+    for(const region of box.querySelectorAll('.ag-scroll')){
       const pos=positions.get(region.className);if(pos)region.scrollTo(...pos);
     }
     if(m.toBottom){
@@ -111,18 +126,19 @@ const AgentSpace=(()=>{
     if(selector){
       const el=box.querySelector(selector);
       el?.focus({preventScroll:true});
-      if(el?.setSelectionRange)el.setSelectionRange(oldFocus.selectionStart,oldFocus.selectionEnd);
+      if(selection&&el?.setSelectionRange)el.setSelectionRange(...selection);
       if(drawer && !el?.matches(':focus'))box.querySelector('.ag-people button,.ag-side button')?.focus({preventScroll:true});
     }
   }
   function schedule(m){
     if(current!==m || m.sample)return;
     clearTimeout(timer);
-    timer=setTimeout(()=>pull(m),m.issue||!m.scope?6500:m.active.length?750:3500);
+    const active=m.active.length||m.crew?.jobs?.some(x=>['running','queued','stopping'].includes(x.state));
+    timer=setTimeout(()=>pull(m),m.issue||!m.scope?6500:active?850:3500);
   }
   async function pull(m=current){
     if(!m||m!==current||view!=='agent'||m.sample)return;
-    if(m.busy || m.loading){schedule(m);return;}
+    if(m.busy || m.loading){m.rerun=true;schedule(m);return;}
     const serial=++m.serial;
     m.loading=true;
     const valid=()=>current===m && serial===m.serial && view==='agent';
@@ -131,9 +147,24 @@ const AgentSpace=(()=>{
       if(!valid())return;
       m.health=h;m.issue='';m.expired=false;
       if(!h.ready)return;
-      const scope=flow.scope(m.project.id);
+      let scope=flow.scope(m.project.id);
+      if(!scope&&storedValue&&!storageWarning&&!protectedExample&&!pendingSync&&ProjectAccess.coordinated()){
+        scope=await flow.ensure(m.project.id);
+        if(!valid())return;
+      }
       if(!scope){m.scope=null;return;}
       m.scope=scope;
+      if(storedValue&&!pendingSync&&!storageWarning&&!protectedExample&&!m.fromHosting&&m.attached!==scope.generation&&typeof ProjectStudio!=='undefined'){
+        m.attached=scope.generation;
+        if(window.GlobalTeam?.initialize&&(!AgentClient.hub||AgentHosting.here(scope.projectId))){
+          try{await window.GlobalTeam.initialize(scope);}
+          catch(e){m.notice='默认团队未启用。请在「团队与资源」核对。'+e.message;}
+          if(!valid()){m.attached=null;return;}
+        }
+        try{await ProjectStudio.attach(m.project,scope);}
+        catch(e){m.notice='项目秘书尚未接入。'+e.message;}
+        if(!valid())return;
+      }
       const key=storageKey(false);
       if(m.key!==key) m.key=key;
       const query=new URLSearchParams(scope);
@@ -146,19 +177,30 @@ const AgentSpace=(()=>{
         if(m.loading||m.busy){m.rerun=true;return;}
         pull(m);
       });
-      const [team,topics,orders,cycle]=await Promise.all([api('/teams/roster?'+query),api('/topics?'+query),api('/orders?'+query),api('/cycles/status?'+query)]);
+      const [team,topics,orders]=await Promise.all([
+        api('/teams/roster?'+query),api('/topics?'+query),api('/orders?'+query),
+        window.Crew&&!m.fromHosting?window.Crew.pull(m,()=>paint(m)):null
+      ]);
       if(!valid())return;
-      m.topics=topics.items;m.cooperation=orders;m.cycle=cycle;
+      m.topics=topics.items;m.cooperation=orders;
       // Merely opening hosting from the overview must not forward a personal task snapshot.
       if(!m.fromHosting&&orders.orders.some(o=>o.state==='waiting'&&o.reason.includes('前置快照')))
         AgentQueue.refreshPrerequisites(scope,orders,m.project).catch(()=>{});
-      AgentTeam.apply(m,team);
+      if(m.loadingTeam&&!m.savedChannel&&team.enabled)m.savedChannel=team.lead;
+      AgentTeam.apply(m,team);m.loadingTeam=false;
       const channel=m.channel;
-      const [list,messages]=await Promise.all([
+      const archiveKey=scope.generation+':'+team.revision;
+      const refreshArchives=!m.fromHosting&&m.archiveKey!==archiveKey;
+      const [list,messages,archives]=await Promise.all([
         api('/runs?'+query+'&limit='+m.historyLimit),
-        api('/messages?'+query+'&channel='+encodeURIComponent(channel)+'&limit=100')
+        api('/messages?'+query+'&channel='+encodeURIComponent(channel)+'&limit=100'),
+        refreshArchives?api('/messages?'+query+'&archive=direct').catch(()=>null):null
       ]);
       if(!valid() || !list)return;
+      if(refreshArchives){
+        m.pastPeers=archives?.items?.filter(x=>x.name&&x.count>0)||[];
+        if(archives)m.archiveKey=archiveKey;
+      }
       while(messages.more && messages.items.length<500){
         const next=await api('/messages?'+query+'&channel='+encodeURIComponent(channel)+'&limit=100&after='+messages.after);
         messages.items.push(...next.items);messages.after=next.after;messages.more=next.more;
@@ -171,7 +213,13 @@ const AgentSpace=(()=>{
       if(!paged || !m.runAfter){m.moreRuns=list.more;m.runAfter=list.after;}
       m.active=list.active;
       m.latest=new Map(list.latest.map(r=>[r.taskId,r]));
-      if(channel===m.channel)m.messages=messages.items;
+      if(channel===m.channel){
+        if(m.messages.at(-1)?.id!==messages.items.at(-1)?.id){
+          const feed=document.querySelector('#ag-root .ag-log');
+          if(!feed||feed.scrollHeight-feed.clientHeight-feed.scrollTop<56)m.toBottom=true;
+        }
+        m.messages=messages.items;
+      }
       if(m.panel==='detail'){
         const id=m.runId||m.latest.get(m.selected)?.id;
         if(id){
@@ -186,7 +234,7 @@ const AgentSpace=(()=>{
       if(valid()){m.issue=error.message;m.expired=error.code==='RELOAD';}
     }finally{
       m.loading=false;
-      if(valid())paint(m);
+      if(valid()){m.loadingTeam=false;paint(m);}
       schedule(m);
       if(m.rerun&&current===m&&!m.busy){m.rerun=false;clearTimeout(timer);timer=setTimeout(()=>pull(m),120);}
     }
@@ -207,7 +255,30 @@ const AgentSpace=(()=>{
     }
     paint(m,true);
     const id=pendingTask;pendingTask=null;
-    if(!m.sample)pull(m).then(()=>{if(id && m===current && !dialog.open)showPreview(m,id);}).catch(err=>showError(m,err));
+    if(!m.sample)pull(m).then(()=>{if(id&&m===current&&!dialog.open)return delegateTask(m,id);}).catch(err=>showError(m,err));
+  }
+  async function delegateTask(m,id){
+    const flags=m.health?.capabilities;
+    if(!window.Crew||!m.custom||!m.scope||m.issue||flags?.simulate||!(flags?.real||AgentClient.hub)||
+      AgentClient.hub&&!AgentHosting.here(m.project.id))return showPreview(m,id);
+    // Only a studio team receives a draft. The old dispatcher still handles
+    // standalone CLI authorizations and rehearsal runs.
+    const team=await api('/teams?'+new URLSearchParams(m.scope));
+    if(current!==m||dialog.open||m.selected!==id||view!=='agent'||state.selected!==m.project.id)return;
+    if(!team.enabled||!team.versions.at(-1)?.action?.startsWith('studio.'))return showPreview(m,id);
+    if(team.revision!==m.teamRevision||team.lead!==m.lead)throw Error('团队已变化，请重新选择任务。');
+    const preview=flow.preview(id),task=preview.context.task;
+    if(m.channel!==m.lead)m.messages=[];
+    Object.assign(m,{channel:m.lead,savedChannel:null,layout:'chat',people:window.innerWidth>=1060,
+      panel:'closed',forcePanel:false,toBottom:true,impact:false});
+    if(m.drafts[m.lead]?.trim()||m.linked[m.lead]||m.retry[m.lead]){
+      m.notice='已引用任务并保留原草稿，请核对后发送。';
+    }else{
+      const discuss=preview.blocks.length||m.control!=='open'||m.cooperation?.global==='stopped';
+      m.drafts[m.lead]=(discuss?'先讨论：请核对任务':'开始执行：请处理任务')+'「'+task.title+'」。';
+      if(discuss)m.notice=preview.blocks.join('。')||'当前已停派，可先讨论这项任务。';
+    }
+    paint(m,true);document.querySelector('#ag-compose textarea')?.focus();pull(m);
   }
   function landing(){
     document.body.classList.add('agent-open');
@@ -243,7 +314,7 @@ const AgentSpace=(()=>{
   function showOptions(m,id,preview,warning){
     const real=m.health?.capabilities?.real&&!m.issue,hub=m.health?.hub;
     const next=real?'本机执行已启用。先核对项目许可、成员和可读写的文件，再预览发送内容。':
-      hub?'请在「协作」的「设备管理」中确认设备在线、项目范围与派发权限。':
+      hub?'在「团队与资源」核对执行节点和角色，再从会话说明本次目标。':
       '使用真实模型前，请按「开始使用.md」准备本机执行许可，启动时通过 --execution 加载。';
     const enabled=real&&!!storedValue&&!storageWarning;
     modal('委派预览','<div id="ag-dispatch" class="ag-form"><div class="dialog-body">'+warning+
@@ -386,18 +457,22 @@ const AgentSpace=(()=>{
       case 'layout':
         if(!layouts.includes(id))return;
         m.layout=id;m.people=window.innerWidth>=1060;
-        if(m.panel==='member' && id!=='org')m.panel=m.selected?'detail':'list';
+        if(m.panel==='member' && id!=='org')m.panel=m.selected?'detail':'closed';
         if(id!=='chat' && m.panel==='list')m.panel='closed';
-        if(id==='chat' && m.panel==='closed'){m.panel='list';m.forcePanel=false;}
+        if(m.panel==='closed')m.forcePanel=false;
         break;
       case 'reset-read':m.resetRead=true;paint(m);return;
       case 'team':
-        if(!m.sample)return perform(m,()=>AgentTeam.open(m,id,work=>perform(m,work)));
+        if(!m.sample)return perform(m,async()=>{
+          if(!m.scope&&storedValue&&!storageWarning&&!protectedExample&&!pendingSync)m.scope=await flow.ensure(m.project.id);
+          if(current!==m)return;
+          if(window.GlobalTeam)return window.GlobalTeam.open(m,id);
+          return AgentTeam.open(m,id,work=>perform(m,work));
+        });
         return;
       case 'coop':case 'ask':case 'attachment':case 'change':case 'nodeJob':case 'breakdownAsk':case 'breakdownNew':
         if(m.sample)return;
-        return perform(m,()=>AgentCollab.open(m,action==='coop'?id:action,action==='coop'?'':id,
-          {valid:()=>current===m&&view==='agent',paint:()=>paint(m,true),go:(a,k)=>handle(m,a,k),perform:fn=>perform(m,fn)}));
+        return openPanel(action==='coop'?id:action,action==='coop'?'':id);
       case 'quote':
         if(m.sample)return;
         m.linked[m.channel]={...m.linked[m.channel],ref:id};paint(m,true);
@@ -419,7 +494,7 @@ const AgentSpace=(()=>{
         m.savedChannel=null;
         m.channel=id;m.layout='chat';m.people=window.innerWidth>=1060;m.toBottom=true;
         m.messages=[];m.serial++;
-        if(m.panel==='member'||m.panel==='closed')m.panel=m.selected?'detail':'list';
+        if(m.panel==='member'){m.panel='closed';m.forcePanel=false;}
         if(window.innerWidth<1060)m.forcePanel=false;
         break;
       case 'member':
@@ -429,7 +504,7 @@ const AgentSpace=(()=>{
         if(m.people && window.innerWidth<1060)m.forcePanel=false;
         break;
       case 'unpin':
-        m.selected='';m.runId='';m.detail=null;m.panel='list';m.forcePanel=false;break;
+        m.selected='';m.runId='';m.detail=null;m.panel=m.panel==='closed'?'closed':'list';m.forcePanel=false;break;
       case 'tasks':
         m.panel='list';m.forcePanel=true;if(window.innerWidth<1060)m.people=false;break;
       case 'history':
@@ -492,6 +567,12 @@ const AgentSpace=(()=>{
     paint(m);
     if(!m.sample)pull(m);
   }
+  window.addEventListener('jiepai-team-changed',e=>{
+    const m=current,scope=e.detail?.scope;
+    if(!m||m.sample||scope&&scope.projectId!==m.project.id)return;
+    if(m.busy||m.loading)m.rerun=true;
+    else pull(m);
+  });
   document.addEventListener('click',e=>{
     const el=e.target.closest('[data-ag]');
     if(!el || !current || !el.closest('#ag-root'))return;
@@ -525,9 +606,16 @@ const AgentSpace=(()=>{
   });
   document.addEventListener('keydown',e=>{
     if(!current || e.defaultPrevented || e.isComposing || dialog.open || document.getElementById('section-help').open)return;
+    const peer=e.target.closest('.ag-peers [data-ag="talk"]');
+    if(peer&&['ArrowUp','ArrowDown','Home','End'].includes(e.key)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+      const items=[...peer.closest('.ag-peers').querySelectorAll('[data-ag="talk"]')];
+      const offset=e.key==='ArrowDown'?1:-1;
+      const next=e.key==='Home'?0:e.key==='End'?items.length-1:(items.indexOf(peer)+offset+items.length)%items.length;
+      e.preventDefault();items[next].focus();return;
+    }
     if(e.key==='Escape'){
       if(current.forcePanel)handle(current,'hide-detail');
-      else if(window.innerWidth<1060 && current.people)handle(current,'members');
+      else if(window.innerWidth<1060 && current.people){handle(current,'members');document.querySelector('.ag-chat [data-ag=members]')?.focus();}
     }
     if(e.key==='Enter' && (e.ctrlKey||e.metaKey) && e.target.closest('#ag-compose')){
       e.preventDefault();e.target.form.requestSubmit();
@@ -545,5 +633,25 @@ const AgentSpace=(()=>{
     if(!AgentClient.enabled)return '';
     return button('交给 Agent','delegate','agent','ghost ag-delegate','data-id="'+esc(task.id)+'" aria-label="交给 Agent · '+esc(task.title)+'"');
   }
-  return Object.freeze({landing,enter,capture,detach,link,openHosting,isReplay:()=>!!current?.sample});
+  // Deep links (e.g. open a retained historical receipt from a task) use
+  // the same project, source and authorization checks as interactive clicks.
+  function openPanel(screen,key=''){
+    const m=current;
+    if(!m||m.sample||view!=='agent'||!screen||m.busy)return;
+    return perform(m,()=>AgentCollab.open(m,screen,key,{
+      valid:()=>current===m&&view==='agent',paint:()=>paint(m,true),go:(a,k)=>handle(m,a,k),perform:fn=>perform(m,fn)
+    }));
+  }
+  function updated(project){
+    const m=current;
+    if(!project||!m||m.sample||m.project.id!==project.id||view!=='agent')return;
+    m.project=project;
+    if(m.selected&&!project.tasks.some(t=>t.id===m.selected)){
+      m.selected='';m.runId='';m.detail=null;
+      if(m.panel==='detail')m.panel='list';
+    }
+    if(m.phase&&!project.tasks.some(t=>t.phase===m.phase))m.phase='';
+    paint(m,false,project);
+  }
+  return Object.freeze({landing,enter,capture,detach,link,openHosting,openPanel,updated,isReplay:()=>!!current?.sample});
 })();

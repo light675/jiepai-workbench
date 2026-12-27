@@ -94,7 +94,7 @@ test('角色选模 · 模拟远端目录、计费、权限确认、取消、复�
   await consent.check();await apply.click();
   await member(2);await field('kind').selectOption('auditor');
   await list.selectOption('opencode/big-pickle');assert.equal(await billing.count(),0);assert.equal(await apply.isDisabled(),true);
-  assert.match(await p.locator('#at-role-grants').innerText(),/仅允许 OpenCode 模型请求/);
+  assert.match(await p.locator('#at-role-grants').innerText(),/成员补充仅允许模型请求，共享节点补充仅允许模型请求/);
   assert.equal(await p.locator('[data-field=grants][value=network]').count(),0);
   await consent.check();assert.equal(await apply.isEnabled(),true);
   await field('kind').selectOption('engineer');assert.equal(await model.inputValue(),'');

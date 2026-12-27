@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs');
+const {legacyProject}=require('../../qa/ui-agent.cjs');
 const {lab,click,nav,closed,ready,read,preview,submit}=require('../../qa/ui-agent.cjs');
 const {until}=require('../../qa/lab.cjs');
 function setup(p){
@@ -8,14 +9,14 @@ function setup(p){
   const action=(op,key)=>form.locator('[data-team='+op+']'+(key?'[data-key="'+key+'"]':'')).first().click();
   const field=k=>form.locator('[data-field='+k+']');
   const tab=key=>action('tab',key);
-  const open=async id=>{await click(p,'team',id);await form.waitFor();};
+  const open=async id=>{await require('../../qa/ui-agent.cjs').openLegacyTeam(p,id);};
   const save=async()=>{await form.locator('[type=submit]').click();await closed(p);};
   const team=()=>p.evaluate(()=>AgentClient.request('/teams?'+new URLSearchParams(AgentWorkflow.scope())));
   return {open,save,tab,action,team,field,form};
 }
 test('V3-01 · Edge 从空配置建立三人两种职责共用同一模型，预览权限、模拟检查、委派与个人工作区隔离',async t=>{
   const {tab:newTab}=await lab(t,{manualClock:true});
-  const p=await newTab('agent',ready()),before=await read(p);
+  const p=await legacyProject(newTab,ready()),before=await read(p);
   const {open,save,tab,action,team,field,form}=setup(p);
   await open();await tab('accounts');await action('add');
   await field('provider').fill('本地');await field('alias').fill('工作组');
@@ -52,7 +53,7 @@ test('V3-01 · Edge 从空配置建立三人两种职责共用同一模型，预
   assert.deepEqual(await read(p),before);
 });
 test('V3-03 · Edge 拖动调整汇报关系，反向拖动拒绝成环，切换模型刷新后仍有私聊与草稿',async t=>{
-  const {tab}=await lab(t);const p=await tab('agent',ready());
+  const {tab}=await lab(t);const p=await legacyProject(tab,ready());
   const {config}=require('../../qa/team.cjs').trio();
   await p.evaluate(async config=>AgentClient.request('/teams',{...await AgentWorkflow.ensure('p'),expectedRevision:0,action:'save',config}),config);
   await p.reload();
@@ -83,7 +84,7 @@ test('V3-03 · Edge 拖动调整汇报关系，反向拖动拒绝成环，切换
 });
 test('V3-04 · Edge 预设、临时成员、停用回退、历史还原、接管和窄屏夜间操作',async t=>{
   const {tab}=await lab(t,{}, {viewport:{width:560,height:720}});
-  const p=await tab('agent',ready()),before=await read(p);
+  const p=await legacyProject(tab,ready()),before=await read(p);
   await p.evaluate(()=>{appearance.mode='dark';applyAppearance();});
   const {open,save,form,action,team,field,tab:section}=setup(p);
   await open();await form.locator('#at-template').selectOption('contest');await action('preset');
@@ -101,7 +102,7 @@ test('V3-04 · Edge 预设、临时成员、停用回退、历史还原、接管
 });
 test('V3-04 · Edge 已过期的另一窗口不能覆盖当前成员资料',async t=>{
   const {tab}=await lab(t);
-  const p=await tab('agent',ready()),a=setup(p);
+  const p=await legacyProject(tab,ready()),a=setup(p);
   await a.open();await a.save();
   const q=await tab('agent'),b=setup(q);
   await a.open();await b.open();

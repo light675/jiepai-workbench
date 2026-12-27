@@ -35,6 +35,9 @@ function route(req) {
   if(/^\/(?:messages|topics|orders|queue|meetings|seats|attachments|bulletins|directives|calls|stream-ticket|controls\/(?:project|all))(?:\/|$)/.test(path))
     return require('./cooperation.cjs').cooperate(req,path);
   require('./actors.cjs').owner(actor);
+  if(/^\/global-team(?:\/|$)/.test(path))return require('./global-team.cjs').route(req,path);
+  if(/^\/studio(?:\/|$)/.test(path))return require('./studio.cjs').route(req,path);
+  if(/^\/crew(?:\/|$)/.test(path)&&store.crew)return store.crew.route(req,path);
   if(path==='/execution/revoke'&&method==='POST'){
     const result=req.local.route(req,path);req.calls.stopChannel(scope(actor,req.body));return result;
   }
@@ -53,6 +56,7 @@ function route(req) {
     if(path==='/controls'){
       const result=control(req);
       req.local.control(scope(actor,req.body),result.mode);
+      store.crew?.control(scope(actor,req.body),result.mode);
       store.remoteJobs?.control(scope(actor,req.body),result.mode);
       if(result.mode==='stopped')store.terminals?.stopAgents(scope(actor,req.body));
       if(result.mode==='stopped')req.calls.stopChannel(scope(actor,req.body));

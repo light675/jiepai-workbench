@@ -139,7 +139,7 @@ async function rehearse(exe,model,out){
     const evidence=gate.gates.find(g=>g.id===gate.activeGate).report.details[0];
     assert.equal(evidence.rule.rechecked,true);assert.equal(evidence.rule.id,s.inspection.id);
     assert.equal(evidence.approval,s.inspection.approval);
-    await p.locator('#ag-coop .co-nav [data-tab=cycles]').click();await screen(p,'cycles');
+    await require('./ui-agent.cjs').openPanel(p,'cycles');
     const updated=await p.locator('#ag-coop').innerText();
     assert.ok(updated.includes('Git 已合并')&&!updated.includes('自动合并已停用'));
     assert.ok(updated.includes('中断后已核对实际交付')&&updated.includes('规则判定'));

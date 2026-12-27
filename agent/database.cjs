@@ -6,7 +6,7 @@ const {randomUUID,createHash} = require('node:crypto');
 
 const APP_ID = 0x4a505254; // JPRT
 const root = fs.realpathSync(path.join(__dirname,'..'));
-const migrations = ['001-runtime.sql','002-simulation.sql','003-teams.sql','004-execution.sql','005-cooperation.sql','006-memory.sql','007-engineering.sql','008-hosted.sql','009-nodes.sql','010-automation.sql'];
+const migrations = ['001-runtime.sql','002-simulation.sql','003-teams.sql','004-execution.sql','005-cooperation.sql','006-memory.sql','007-engineering.sql','008-hosted.sql','009-nodes.sql','010-automation.sql','011-studio.sql'];
 const hash = data=>createHash('sha256').update(data).digest('hex');
 const defaultDir = () => process.env.JIEPAI_DATA_DIR || path.join(process.env.LOCALAPPDATA || os.homedir(), 'Jiepai','runtime');
 const failure = code => Object.assign(Error(code), {runtimeCode:code});
@@ -47,7 +47,10 @@ function transaction(db,operation) {
 function schema(db) {
   return JSON.stringify(db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all());
 }
-function migrationSQL(name) { return fs.readFileSync(path.join(__dirname,'migrations',name),'utf8'); }
+function migrationSQL(name) {
+  const read=file=>fs.readFileSync(path.join(__dirname,'migrations',file),'utf8');
+  return read(name)+(name==='011-studio.sql'?'\n'+read('011-crew.sql'):'');
+}
 function check(db,list=migrations,allowNew=false) {
   db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;');
   const version=db.prepare('PRAGMA user_version').get().user_version;

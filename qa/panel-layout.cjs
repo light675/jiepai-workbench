@@ -13,12 +13,13 @@ async function main(){
     const p=await tab('agent',w);
     const issues=[],sizes=[[1440,900],[1280,720],[1024,630],[760,540],[640,560],[375,670],[320,568]];
     let checks=0,screens=0;
-    await panel(p,'queue');
-    const ids=await p.locator('.co-nav [data-tab]').evaluateAll(els=>els.map(el=>el.dataset.tab));
+    const ids=['queue','breakdowns','plan','directives','hosting','cycles','rules','notifications','supervision',
+      'topics','meetings','bulletins','calls','sources','engineering','versions','shapes','knowledge','context','handover',
+      'capacity','nodes','access'];
     assert.equal(new Set(ids).size,23);
     for(const name of ids){
       await p.setViewportSize({width:1440,height:900});
-      if(name!=='queue')await p.locator('.co-nav [data-tab="'+name+'"]').click();
+      await panel(p,name);
       await screen(p,name);
       for(const [width,height] of sizes){
         await p.setViewportSize({width,height});
@@ -33,13 +34,9 @@ async function main(){
               if(!el.getClientRects().length)continue;
               verify(el.scrollWidth-el.clientWidth<=2,[el.className||el.id,el.scrollWidth-el.clientWidth]);
             }
-            const rect=el=>el.getBoundingClientRect(),body=one('.co-body'),rail=one('.co-links');
-            const active=one('.co-nav button[aria-pressed=true]');
-            verify(!!active,'no active panel');
-            if(active){
-              const a=rect(active),b=rect(rail);
-              verify(a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1,'active outside rail');
-            }
+            const rect=el=>el.getBoundingClientRect(),body=one('.co-body');
+            verify(!one('.co-nav'),'obsolete rail');
+            verify(!!one('#ag-coop[data-screen]'),'missing current panel');
             verify(rect(body).height>=90,['short body',rect(body).height]);
             verify(!!one('.co-heading .help-button'),'help missing');
             for(const el of document.querySelectorAll('.co-main button,.co-main input,.co-main select,.co-main textarea')){

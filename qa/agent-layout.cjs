@@ -17,8 +17,8 @@ async function layout(){
     const scan=async key=>{
       const result=await p.evaluate(async()=>{
         await new Promise(requestAnimationFrame);
-        const all=['.ag-bar','.ag-ribbon','.ag-app','.ag-chat','.ag-compose-wrap','.ag-task-list','.ag-events','.ag-people',
-          '.ag-org','.ag-side .ag-details','.ag-board','.ag-body','.ag-sender','.ag-overview','.ag-assignee','.ag-layouts','.ag-subhead',
+        const all=['.ag-bar','.studio-links','.ag-app','.ag-chat','.ag-compose-wrap','.ag-task-list','.ag-events','.ag-people',
+          '.ag-org','.ag-side .ag-details','.studio-tree','.ag-body','.ag-sender','.studio-monitor-header','.studio-node','.studio-shortcuts','.ag-assignee','.ag-layouts','.ag-subhead',
           '.ag-title','.ag-controls','.ag-sim','.ag-welcome','.ag-post','.ag-detail-title','.ag-context'];
         const issues=[];let checks=0;
         for(const e of document.querySelectorAll(all.join(','))){
@@ -26,7 +26,7 @@ async function layout(){
           checks++;
           if(e.scrollWidth-e.clientWidth>2)issues.push([e.className,e.scrollWidth-e.clientWidth]);
         }
-        for(const el of document.querySelectorAll('.ag-bar button,.ag-ribbon button')){
+        for(const el of document.querySelectorAll('.ag-bar button,.studio-links button')){
           if(!el.getClientRects().length)continue;
           checks++;
           const r=el.getBoundingClientRect();
@@ -45,7 +45,7 @@ async function layout(){
         await p.setViewportSize({width,height:width<800?650:width<=1024?690:850});
         for(const sampleMode of [false,true]){
           if(sampleMode)await click(p,'sample');
-          for(const view of ['chat','board','org']){
+          for(const view of ['chat','org']){
             await click(p,'layout',view);
             if(await p.locator('.ag-side:visible').count())await click(p,'hide-detail');
             await scan([color,width,sampleMode,view,'main']);

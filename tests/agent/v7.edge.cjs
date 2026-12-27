@@ -1,6 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
+const {legacyProject}=require('../../qa/ui-agent.cjs');
 const {lab,click,closed,read,approve,task}=require('../../qa/ui-agent.cjs');
 const {fixture,asset,drawing,codeName,makeCode,git}=require('../../qa/engineering.cjs');
 const {transfer}=require('../../qa/coop.cjs');
@@ -15,10 +16,10 @@ async function screen(p,name){
     throw Error('页面未打开 '+name+' '+txt.slice(-430).replace(/[a-f0-9]{40,}/g,'[摘要]'));
   }
 }
-const open=async(p,name)=>{await form(p).locator('[data-tab="'+name+'"]').first().click();await screen(p,name);};
+const open=require('../../qa/ui-agent.cjs').openPanel;
 const submit=async(p,name)=>{await form(p).locator('[type=submit]').click();if(name)await screen(p,name);};
 async function ready(t,kind='snapshot',config){
-  const f=fixture(t,{kind}),app=await lab(t,{manualClock:true,env:f.env},config),p=await app.tab('agent',transfer());
+  const f=fixture(t,{kind}),app=await lab(t,{manualClock:true,env:f.env},config),p=await legacyProject(app.tab,transfer());
   p.setDefaultTimeout(12000);
   const before=await read(p);
   await click(p,'coop','queue');await screen(p,'queue');await co(p,'plan');await screen(p,'plan');
@@ -72,7 +73,7 @@ async function pass(p,code=false){
 }
 async function undo(p){
   await open(p,'versions');await co(p,'stable');await screen(p,'stable');
-  await co(p,'base');await form(p).locator('h2',{hasText:'核对恢复范围'}).waitFor();
+  await co(p,'base');await p.locator('#dialog-title',{hasText:'核对恢复范围'}).waitFor();
   await field(p,'reason').fill('示例回退');await field(p,'confirm').check();await submit(p);
   await co(p,'business');await screen(p,'business');
 }

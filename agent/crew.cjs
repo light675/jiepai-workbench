@@ -1,0 +1,559 @@
+'use strict';
+const {randomUUID}=require('node:crypto'),fs=require('node:fs'),path=require('node:path');
+const {ensure,reject,choice,object,string}=require('./contracts.cts');
+const {hash}=require('./database.cjs');
+const {stable}=require('../dist/project-access.js');
+const {owner,role,project}=require('./actors.cjs');
+const {controlMode,names}=require('./records.cjs');
+const {push}=require('./stream.cjs');
+const T=require('./teams.cjs'),Chat=require('./conversations.cjs'),Brain=require('./crew-brain.cjs');
+const Peer=require('./crew-peer.cjs'),CLI=require('./cli.cjs');
+const Checks=require('./crew-check.cjs');
+const {safeText}=require('./workbox.cjs');
+const terminal=new Set(['failed','interrupted','stopped','done']);
+const chooseScope=fields=>Object.fromEntries(names.map(k=>[k,fields[k]]));
+const waitMs=300000;
+const readable=(e, fallback='本轮未得到可用回复。')=>e?.expose&&typeof e.message==='string'?e.message.slice(0,300):CLI.messages[e?.reason]||fallback;
+const transient=(e,msg)=>Object.assign(Error(msg),{expose:true,reason:e});
+function create({store,local,calls,flags,globalTeam,studio,search=Brain.research}){
+  const {db}=store;
+  const gt=()=>globalTeam||require('./global-team.cjs');
+  const panel=()=>studio||require('./studio.cjs');
+  const write=fn=>db.isTransaction?fn():store.write(fn);
+  const now=()=>Date.now(),active=new Map(),wake=new Map();
+  const peer=store.network?Peer.hub(store.network):null;
+  let closed=false,lastPulse=0,lastReport=0;
+  const find=id=>db.prepare('SELECT * FROM crew_jobs WHERE id=?').get(id);
+  const projectFor=key=>db.prepare('SELECT * FROM crew_projects WHERE scope=?').get(key);
+  const memberMode=(key,id)=>db.prepare('SELECT mode FROM crew_members WHERE scope=? AND member=?').get(key,id)?.mode||'open';
+  const makeReq=p=>({actor:{owner:p.owner,source:p.source},body:JSON.parse(p.identity),store,local,calls,flags,method:'POST'});
+  const mode=key=>{
+    const p=projectFor(key);
+    if(p&&db.prepare("SELECT 1 FROM project_guards WHERE owner=? AND source=? AND mode='stopped'").get(p.owner,p.source))return 'stopped';
+    return controlMode(db,key);
+  };
+  const touch=(key,id,state)=>push(db,key,'crew',id,{state});
+  const receipt=(key,id)=>!!db.prepare('INSERT OR IGNORE INTO crew_receipts(scope,id,at) VALUES(?,?,?)').run(key,id,now()).changes;
+  const allowed=(req,key,member)=>gt().chatAllowed(req,key,member)===true;
+  const permits=(j,action)=>gt().allows?.(db,j.scope,j.member,action)!==false;
+  function record(key,event){
+    const out=panel().record(store,key,event);
+    if(out?.ok!==true)reject(409,'PROJECT_CHANGED',out?.reason||'项目尚未连接或已变更，未写入。');
+    return out;
+  }
+  function post(req,key,member,channel,text,taskId='',ref='',purpose='chat'){
+    const msg={...chooseScope(req.body),channel,id:randomUUID(),taskId,impact:false,text:Brain.clean(text)};
+    if(ref)msg.ref=ref;
+    return Chat.send({...req,body:msg},key,{member,purpose}).id;
+  }
+  function transition(job,state,reason='',result=null){
+    if(closed||terminal.has(job.state))return;
+    const at=now();
+    db.prepare("UPDATE crew_jobs SET state=?,reason=?,ended=?,result=COALESCE(?,result),started=CASE WHEN ?='running' THEN ? ELSE started END WHERE id=?")
+      .run(state,reason,terminal.has(state)?at:null,result,state,at,job.id);
+    if(terminal.has(state))wake.delete(job.id);
+    if(job.state!==state||job.reason!==reason)touch(job.scope,job.id,state);
+  }
+  function schedule(key,{root,parent=null,member,channel,message,taskId='',directive='discuss',identity='',depth=0}){
+    const p=projectFor(key),id=randomUUID();
+    if(!p||depth>6||mode(key)==='stopped'||memberMode(key,member)==='stopped')return null;
+    const fingerprint=hash(stable([member,taskId,identity||message,directive]));
+    if(db.prepare('SELECT COUNT(*) n FROM crew_jobs WHERE scope=? AND root=?').get(key,root).n>=24)return null;
+    const state=mode(key)==='paused'||memberMode(key,member)==='paused'?'paused':'queued';
+    const put=db.prepare('INSERT OR IGNORE INTO crew_jobs(id,scope,root,parent,message,channel,member,task_id,depth,fingerprint,directive,revision,state,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id,key,root,parent,message,channel,member,taskId,depth,fingerprint,directive,p.revision,state,now());
+    if(!put.changes)return null;
+    touch(key,id,state);
+    return id;
+  }
+  function stopJob(job,target,reason){
+    const handle=active.get(job.id);
+    if(handle){
+      handle.target=target;handle.reason=reason;
+      transition(job,'stopping',reason);
+      handle.controller.abort();
+    }else transition(job,target,reason);
+  }
+  function unfinished(key){
+    return db.prepare("SELECT * FROM crew_jobs WHERE scope=? AND state IN ('queued','waiting','running','paused','stopping')").all(key);
+  }
+  function control(key,next,person=''){
+    if(closed||!projectFor(key))return;
+    write(()=>{
+      if(!person&&next==='stopped')db.prepare("UPDATE crew_projects SET directive='discuss',revision=revision+1 WHERE scope=?").run(key);
+      for(const job of unfinished(key)){
+        if(person&&job.member!==person)continue;
+        if(next==='open'){
+          if(mode(key)!=='open'||memberMode(key,job.member)!=='open')continue;
+          if(job.state==='paused')transition(job,'queued','已恢复，等待重新派发。');
+          const h=active.get(job.id);if(h?.target==='paused')h.target='queued';
+        }else if(next==='stopped'||job.state!=='stopping'){
+          stopJob(job,next,next==='paused'?'已暂停。恢复时从最近一轮重新开始。':'用户终止了本轮工作。');
+        }
+      }
+      touch(key,person||'project',next);
+    });
+  }
+  function send(req,key){
+    return write(()=>{
+      const {body,actor}=req;
+      const {id,seq}=Chat.send(req,key);
+      const mark='send/'+id;
+      if(!receipt(key,mark))return {id,seq,duplicate:true};
+      const to=Chat.room(db,key,body.channel,actor,true),targets=Brain.targets(db,key,to,body);
+      if(!targets.length)return {id,seq,scheduled:0,notice:'已记录群消息。点名需要答复的成员即可。'};
+      if(flags.simulate||(!peer&&!flags.real))return {id,seq,scheduled:0,notice:'已记录，当前工作区未启用真实调用。'};
+      const {lead,team}=T.roster(db,key);
+      const prompt=targets.length===1&&targets[0]===lead?
+        Brain.command(body.text.trim().replace(/^@[^\s，,：:]+[\s，,：:]+/u,'')):null;
+      const directive=prompt||'discuss',scope=chooseScope(body),at=now();
+      db.prepare("INSERT OR IGNORE INTO crew_projects(scope,owner,source,identity,directive,revision,next_report,updated) VALUES(?,?,?,?,'discuss',1,?,?)")
+        .run(key,actor.owner,actor.source,stable(scope),at+waitMs,at);
+      const p=projectFor(key);
+      ensure(p.owner===actor.owner&&p.source===actor.source&&p.identity===stable(scope));
+      if(mode(key)==='stopped')return {id,seq,scheduled:0,notice:'项目已终止。请先恢复，再下达新指令。'};
+      const candidates=targets.filter(member=>memberMode(key,member)!=='stopped'&&team.enabled&&allowed(req,key,member));
+      if(!candidates.length)return {id,seq,scheduled:0,notice:'已记录消息。请核对团队、角色模型、全局对话授权或该成员的停止状态。'};
+      if(prompt&&candidates.includes(lead)){
+        db.prepare("UPDATE crew_projects SET directive=?,revision=revision+1,updated=? WHERE scope=?").run(prompt,at,key);
+        for(const job of unfinished(key)){
+          if(job.directive!=='discuss'||job.member===lead)stopJob(job,'stopped','总设计师收到更新的用户指令。');
+        }
+      }
+      let scheduled=0;
+      for(const member of candidates){
+        if(schedule(key,{root:id,member,channel:to.id,message:id,taskId:body.taskId||'',directive}))scheduled++;
+      }
+      const notice=scheduled<targets.length?'部分成员未启用，已交给可用成员。':
+        body.attachments?.length||body.files?.length?'已记录附件，本次自动答复仅使用文字。':
+        mode(key)==='paused'?'已加入暂停队列。':'';
+      return {id,seq,scheduled,notice,directive};
+    });
+  }
+  function list(key){
+    const p=projectFor(key);
+    const members=Object.fromEntries(db.prepare('SELECT member,mode FROM crew_members WHERE scope=?').all(key).map(v=>[v.member,v.mode]));
+    const jobs=db.prepare("SELECT j.id,j.channel,j.member,j.state,j.reason,j.created AS at,j.started AS startedAt,j.ended AS endedAt,j.task_id AS taskId,j.model,j.node,j.result,j.directive,substr(m.body,1,100) AS text FROM crew_jobs j JOIN messages m ON m.scope=j.scope AND m.id=j.message WHERE j.scope=? ORDER BY j.created DESC,j.rowid DESC LIMIT 120")
+      .all(key);
+    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs};
+  }
+  function route(req,part){
+    owner(req.actor);const {key}=project(req);
+    if(req.method==='GET'&&part==='/crew')return list(key);
+    if(req.method==='POST'&&part==='/crew/messages')return send(req,key);
+    if(req.method==='POST'&&part==='/crew/control'){
+      const f=req.body;
+      object(f,[...names,'member','mode']);
+      const who=choice(f.member,T.roster(db,key).ids),next=choice(f.mode,['open','paused','stopped']);
+      write(()=>{
+        db.prepare('INSERT INTO crew_members(scope,member,mode) VALUES(?,?,?) ON CONFLICT(scope,member) DO UPDATE SET mode=excluded.mode')
+           .run(key,who,next);
+        control(key,next,who);
+      });
+      return list(key);
+    }
+    reject(404,'CREW_ROUTE','会话操作不可用。');
+  }
+  function changed(key,event){
+    if(closed)return;
+    write(()=>{
+      let p=projectFor(key);
+      if(!p&&T.studio(db,key)){
+        const at=now();
+        db.prepare("INSERT OR IGNORE INTO crew_projects(scope,owner,source,identity,directive,revision,next_report,updated) SELECT scope,owner,source,identity,'discuss',1,?,? FROM studio_projects WHERE scope=?")
+          .run(at+waitMs,at,key);
+        p=projectFor(key);
+      }
+      if(!p)return;
+      if(!receipt(key,'change/'+string(event.id)))return;
+      const req=makeReq(p),roster=T.roster(db,key);
+      const editAt=db.prepare('SELECT at FROM studio_events WHERE scope=? AND id=?').get(key,event.id)?.at;
+      const secretary=roster.team.config?.members.find(x=>x.kind==='secretary')?.id||(!roster.team.enabled?'echo':null);
+      const where=new Set(event.taskIds||[]),people=new Set([roster.lead]);
+      for(const job of unfinished(key)){
+        if(where.size&&job.task_id&&!where.has(job.task_id))continue;
+        people.add(job.member);
+        if(editAt&&job.created>editAt)continue;
+        stopJob(job,'stopped','个人项目的任务或目标已更新，旧答案不会覆盖修改。');
+      }
+      if(where.size)for(const row of db.prepare("SELECT DISTINCT task_id,member FROM crew_jobs WHERE scope=? AND task_id<>''").all(key))
+        if(where.has(row.task_id)&&roster.ids.includes(row.member))people.add(row.member);
+      if(!secretary||!roster.ids.includes(secretary))return;
+      let summary='请核对最新项目说明。';
+      try{summary=Brain.clean(event.text||summary,4000).slice(0,1200);}catch{/* Omit private paths from the notice. */}
+      const text='项目秘书 · 用户已更新项目。'+summary;
+      for(const person of people){
+        if(person===secretary||!roster.ids.includes(person))continue;
+        const channel=room(key,[secretary,person],'秘书协调 · '+role(db,key,person).name);
+        post(req,key,secretary,channel,text);
+      }
+      post(req,key,secretary,'team',text);
+    });
+  }
+  function room(key,who,title){
+    const ids=[...new Set(who)].sort(),audience=stable(ids),kind=ids.length>2?'discussion':'pair';
+    ensure(ids.length>=2&&ids.every(v=>T.roster(db,key).ids.includes(v)));
+    const label=Brain.clean(title||'成员讨论',100);
+    const old=db.prepare("SELECT id FROM conversation_topics WHERE scope=? AND kind=? AND audience=? AND label=? AND archived_at IS NULL ORDER BY rowid DESC LIMIT 1")
+      .get(key,kind,audience,label);
+    if(old)return old.id;
+    const id=randomUUID();
+    db.prepare("INSERT INTO conversation_topics(id,scope,label,kind,audience,created_at) VALUES(?,?,?,?,?,?)")
+      .run(id,key,label,kind,audience,now());
+    push(db,key,'topic',id,{kind});return id;
+  }
+  function invite(req,j,action,taskId,directive){
+    const key=j.scope,main=T.roster(db,key),text=Brain.clean(action.text,3000);
+    const selected=action.to||[];
+    ensure(Array.isArray(selected)&&selected.length>0&&selected.length<=6,'请指定 1 至 6 位成员。');
+    const names=new Map();
+    for(const id of main.ids){
+      const r=role(db,key,id);
+      for(const ref of [r.name,r.role,r.kind].filter(Boolean))if(!names.has(ref))names.set(ref,id);
+    }
+    const others=[...new Set(selected.map(s=>choice(main.ids.includes(s)?s:names.get(s),main.ids)))];
+    ensure(!others.includes(j.member),'成员不能给自己重复派工。');
+    const fingerprint=hash(stable([j.member,others.slice().sort(),text.replace(/\s/g,''),directive]));
+    if(!receipt(key,'invite/'+hash(stable([j.root,taskId,fingerprint]))))return '相同分工已有消息，不重复发送';
+    const roomId=room(key,[j.member,...others],action.label||[j.member,...others].map(x=>role(db,key,x).name).join('、').slice(0,95));
+    const message=post(req,key,j.member,roomId,text,taskId);
+    const paused=[];
+    for(const target of others){
+      if(!allowed(req,key,target)||!schedule(key,{root:j.root,parent:j.id,member:target,channel:roomId,message,taskId,directive,identity:fingerprint,depth:j.depth+1}))
+        paused.push(role(db,key,target).name);
+    }
+    return paused.length?'已留言，未启动重复、停用或未获准的成员：'+paused.join('、'):'已交给 '+others.map(x=>role(db,key,x).name).join('、');
+  }
+  function actions(req,j,output,sources,candidate){
+    const key=j.scope,m=role(db,key,j.member),lead=T.roster(db,key).lead;
+    const enabled=j.directive==='step'||j.directive==='continuous';
+    const entries=output.actions||[];
+    ensure(Array.isArray(entries)&&entries.length<=4,'模型返回的操作数量不符合要求。');
+    const receipts=[];
+    if(candidate?.staticCheck&&permits(j,'test')){
+      const evidence=[candidate.staticCheck,candidate.fixed].filter(Boolean).join('\n');
+      const text='候选版本 '+candidate.title+' · '+candidate.digest+'\n'+evidence;
+      record(key,{id:candidate.id+'/checks/'+j.id,member:j.member,type:'report',taskId:j.task_id,text});
+      receipts.push(evidence.slice(0,410));
+    }
+    let release=false,logged=false,smoke;
+    for(const [n,a] of entries.entries()){
+      if(!a||typeof a.type!=='string')continue;
+      if(['hire','task','assign','release','windows-test','test','knowledge','search'].includes(a.type)&&!permits(j,a.type)){
+        receipts.push('此角色的工具已关闭，未执行 '+a.type);continue;
+      }
+      if(!enabled&&['assign','task','hire','release','progress','test','windows-test','next','report'].includes(a.type)){
+        receipts.push('本轮未开工，未执行 '+a.type);continue;
+      }
+      const id=j.id+'/'+n;
+      const base={id,member:j.member,type:a.type,taskId:a.taskId||j.task_id};
+      const director=lead===j.member&&m.kind==='director'&&m.grants.includes('coordinate');
+      if(a.type==='ask'){
+        receipts.push(invite(req,j,a,base.taskId,'discuss'));
+      }else if(a.type==='report'&&enabled){
+        const text=Brain.clean(a.text,1000);
+        post(req,key,j.member,'team',text,j.task_id);
+        record(key,{...base,type:'report',text});
+      }else if(a.type==='windows-test'&&enabled&&store.network&&m.kind==='tester'&&m.grants.includes('test')&&j.task_id&&!smoke){
+        object(a,['type','text']);
+        smoke={...base,taskId:j.task_id,text:Brain.clean(a.text,500)};
+      }else if(a.type==='knowledge'&&m.kind==='researcher'){
+        const refs=sources.map(x=>x.title+' '+x.url).join('\n');
+        record(key,{...base,title:Brain.clean(a.title,120),text:Brain.clean(a.text,8000)+(refs?'\n\n检索依据\n'+refs:''),
+          source:sources[0]?.url||'技术研究员提交，来源待确认'});
+        receipts.push('已创建知识库草稿');
+      }else if(a.type==='release'&&enabled&&m.kind==='engineer'&&m.grants.includes('write')){
+        ensure(!release,'每次回复只允许一份独立版本。');
+        const files=Brain.releaseFiles(a.files),text=Brain.clean(a.text||output.summary,4000);
+        record(key,{...base,id:j.id,title:Brain.clean(a.title||'工程交付',120),text,phase:a.phase||'执行',files,source:'crew'});
+        receipts.push('已归档独立候选版本（'+files.length+' 份文件），待测试和核对');
+        release=true;
+      }else if(a.type==='task'&&enabled&&director){
+        const title=Brain.clean(a.title,120),text=Brain.clean(a.text||title,3000);
+        const added=record(key,{...base,taskId:'',title,text,phase:a.phase||'',status:'todo'});
+        receipts.push('秘书已登记「'+title+'」');
+        if(a.to?.length)receipts.push(invite(req,j,{...a,text},added.taskId,'step'));
+      }else if(a.type==='assign'&&enabled&&director){
+        const taskId=string(a.taskId,240);
+        record(key,{...base,type:'progress',taskId,text:'总设计师分工 · '+Brain.clean(a.text,1000)});
+        receipts.push(invite(req,j,a,taskId,'step'));
+      }else if(a.type==='progress'&&enabled&&base.taskId){
+        if(!director&&j.task_id!==base.taskId)continue;
+        record(key,{...base,type:'progress',text:Brain.clean(a.text,1600)});logged=true;
+      }else if(a.type==='hire'&&director&&enabled){
+        const kind=choice(a.kind,['engineer','architect','tester','researcher']);
+        const extra=gt().expand(req,key,j.member,kind);
+        receipts.push('本项目已加入 '+extra.name);
+        if(a.text)receipts.push(invite(req,j,{...a,to:[extra.id]},j.task_id,'step'));
+      }else if(a.type==='next'&&director&&j.directive==='continuous'){
+        const text=Brain.clean(a.text,1000);
+        if(!j.parent||!db.prepare("SELECT 1 FROM crew_jobs WHERE scope=? AND parent=? AND state='done' AND member!=? AND directive='step' LIMIT 1").get(key,j.parent,j.member)||
+            unfinished(key).some(x=>x.root===j.root&&x.id!==j.id)){
+          receipts.push('仍在等待当前阶段的成员结果');continue;
+        }
+        if(!receipt(key,'stage/'+j.revision+'/'+hash(text.replace(/\s/g,'')))){
+          receipts.push('此阶段已安排，不重复启动');continue;
+        }
+        const message=post(req,key,j.member,j.channel,'按已确认方案进入下一阶段 · '+text);
+        // A new confirmed stage gets its own discussion cycle. Old replies cannot trigger it twice.
+        const queued=schedule(key,{root:message,parent:j.id,member:j.member,channel:j.channel,message,
+          directive:'continuous',identity:hash(text),depth:0});
+        if(queued)receipts.push('已按指令继续下一阶段');
+      }
+    }
+    if(j.directive==='review'&&j.member===lead&&!j.parent){
+      const auditor=T.roster(db,key).team.config.members.find(m=>m.kind==='auditor');
+      if(auditor&&!db.prepare('SELECT 1 FROM crew_jobs WHERE scope=? AND parent=? AND member=?').get(key,j.id,auditor.id)){
+        receipts.push(invite(req,j,{to:[auditor.id],text:'请独立审查本次提交，列出已核对的证据、未核实项和主要风险。总设计师意见仅供参考。\n'+
+          Brain.clean(output.summary).slice(0,2000),label:'独立审查'},j.task_id,'review'));
+      }else if(!auditor)receipts.push('当前团队没有独立审核员');
+    }
+    if(enabled&&j.task_id&&!logged&&m.kind!=='director'){
+      record(key,{id:j.id+'/update',member:j.member,type:'progress',taskId:j.task_id,
+        text:m.name+' · '+Brain.clean(output.summary,4000).slice(0,700)});
+    }
+    if(smoke){
+      record(key,smoke);
+      receipts.push('已申请 WindowsSmoke 隔离验证，等待结果');
+    }
+    return receipts;
+  }
+  function summarize(req,j){
+    if(!j.parent||j.depth>5)return;
+    const original=find(j.parent);
+    if(!original||original.scope!==j.scope||original.state!=='done')return;
+    const children=db.prepare('SELECT * FROM crew_jobs WHERE scope=? AND parent=?').all(j.scope,j.parent);
+    if(!children.every(x=>terminal.has(x.state)))return;
+    const key=j.scope,lead=T.roster(db,key).lead;
+    if(original.member!==lead||j.member===lead||!allowed(req,key,lead)||mode(key)!=='open')return;
+    // The director only sees what was sent to an exchange the director participated in.
+    // No direct member-to-user history is copied into another conversation.
+    if(!children.every(x=>Chat.room(db,key,x.channel,{member:lead}).audience.includes(lead)))return;
+    if(!children.some(x=>x.state==='done'))return;
+    schedule(key,{root:j.root,parent:j.parent,member:lead,channel:original.channel,message:original.message,
+      taskId:original.task_id,directive:original.directive,identity:'return/'+original.id,depth:j.depth+1});
+  }
+  function delegated(j){
+    if(!j.parent)return '';
+    const p=find(j.parent);
+    if(!p||p.scope!==j.scope||p.member!==j.member)return '';
+    const rows=db.prepare("SELECT j.id,j.channel,j.state,j.member,j.result,j.reason FROM crew_jobs j WHERE j.scope=? AND j.parent=? AND j.member<>? ORDER BY j.created LIMIT 12")
+      .all(j.scope,j.parent,j.member);
+    return rows.flatMap(r=>{
+      let visible=false;
+      try{visible=Chat.room(db,j.scope,r.channel,{member:j.member}).audience.includes(j.member);}catch{}
+      if(!visible)return [];
+      const text=db.prepare('SELECT body FROM messages WHERE scope=? AND id=? AND channel=? AND speaker=?').get(j.scope,r.result,r.channel,r.member)?.body;
+      return [{from:r.member,state:r.state,reply:(text||r.reason).slice(0,520)}];
+    });
+  }
+  function complete(req,job,out,sources,candidate){
+    const j=find(job.id);
+    ensure(j?.state==='running','用户或秘书已停止此工作。');
+    const key=j.scope,summary=Brain.clean(out.summary);
+    if(!receipt(key,'complete/'+j.id))return;
+    const results=actions(req,j,out,sources,candidate);
+    const extra=results.join(' · ').slice(0,480);
+    const text=extra?summary.slice(0,3990-extra.length)+'\n\n'+extra:summary;
+    const msg=post(req,key,j.member,j.channel,text,j.task_id,j.message,local?.driver?.fixture?'fixture':'model');
+    transition(j,'done',extra||'已回复',msg);
+    summarize(req,j);
+  }
+  function dirty(j){
+    for(const {k,m} of store.studio?.notices?.values()||[]){
+      if(k!==j.scope||j.task_id&&m.taskIds?.length&&!m.taskIds.includes(j.task_id))continue;
+      const event=db.prepare("SELECT at FROM studio_events WHERE scope=? AND id=? AND kind='edit'").get(k,m.id);
+      if(event&&event.at>=j.created)return true;
+    }
+    return false;
+  }
+  function check(j,h){
+    if(closed||h.controller.signal.aborted)throw transient('CANCELLED','本轮已经停止。');
+    const global=mode(j.scope),member=memberMode(j.scope,j.member);
+    if(global!=='open'||member!=='open'){
+      h.target=[global,member].includes('stopped')?'stopped':'paused';
+      throw transient('CANCELLED','项目或成员已暂停或终止。');
+    }
+    if(dirty(j)){
+      h.target='stopped';
+      throw transient('EDIT','项目刚刚被修改，已停止旧工作。');
+    }
+    if(flags.simulate||(!peer&&!flags.real))throw transient('DISABLED','工作端未开放真实调用。');
+    if(h.verify)h.verify();
+  }
+  function failure(j,h,error){
+    if(closed)return;
+    const current=find(j.id);
+    if(!current||terminal.has(current.state))return;
+    const uncertain=error?.reason==='UNCONFIRMED';
+    const wait=error?.waiting&&(!h.sent||error.reason==='BUSY');
+    const state=uncertain?'interrupted':h.target||(wait?'waiting':'failed');
+    const reason=uncertain?CLI.messages.UNCONFIRMED:h.reason||readable(error);
+    if(state==='waiting')wake.set(j.id,now()+5000);
+    write(()=>transition(current,state,reason));
+    if(state==='failed'||state==='interrupted'){
+      try{
+        panel().record(store,j.scope,{id:j.id+'/error',taskId:j.task_id,type:'failure',member:j.member,text:reason});
+      }catch{/* Keep the failure visible even if the linked task was deleted. */}
+    }
+  }
+  async function execute(j,h){
+    const privateDirs=[];
+    try{
+      check(j,h);
+      const key=j.scope,req=makeReq(projectFor(key)),team=gt(),member=role(db,key,j.member);
+      const remote=peer?Peer.remoteChoice(req,key,j.member,team):null;
+      const auth=remote?null:await team.chatAuth(req,key,j.member);
+      if(remote){
+        h.verify=()=>{
+          const current=Peer.remoteChoice(req,key,j.member,team);
+          ensure(current.s===remote.s&&current.model===remote.model&&current.packet.policy===remote.packet.policy&&
+            current.packet.adapter===remote.packet.adapter&&stable(current.member)===stable(remote.member),
+            '角色、工具或远程连接已变更，请重新发送。');
+        };
+      }else{
+        h.verify=()=>{
+          ensure(auth.textOnly&&auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth),'模型或文本对话权限已变更。');
+        };
+      }
+      check(j,h);
+      write(()=>db.prepare('UPDATE crew_jobs SET model=?,node=? WHERE id=?')
+        .run(remote?.model||auth.resource.model,remote?.node.id||auth.node.id,j.id));
+      const sources=[],candidate=Checks.version(store,panel(),j,member.kind);
+      const canTest=()=>member.kind==='tester'&&member.grants.includes('test')&&permits(j,'test')&&['step','continuous'].includes(j.directive);
+      if(candidate&&canTest()){
+        candidate.staticCheck=await Checks.inspect(candidate,h.controller.signal);
+        candidate.programs=Checks.approved(store,key,candidate.files)?.programs.map(({key,label})=>({key,label}));
+      }
+      async function run(again){
+        check(j,h);
+        const input=write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),sources,delegated(j),candidate));
+        let result;
+        if(remote){
+          // Each user-requested resume is a new packet. The logical job keeps its
+          // own id so the worker can reject replays without rejecting a resume.
+          const call=peer.run(again?Peer.remoteChoice(req,key,j.member,team):remote,randomUUID(),input,h.controller.signal);
+          h.sent=true;result=await call;
+        }else{
+          const dir=fs.mkdtempSync(path.join(store.folder,'crew-'));
+          privateDirs.push(dir);
+          h.sent=true;
+          result=await local.driver.start({resource:auth.resource,version:auth.check,dir,input,signal:h.controller.signal,
+            timeoutMs:Math.max(1,Math.min(auth.resource.timeoutSec*1000,auth.cfg.expiresAt-now())),emit:()=>{},
+            onPid:pid=>{if(!closed)write(()=>db.prepare('UPDATE crew_jobs SET pid=? WHERE id=?').run(pid,j.id));}}).done;
+        }
+        if(result.error==='BUSY'&&remote&&!again)
+          throw Object.assign(transient('BUSY','工作端忙，等待空闲。'),{waiting:true});
+        if(result.error)throw transient(result.error,CLI.messages[result.error]||'没有获得有效模型答复。');
+        check(j,h);
+        if(auth)require('./role-models.cjs').confirm({...auth.resource,roleSelected:true},result.observedModel);
+        ensure(result.output&&typeof result.output.summary==='string','上游模型缺少会话摘要。');
+        safeText(JSON.stringify(result.output));
+        return result.output;
+      }
+      let out=await run(false);
+      const research=member.kind==='researcher'&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='search');
+      if(research&&permits(j,'search')){
+        ensure(member.grants.includes('network'),'技术研究员没有联网权限。');
+        sources.push(...await search(research,h.controller.signal));
+        ensure(sources.length,'未检索到可确认的公开资料。');
+        out=await run(true);
+      }
+      const pinned=canTest()&&candidate?.programs?.length&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='test');
+      if(pinned){
+        check(j,h);
+        candidate.fixed=await Checks.test(store,j,candidate,pinned,h.controller.signal);
+      }
+      check(j,h);
+      write(()=>complete(req,j,out,sources,candidate));
+    }catch(e){failure(j,h,e);}
+    finally{
+      active.delete(j.id);
+      for(const dir of privateDirs)try{
+        if(path.dirname(dir)===store.folder&&/^crew-[a-z0-9]{6}$/i.test(path.basename(dir))&&!fs.lstatSync(dir).isSymbolicLink())
+          fs.rmSync(dir,{recursive:true,force:true,maxRetries:2});
+      }catch{/* A locked temporary folder is not a failed conversation. */}
+    }
+  }
+  function report(p,at){
+    const key=p.scope;
+    write(()=>{
+      db.prepare('UPDATE crew_projects SET next_report=? WHERE scope=?').run(at+waitMs,key);
+      if(mode(key)!=='open')return;
+      const roster=T.roster(db,key),req=makeReq(p);
+      const secretary=roster.team.enabled&&roster.team.config.members.find(m=>m.kind==='secretary');
+      if(!secretary||memberMode(key,secretary.id)!=='open')return;
+      const rows=db.prepare("SELECT member,state,count(*) n FROM crew_jobs WHERE scope=? AND (ended>? OR state IN ('queued','waiting','running','stopping')) GROUP BY member,state")
+        .all(key,p.next_report-waitMs);
+      if(!rows.length)return;
+      const labels={running:'回复中',queued:'排队',waiting:'等待节点',stopping:'停止中',done:'已回复',failed:'失败',interrupted:'中断',stopped:'终止'};
+      const summary=roster.team.config.members.map(m=>{
+        const items=rows.filter(r=>r.member===m.id).map(r=>labels[r.state]+' '+r.n);
+        return items.length?m.name+' · '+items.join('，'):'';
+      }).filter(Boolean);
+      if(!summary.length)return;
+      const row=db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(key);
+      const tasks=row?JSON.parse(row.project).tasks:[];
+      const changes=db.prepare("SELECT DISTINCT task_id FROM studio_events WHERE scope=? AND at>? AND kind IN ('task','progress') AND task_id<>'' ORDER BY seq DESC LIMIT 4")
+        .all(key,p.next_report-waitMs);
+      const details=changes.map(e=>tasks.find(t=>t.id===e.task_id)).filter(Boolean).map(t=>{
+        const note=t.progressLog?.at(-1)?.note;
+        return '· '+t.title.slice(0,100)+(note?' · '+note.slice(0,120):' · 已登记');
+      });
+      const overview=tasks.length?'已完成 '+tasks.filter(t=>t.status==='done').length+' / '+tasks.length+' 项任务':'';
+      const text=['项目秘书 · 成员动态（最近一轮）',overview,...details,...summary].filter(Boolean).join('\n').slice(0,3900);
+      post(req,key,secretary.id,'team',text);
+      panel().record(store,key,{id:'tick/'+p.next_report,type:'report',member:secretary.id,text});
+    });
+  }
+  function advance(at){
+    if(at-lastReport>=10000){
+      lastReport=at;
+      for(const p of db.prepare('SELECT * FROM crew_projects WHERE next_report<=? ORDER BY next_report LIMIT 16').all(at)){
+        try{report(p,at);}catch{/* One stale project must not block the remaining projects. */}
+      }
+    }
+    const occupied=new Set();
+    for(const [id,h] of active){
+      const j=find(id);
+      if(!j)continue;
+      occupied.add(j.scope+'/'+j.member);
+      if(h.controller.signal.aborted)continue;
+      try{check(j,h);}catch(e){write(()=>stopJob(j,h.target||'failed',readable(e)));}
+    }
+    if(active.size>=8)return;
+    const jobs=db.prepare("SELECT * FROM crew_jobs WHERE state IN ('queued','waiting') ORDER BY created,rowid").all();
+    for(const j of jobs){
+      if(active.size>=8)break;
+      const link=j.scope+'/'+j.member;
+      if(occupied.has(link)||active.has(j.id))continue;
+      occupied.add(link);
+      if((wake.get(j.id)||0)>at||dirty(j))continue;
+      const h={controller:new AbortController(),sent:false};
+      try{
+        check(j,h);
+        write(()=>transition(j,'running'));
+        active.set(j.id,h);
+        setImmediate(()=>{if(!closed)execute(j,h).catch(()=>{});});
+      }catch(e){failure(j,h,e);}
+    }
+  }
+  function pulse(at=now()){
+    if(closed||at-lastPulse<250)return;
+    lastPulse=at;
+    try{advance(at);}catch{/* Transient contention must not stop the main workspace service. */}
+  }
+  function close(){
+    closed=true;
+    for(const h of active.values())h.controller.abort();
+    active.clear();wake.clear();
+  }
+  // A previous process may have sent a billable request. Never replay it on restart.
+  if(store.restored||db.prepare("SELECT 1 FROM crew_jobs WHERE state IN ('running','stopping') LIMIT 1").get()){
+    const where=store.restored?"('queued','waiting','paused','running','stopping')":"('running','stopping')";
+    write(()=>db.prepare("UPDATE crew_jobs SET state='interrupted',ended=?,reason=? WHERE state IN "+where)
+      .run(now(),'主控曾重启或恢复数据，不能确认旧请求结果，请核对后再发送。'));
+  }
+  return {route,pulse,close,control,changed,message:(s,m)=>peer?.message(s,m),lost:s=>peer?.lost(s)};
+}
+module.exports={create};

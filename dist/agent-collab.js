@@ -1,73 +1,6 @@
 'use strict';
 const AgentCollab=(()=>{
   const api=AgentClient.request;
-  const navigation=[
-    ['任务与计划',[['queue','派工队列','分配 领取 重试'],['breakdowns','目标拆解','拆分 新建任务'],['plan','任务依赖','前置 顺序'],['directives','待办指令','用户要求']]],
-    ['项目运行',[['hosting','项目托管','迁移 主本 退回'],['cycles','自主迭代','阶段 签收 验收'],['rules','自动化规则','定时 周期 触发'],
-      ['notifications','通知与回执','QQ Bot 消息 甲骨文'],['supervision','运行监控','心跳 看门狗 接管']]],
-    ['沟通与记录',[['topics','主题会话','群聊 讨论'],['meetings','专题会','会议 纪要'],['bulletins','公告板','规范 决议'],['calls','模型调用','会话 记录']]],
-    ['工程与验收',[['sources','工程来源','仓库 目录 Git 绑定'],['engineering','工程交付','测试 合并 审计 修复 Open Code Review'],
-      ['versions','稳定版本','回退 恢复'],['shapes','接口分析','API HAR']]],
-    ['知识与交接',[['knowledge','工程知识库','Skills AGENTS.md 记忆'],['context','任务上下文','文件 引用'],['handover','运行交接','检查点']]],
-    ['资源与权限',[['capacity','额度与预算','成本 配额 统计 评测 导出'],['nodes','设备管理','节点 终端 SSH 配对'],['access','控制与席位','停止 授权 权限']]]
-  ];
-  function nav(tab){
-    const sections=navigation.map(([name,links])=>'<div role="group" class="co-section" aria-label="'+name+'"><span>'+name+'</span>'+
-      links.map(([id,label,terms])=>'<button type="button" data-tab="'+id+'" data-search="'+terms+'" aria-pressed="'+(id===tab)+'">'+label+'</button>').join('')+'</div>').join('');
-    return '<nav class="co-nav" aria-label="项目协作"><div class="co-find"><input type="search" placeholder="查找功能" aria-label="筛选协作功能" autocomplete="off" maxlength="40"></div>'+
-      '<div class="co-links">'+sections+'<span class="co-no-match" role="status" hidden>没找到相关功能</span></div></nav>';
-  }
-  function navigate(form){
-    const rail=form.querySelector('.co-nav'),query=rail.querySelector('input'),sections=[...rail.querySelectorAll('.co-section')];
-    const list=()=>[...rail.querySelectorAll('.co-section:not([hidden]) [data-tab]:not([hidden])')];
-    function filter(){
-      const tokens=query.value.trim().toLowerCase().split(/\s+/);
-      for(const group of sections){
-        for(const link of group.querySelectorAll('button')){
-          const words=[group.getAttribute('aria-label'),link.textContent,link.dataset.search].join(' ').toLowerCase();
-          link.hidden=!tokens.every(t=>words.includes(t));
-        }
-        group.hidden=!group.querySelector('button:not([hidden])');
-      }
-      rail.querySelector('.co-no-match').hidden=!!list().length;
-      rail.querySelector('.co-links').scrollTop=0;
-    }
-    query.addEventListener('input',filter);
-    rail.addEventListener('keydown',e=>{
-      if(e.isComposing||e.keyCode===229)return;
-      const from=e.target,rows=list(),n=rows.indexOf(from);
-      if(e.key==='Escape'&&query.value){
-        e.preventDefault();e.stopPropagation();query.value='';filter();query.focus();return;
-      }
-      if(from===query&&e.key==='Enter'){
-        e.preventDefault();e.stopPropagation();
-        if(e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return;
-        if(rows.length===1)rows[0].click();else rows[0]?.focus();
-        return;
-      }
-      if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||!rows.length)return;
-      const arrow=narrow.matches?['ArrowRight','ArrowLeft']:['ArrowDown','ArrowUp'];
-      if(arrow.includes(e.key)||n>=0&&['Home','End'].includes(e.key)){
-        e.preventDefault();e.stopPropagation();
-        const next=e.key==='Home'?0:e.key==='End'?rows.length-1:e.key===arrow[0]?n+1:n<0?rows.length-1:n-1;
-        (rows[next]||(narrow.matches?rows[(next+rows.length)%rows.length]:query)).focus();
-      }
-    });
-    const narrow=matchMedia('(max-width:720px)');
-    const active=rail.querySelector('[aria-pressed=true]');
-    const reveal=()=>active?.scrollIntoView({block:'nearest',inline:'nearest'});
-    reveal();
-    let mobile=narrow.matches;
-    const observer=new ResizeObserver(()=>{
-      if(!form.isConnected)return observer.disconnect();
-      const changed=mobile!==narrow.matches;
-      mobile=narrow.matches;
-      if(changed&&mobile&&query.value){query.value='';filter();}
-      // A shorter rail can hide the current panel even when the breakpoint does not change.
-      if(!query.value)reveal();
-    });
-    observer.observe(rail);
-  }
   const attr=(name,x)=>' '+name+'="'+esc(String(x))+'"';
   const btn=(key,label,id='',kind='')=>'<button type="button" class="ag-btn '+kind+'" data-co="'+esc(key)+'"'+attr('data-key',id)+'>'+esc(label)+'</button>';
   const title=(label,tail='')=>'<div class="co-title"><h3>'+esc(label)+'</h3><div class="co-line">'+tail+'</div></div>';
@@ -81,6 +14,8 @@ const AgentCollab=(()=>{
   const empty=msg=>'<div class="co-empty">'+esc(msg)+'</div>';
   const tools={api,btn,title,check,text,note,options,field,when,raw,empty,attr};
   function tabFor(screen){
+    if(screen==='libraryMount')return 'knowledge';
+    if(screen==='repository')return 'releases';
     if(screen.startsWith('breakdown'))return 'breakdowns';
     if(screen.startsWith('rule'))return 'rules';
     if(screen.startsWith('notification'))return 'notifications';
@@ -116,13 +51,15 @@ const AgentCollab=(()=>{
     function show(label,html,handlers={},submit='',save){
       if(!valid())return;
       const here=epoch,tab=tabFor(screen);
-      modal('项目协作','<form id="ag-coop" class="ag-form" data-screen="'+esc(screen)+'">'+
-        nav(tab)+
-        '<div class="co-main"><div class="co-heading"><div><small>'+esc(m.project.name)+'</small><h2'+(tab==='cycles'?' tabindex="-1" autofocus':'')+'>'+esc(label)+
-        helpButton(Object.hasOwn(SECTION_GUIDES,'agent-'+tab)?'agent-'+tab:'agent-coop',label)+'</h2></div><button class="ag-btn ag-quiet" type="button" data-co="reload" title="重新读取"><span class="co-dot" data-live="'+(!!m.live)+'"></span>刷新</button></div>'+
+      const canReload=!submit||screen==='breakdownResources';
+      modal(label,'<form id="ag-coop" class="ag-form" data-screen="'+esc(screen)+'">'+
+        '<div class="co-main"><div class="co-heading"'+(tab==='cycles'?' tabindex="-1" autofocus':'')+'><div><span title="'+esc(m.project.name)+'">'+esc(m.project.name)+'</span>'+
+        helpButton(Object.hasOwn(SECTION_GUIDES,'agent-'+tab)?'agent-'+tab:'agent',label)+'</div>'+
+        (canReload?'<button class="ag-btn ag-quiet" type="button" data-co="reload" title="重新读取"><span class="co-dot" data-live="'+(!!m.live)+'"></span>刷新</button>':'')+'</div>'+
         '<div class="dialog-body co-body">'+html+'<p class="form-error" role="alert" hidden></p></div>'+
-        (submit?'<div class="dialog-actions"><button class="ag-btn" type="button" data-tab="'+esc(tab)+'">返回列表</button>'+
+        (submit?'<div class="dialog-actions">'+(tab==='progressNotice'?cancelButton():'<button class="ag-btn" type="button" data-tab="'+esc(tab)+'">返回列表</button>')+
           '<button type="submit" class="ag-btn ag-primary">'+esc(submit)+'</button></div>':'')+'</div></form>');
+      dialog.querySelector('#dialog-title').title=label;
       const form=dialog.querySelector('#ag-coop');
       const live=()=>form.isConnected&&dialog.open&&valid()&&epoch===here;
       const invoke=f=>perform(async()=>{
@@ -148,7 +85,6 @@ const AgentCollab=(()=>{
         if(!live()||!save||pendingSync)return;
         invoke(()=>save(new FormData(form),form));
       };
-      navigate(form);
       return form;
     }
     const sameSource=()=>valid()&&scope.projectId===state.selected&&ProjectAccess.identity()?.generation===scope.generation;
@@ -164,6 +100,7 @@ const AgentCollab=(()=>{
       }
     }
     async function loadPanel(name,keyValue){
+      if(['progressNotice','releases','repository','winLink','libraryMount'].includes(name))return ProjectStudio.panel(ctx,name,keyValue);
       if(tabFor(name)==='breakdowns')return AgentBreakdown.render(ctx,name,keyValue);
       if(tabFor(name)==='rules')return AgentRules.render(ctx,name,keyValue);
       if(tabFor(name)==='notifications')return AgentNotifications.render(ctx,name,keyValue);
@@ -177,7 +114,7 @@ const AgentCollab=(()=>{
       if(tabFor(name)==='knowledge')return AgentKnowledge.render(ctx,name,key);
       if(['context','handover'].includes(tabFor(name)))return AgentHandover.render(ctx,name,key);
       if(tabFor(name)==='meetings')return AgentMeet.render(ctx,name,key);
-      if(['topics','calls','bulletins'].includes(tabFor(name)))return AgentDiscussion.render(ctx,name,key);
+      if(['topics','calls','bulletins','pastPeers','pastConversation'].includes(tabFor(name)))return AgentDiscussion.render(ctx,name,key);
       if(name==='access')return access(ctx);
       return AgentQueue.render(ctx,name,key);
     }
@@ -215,12 +152,14 @@ const AgentCollab=(()=>{
       });
   }
   function decorate(m){
-    const active=(m.topics||[]).filter(t=>!t.archived);
-    const topics=active.slice(0,12).map(t=>AgentViews.act('talk',t.label,'chat','ag-group co-link',
-      attr('data-id',t.id)+' aria-pressed="'+(m.channel===t.id)+'"')).join('');
-    return topics+'<div class="ag-kicker">协作</div>'+
-      [['topics','主题与讨论组','chat'],['meetings','专题会','agent'],['bulletins','公告板','book'],['knowledge','工程知识库','book'],['engineering','工程交付','check']].map(([id,label,sym])=>
-      AgentViews.act('coop',label,sym,'ag-group co-link',attr('data-id',id))).join('');
+    return (m.topics||[]).filter(t=>!t.archived).map(t=>
+      AgentViews.act('talk',t.label,'chat','ag-group co-link',
+        attr('data-id',t.id)+attr('title',t.label)+' aria-pressed="'+(m.channel===t.id)+'"')).join('');
   }
-  return Object.freeze({open,decorate,tools});
+  function quickLinks(){
+    return '<nav aria-label="项目资料" class="studio-links">'+
+      [['bulletins','公告板','flag'],['knowledge','工程知识库','book'],['progressNotice','进度通知','bell']].map(([id,label,sym])=>
+        AgentViews.act('coop',label,sym,'ag-group co-link',attr('data-id',id))).join('')+'</nav>';
+  }
+  return Object.freeze({open,decorate,quickLinks,tools});
 })();

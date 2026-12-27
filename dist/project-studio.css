@@ -1,0 +1,17 @@
+.ps-picker label{display:grid;gap:6px;min-width:0}
+.ps-picker .ps-private{display:flex;gap:9px;align-items:flex-start;margin-top:8px;color:var(--muted);font-weight:400}
+.ps-private input[type=checkbox]{width:16px;height:16px;flex-shrink:0;accent-color:var(--accent-solid);margin:3px 0}
+.ps-picker [hidden],#global-team-entry[hidden]{display:none}
+.ps-tip,.ps-version small,.ps-report small{color:var(--muted);font-size:12px}
+.ps-group{border-block-start:1px solid var(--line);padding:12px 0}
+.ps-group h4{margin:0 0 6px;font-size:13px;color:var(--accent)}
+.ps-version{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:9px}
+.ps-version>div{display:grid;gap:2px;overflow-wrap:anywhere}
+.ps-version button{flex-shrink:0}
+.ps-copy,.ps-report p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+.ps-report{padding:10px 0;border-bottom:1px solid var(--rule)}
+.ps-report p{margin:4px 0}
+.ps-settings{border-radius:8px;background:var(--inset);padding:12px 16px;margin:14px 0}
+.ps-settings>summary{cursor:pointer;font-weight:600;color:var(--text)}
+.ps-settings[open]>summary{margin-bottom:12px}
+.ps-settings>button{margin:3px 6px 3px 0}

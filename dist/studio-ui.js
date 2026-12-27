@@ -1,0 +1,187 @@
+'use strict';
+// Both the collaboration service and the task runner can report work. Keep
+// their identifiers separate; a crew conversation can have no project task.
+const StudioUI=(()=>{
+  const states={
+    running:['进行中','busy'],queued:['排队中','wait'],paused:['已暂停','wait'],stopping:['停止中','wait'],
+    pausing:['暂停中','wait'],waiting:['等待中','wait'],failed:['执行失败','error'],interrupted:['待核对','error'],
+    stopped:['已停止','quiet'],cancelled:['已取消','quiet'],done:['已结束','done'],succeeded:['已结束','done'],
+    review:['待验收','wait'],accepted:['已验收','done'],idle:['空闲','quiet'],offline:['状态未知','quiet']
+  };
+  const active=new Set(['running','queued','waiting','paused','pausing','stopping']);
+  const rank={running:0,stopping:1,pausing:1,paused:2,queued:3,waiting:4};
+  const attr=id=>'data-id="'+esc(id)+'"';
+  const stamp=x=>Number(x.finishedAt||x.updatedAt||x.startedAt||x.createdAt||x.at||0);
+  function jobs(m){
+    const seen=new Set();
+    const runs=[...m.active,...m.latest.values()].filter(x=>{
+      if(seen.has(x.id)||x.generation&&x.generation!==m.scope?.generation)return false;
+      seen.add(x.id);return true;
+    }).map(r=>({...r,source:'task',state:r.recheck?'interrupted':r.decision==='accepted'?'accepted':
+      r.decision==='pending'?'review':r.status,node:r.remote?.device?'远程工作端':r.local?'本机':r.simulated?'模拟运行':''}));
+    const crew=(m.crew?.jobs||[]).map(j=>({...j,finishedAt:j.endedAt,source:'crew'}));
+    return [...runs,...crew].sort((a,b)=>(rank[a.state]??10)-(rank[b.state]??10)||stamp(b)-stamp(a));
+  }
+  function describe(m,person,rows){
+    const owned=rows.filter(j=>j.member===person.id);
+    const current=owned[0],memberMode=m.crew?.members?.[person.id];
+    const live=owned.filter(j=>active.has(j.state)).length;
+    const state=m.issue?'offline':!live&&memberMode&&memberMode!=='open'?memberMode:current?.state||'idle';
+    const [label,tone]=states[state]||states.offline;
+    return {person,current,owned,live,label,tone};
+  }
+  function team(m){
+    const rows=jobs(m);
+    return m.roster.map(r=>describe(m,r,rows));
+  }
+  function clock(seconds){
+    const s=Math.floor(seconds),min=Math.floor(s/60),h=Math.floor(min/60);
+    const pad=n=>String(n).padStart(2,'0');
+    return (h?h+':':'')+pad(min%60)+':'+pad(s%60);
+  }
+  function duration(j){
+    if(!j?.startedAt||!Number.isFinite(+j.startedAt))return '';
+    if(j.finishedAt>=j.startedAt)return '<time>'+esc(clock((j.finishedAt-j.startedAt)/1000))+'</time>';
+    if(j.state!=='running')return '';
+    return '<time data-elapsed="'+Number(j.startedAt)+'" aria-label="运行时长">--:--</time>';
+  }
+  function updateElapsed(root){
+    for(const el of root.querySelectorAll('[data-elapsed]')){
+      const value=clock(Math.max(0,Date.now()-Number(el.dataset.elapsed))/1000);
+      if(value!==el.textContent)el.textContent=value;
+    }
+  }
+  function role(r){
+    return r.role==='执行工程师'?'执行者':r.role==='审计工程师'?'独立审核员':r.role;
+  }
+  function compact(m,line){
+    const {person,live,label,tone}=line;
+    return '<button type="button" class="ag-person" data-ag="talk" '+attr(person.id)+' aria-pressed="'+(m.channel===person.id)+'" title="'+
+      esc(person.name+' · '+role(person)+' · '+label)+'">'+AgentViews.avatar(person)+
+      '<strong>'+esc(person.name)+'</strong><small>'+esc(role(person))+'</small>'+
+      (live||tone==='error'?'<span class="studio-dot" data-tone="'+tone+'" aria-label="'+esc(label)+'"></span>':'')+'</button>';
+  }
+  function where(p,j){
+    const f=p.effective;
+    const model=f?.models?.find(x=>x.status==='configured')||f?.models?.[0];
+    const node=f?.nodes?.find(x=>x.id===model?.node);
+    const nodeName=f?.nodes?.find(x=>x.id===j?.node)?.name||j?.node||node?.name||'';
+    const modelName=j?.model||model?.name||'';
+    return [nodeName,modelName].filter(x=>typeof x==='string'&&x.length).join(' · ');
+  }
+  function summary(m,j){
+    const hint=['failed','interrupted','waiting','paused'].includes(j?.state)?j?.reason:'';
+    return hint||m.tasks.get(j?.taskId)?.title||j?.title||j?.text||j?.reason||'';
+  }
+  function formatRow(m,j){
+    const title=summary(m,j);
+    const what=title||'未关联任务';
+    const content='<span>'+esc(what)+'</span>'+duration(j);
+    const canOpenTask=j?.taskId&&m.tasks.has(j.taskId);
+    const run=!m.sample&&j?.source==='task';
+    const action=canOpenTask?'task':run?'run':j?.channel?'talk':'';
+    const id=canOpenTask?j.taskId:run?j.id:j?.channel;
+    return action?'<button type="button" class="studio-job" data-ag="'+action+'" '+attr(id)+' title="'+esc(what)+'">'+content+'</button>':
+      '<span class="studio-job" title="'+esc(what)+'">'+content+'</span>';
+  }
+  function personCard(m,line){
+    const {act,mini,avatar}=AgentViews;
+    const {person:p,current:j,label,tone,live}=line;
+    const address=where(p,j)||(!m.sample?'未选择模型':'隔离样例');
+    const parent=m.roster.find(x=>x.id===p.parent);
+    return '<article class="ag-node studio-node" data-tone="'+tone+'" draggable="'+(m.custom&&p.id!==m.lead)+'" data-chosen="'+
+      (m.panel==='member'&&m.member===p.id)+'" data-member="'+esc(p.id)+'">'+
+      '<div class="studio-owner"><button type="button" class="ag-person" data-ag="member" '+attr(p.id)+' title="查看'+esc(p.name)+'的资料">'+
+        avatar(p)+'<span><strong>'+esc(p.name)+'</strong><small>'+esc(role(p))+'</small></span></button>'+
+        '<span class="studio-status"><i></i>'+esc(label)+(live>1?' ×'+live:'')+'</span></div>'+
+      (j?formatRow(m,j):'<span class="studio-job studio-idle">'+esc(p.temporary?'项目临时成员':p.id===m.lead?'等待你的指令':parent?'向 '+parent.name+' 汇报':'暂无活动任务')+'</span>')+
+      '<div class="studio-actions"><small title="'+esc(address)+'">'+esc(address)+'</small>'+
+      mini('talk','与 '+p.name+' 私聊','chat',attr(p.id))+
+      (m.sample?'':mini('team','配置 '+p.name,'sliders',attr(p.id)))+'</div></article>';
+  }
+  function controls(m,control){
+    const {act}=AgentViews;
+    if(m.sample)return act('reset-replay','重置样例','swap','ag-quiet');
+    const {paused,global,resume,ready}=control;
+    return '<div class="studio-control" role="group" aria-label="项目控制">'+
+      act('pause',paused?'恢复':'暂停',paused?'play':'pause','ag-quiet',
+        'title="'+esc(resume)+'" aria-label="'+esc(resume)+'" '+(!ready||!m.scope||global?'disabled':''))+
+      act('stop','停止','stop','ag-danger','title="紧急停止本项目" aria-label="紧急停止本项目" '+(!ready||!m.scope||m.control==='stopped'?'disabled':''))+'</div>';
+  }
+  // Each reporting line belongs to a real member ID. Grouping by supervisor
+  // lets the graph fold into one column without losing its reporting chain.
+  function graph(m,people){
+    const lead=people.find(x=>x.person.id===m.lead);
+    if(!lead)return '<p class="ag-muted">请在团队与资源中选择团队。</p>';
+    const ordered=[lead],visited=new Set([m.lead]),groups=new Map();
+    const available=new Set(people.map(x=>x.person.id));
+    for(const row of people){
+      const p=row.person;
+      if(p.id===m.lead)continue;
+      const parent=available.has(p.parent)?p.parent:m.lead;
+      if(!groups.has(parent))groups.set(parent,[]);
+      groups.get(parent).push(row);
+    }
+    const tree=['<div class="studio-lead">'+personCard(m,lead)+'</div>'];
+    for(const branch of ordered){
+      const parent=branch.person,list=(groups.get(parent.id)||[]).filter(x=>!visited.has(x.person.id));
+      if(!list.length)continue;
+      for(const x of list){visited.add(x.person.id);ordered.push(x);}
+      tree.push('<section class="studio-branch" data-parent="'+esc(parent.id)+'" aria-label="'+esc(parent.name)+'的直属成员">'+
+        (parent.id===m.lead?'':'<h3>'+esc(parent.name)+' 的直属成员</h3>')+
+        '<div class="studio-children">'+list.map(x=>personCard(m,x)).join('')+'</div></section>');
+    }
+    return '<div class="studio-tree"><svg class="studio-wires" aria-hidden="true"></svg>'+tree.join('')+'</div>';
+  }
+  function monitor(m,control){
+    const {act,mini}=AgentViews;
+    const people=team(m),busy=people.filter(row=>row.tone==='busy').length;
+    const waiting=people.filter(row=>row.tone==='wait').length,errors=people.filter(row=>row.tone==='error').length;
+    const metric=(tone,value,label)=>'<span data-tone="'+tone+'"><i></i>'+label+' <b>'+value+'</b></span>';
+    return '<section class="ag-org ag-scroll studio-monitor" aria-label="团队运行图">'+
+      '<header class="studio-monitor-header"><div class="studio-metrics"><h2>团队运行图</h2>'+helpButton('agent','团队运行图')+
+      metric('busy',busy,'进行中')+metric('wait',waiting,'等待')+metric('error',errors,'异常')+'</div>'+
+      '<div class="studio-shortcuts">'+(m.sample?'':act('history','运行记录','clock','ag-quiet'))+
+      mini('tasks','查看项目任务','list')+controls(m,control)+'</div></header>'+
+      graph(m,people)+'</section>';
+  }
+  function draw(tree){
+    const svg=tree.querySelector('svg.studio-wires'),root=tree.getBoundingClientRect();
+    if(!svg||!root.width||!root.height)return;
+    const items=new Map([...tree.querySelectorAll('[data-member]')].map(el=>[el.dataset.member,el]));
+    const path=[];
+    for(const section of tree.querySelectorAll('.studio-branch')){
+      const parent=items.get(section.dataset.parent);
+      if(!parent)continue;
+      const pr=parent.getBoundingClientRect();
+      const sx=pr.left+pr.width/2-root.left,sy=pr.bottom-root.top;
+      const list=[...section.querySelectorAll('[data-member]')],first=list[0].getBoundingClientRect();
+      const upper=first.top-root.top-15;
+      for(const el of list){
+        const r=el.getBoundingClientRect();
+        const x=r.left-root.left,mid=r.top+r.height/2-root.top;
+        const lane=Math.max(2,x-11);
+        const chain='M'+sx+' '+sy+(parent.closest('.studio-lead')?'':' v7 H2')+' V'+upper+' H'+lane+' V'+mid+' H'+x;
+        path.push('<path d="'+chain+'" class="'+(el.dataset.tone==='busy'?'studio-wire-live':'')+'"/>');
+      }
+    }
+    svg.innerHTML=path.join('');
+  }
+  let observer=null,timer=null;
+  function unmount(){
+    observer?.disconnect();observer=null;
+    clearInterval(timer);timer=null;
+  }
+  function mount(root){
+    unmount();
+    const tree=root.querySelector('.studio-tree');
+    if(!tree)return;
+    updateElapsed(tree);
+    if(tree.querySelector('[data-elapsed]'))timer=setInterval(()=>updateElapsed(tree),1000);
+    observer=new ResizeObserver(()=>{if(tree.isConnected)draw(tree);});
+    observer.observe(tree);
+    for(const card of tree.querySelectorAll('[data-member]'))observer.observe(card);
+    draw(tree);
+  }
+  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow});
+})();

@@ -5,7 +5,7 @@ const {setTimeout:sleep}=require('node:timers/promises');
 const {authorize,workspace,txt}=require('./ztransfer.cjs');
 const {tmp,clean,edge}=require('./lab.cjs');
 const {desktop}=require('./desktop-session.cjs');
-const {click,closed}=require('./ui-agent.cjs');
+const {click,closed,openPanel}=require('./ui-agent.cjs');
 const {co,panel,screen,apply,confirm}=require('./host-ui.cjs');
 const {hash}=require('../agent/database.cjs'),{stable}=require('../dist/project-access.js');
 async function exercise(exe,model,out,portable){
@@ -18,14 +18,14 @@ async function exercise(exe,model,out,portable){
     const instance=await desktop(t,path.join(base,'运行库'),{execution:f.env.JIEPAI_EXEC_CONFIG,engineering:f.env.JIEPAI_ENGINE_CONFIG,portable});
     r.launch={portable:!!portable,version:instance.health.version,real:instance.health.configured.real,engineering:instance.health.engineering};
     const {tab}=await edge(t,instance);
-    p=await tab('agent',w);
+    p=await tab('overview',w);
     const scope=await p.evaluate(()=>AgentWorkflow.ensure('p'));
     post=(api,body={})=>p.evaluate(({api,body})=>AgentClient.request(api,body),{api,body:{...scope,...body}});
     const get=(api,fields={})=>p.evaluate(url=>AgentClient.request(url),api+'?'+new URLSearchParams({...scope,...fields}));
     const read=()=>p.evaluate(()=>JSON.parse(localStorage.getItem(STORAGE_KEY)).projects[0]);
     r.step='team';
     await post('/teams',{action:'save',expectedRevision:0,config:f.team.config});
-    await p.reload();
+    await p.locator('#navigation a[href="#agent"]').click();
     await panel(p,'breakdowns');await co(p,'resources');await screen(p,'breakdownResources');
     r.step='bind';
     await p.locator('#ag-coop [name=code]').fill(f.code);await apply(p);
@@ -43,8 +43,11 @@ async function exercise(exe,model,out,portable){
     await co(p,'lead');await closed(p);
     r.step='compose';
     const goal='ZTransfer 示例要求断线续传。请恰好拆成两项。先起草上传编号协议，再依据这份协议验证重连续传。第二项的 after 必须为 1。每项提供可观察的验收条件。';
-    await p.locator('#ag-compose textarea').fill(goal);await p.locator('#ag-compose textarea').press('Control+Enter');
-    await click(p,'breakdownAsk');await screen(p,'breakdownAsk');
+    // Historical preview fixture: record without asking the current crew to reply.
+    const id=require('node:crypto').randomUUID();
+    await post('/messages',{id,text:goal,channel:f.team.lead.id,taskId:'',impact:false});
+    await p.locator('.ag-post').getByText(goal,{exact:true}).waitFor();
+    await openPanel(p,'breakdownAsk',id);
     r.step='preview';
     await apply(p);
     await p.locator('#ag-coop [name=approve]').check();

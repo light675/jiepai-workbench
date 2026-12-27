@@ -1,0 +1,86 @@
+dialog.gt-window{
+  width:min(920px,96vw);height:min(716px,93dvh);max-width:none;max-height:none;
+  margin:auto;padding:0;border:1px solid var(--line);border-radius:14px;
+  background:var(--panel);color:var(--text);overflow:hidden;box-shadow:0 16px 80px var(--shadow);
+}
+.gt-window .gt-layout{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100%}
+.gt-window header,.gt-window footer,.gt-window .gt-loading{
+  display:flex;align-items:center;gap:12px;padding:14px 22px;min-width:0;background:var(--panel);
+}
+.gt-window header,.gt-window .gt-loading{border-bottom:1px solid var(--line);justify-content:space-between}
+.gt-window footer{border-top:1px solid var(--line);justify-content:flex-end}
+.gt-window h2,.gt-window h3,.gt-window h4,.gt-window p{margin:0}
+.gt-window h2,.gt-window h3{font-size:17px;line-height:1.5}
+.gt-window h4{font-size:14px;margin-top:12px}
+.gt-window .gt-headline h4{margin-top:0}
+.gt-window .gt-note{flex:1;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.gt-window .gt-error{color:var(--rose)}
+.gt-window button{
+  background:var(--panel);color:var(--text);border:1px solid var(--control);font:inherit;line-height:1.45;
+  padding:6px 12px;border-radius:7px;min-width:0;white-space:normal;overflow-wrap:anywhere;
+}
+.gt-window button:disabled{opacity:.45;cursor:default}
+.gt-window button:enabled:hover{background:var(--hover)}
+.gt-window button.gt-solid{background:var(--accent-solid);color:var(--on-accent);border-color:transparent;font-weight:600}
+.gt-window button.gt-solid:enabled:hover{background:var(--accent-hover)}
+.gt-window nav,.gt-window .gt-ops,.gt-window .gt-actions,.gt-window .gt-headline{display:flex;align-items:center;gap:7px}
+.gt-window nav{gap:2px;background:var(--side);padding:3px;border-radius:9px}
+.gt-window nav button,.gt-window aside button,.gt-window .gt-link{background:transparent;border-color:transparent}
+.gt-window .gt-link{color:var(--accent);padding:5px 0;text-align:left;font-weight:600}
+.gt-window button.gt-active{background:var(--tint);color:var(--accent);font-weight:650}
+.gt-window nav button.gt-active{background:var(--panel);border-color:var(--line);box-shadow:0 1px 2px var(--shadow)}
+.gt-window .gt-ops{gap:5px}
+.gt-window .gt-ops button{font-size:13px;min-width:30px;padding:4px 8px}
+.gt-window .gt-ops b{min-width:20px;text-align:center}
+.gt-window .gt-actions{margin:14px 0;flex-wrap:wrap}
+.gt-window .gt-headline{justify-content:space-between;margin-bottom:12px}
+.gt-window .gt-main{min-height:0}
+.gt-window .gt-split{height:100%;display:grid;grid-template-columns:185px minmax(0,1fr)}
+.gt-window aside{padding:16px 10px;display:flex;flex-direction:column;gap:5px;background:var(--side);border-right:1px solid var(--line);overflow:auto}
+.gt-window aside button{text-align:left;padding:10px;flex:none}
+.gt-window .gt-body{height:100%;min-height:0;overflow:auto;overscroll-behavior:contain;padding:22px 26px;scrollbar-gutter:stable}
+.gt-window p,.gt-window small,.gt-window .gt-meta{font-size:13px;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
+.gt-window p{margin:8px 0 12px}
+.gt-window small{display:block}
+.gt-window label{display:grid;gap:5px;font-size:14px;min-width:0;margin:10px 0}
+.gt-window label.gt-check{display:flex;align-items:center;gap:9px;min-width:0;overflow-wrap:anywhere}
+.gt-window input:not([type=checkbox],[type=radio],[type=file]),.gt-window select,.gt-window textarea{
+  width:100%;min-width:0;padding:8px 10px;border:1px solid var(--control);border-radius:7px;background:var(--panel);color:var(--text);font:inherit;
+}
+.gt-window input:is([type=checkbox],[type=radio]){width:16px;height:16px;flex:none;accent-color:var(--accent-solid)}
+.gt-window textarea{resize:vertical;line-height:1.65}
+.gt-window .gt-formrow{display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2.3fr) auto;gap:9px;align-items:end;margin:12px 0}
+.gt-window .gt-formrow label{margin:0}
+.gt-window .gt-formrow button{min-height:39px}
+.gt-window .gt-sub{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+.gt-window .gt-sub details{padding:12px;background:var(--side);border-radius:7px}
+.gt-window .gt-sub summary{color:var(--accent)}
+.gt-window .gt-charge{color:var(--amber)}
+.gt-window .gt-permissions{display:flex;flex-wrap:wrap;gap:6px 16px;padding:12px 0 0;margin:18px 0 0;min-width:0;border:0}
+.gt-window .gt-permissions legend{font-weight:650;padding:0}
+.gt-window .gt-permissions label{margin:0}
+.gt-window .gt-permissions p{width:100%;margin:0}
+.gt-window .gt-line,.gt-window .gt-choice,.gt-window .gt-source{
+  display:grid;align-items:center;gap:12px;grid-template-columns:96px minmax(0,1fr) auto;
+  padding:10px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;
+}
+.gt-window .gt-source{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 110px}
+.gt-window .gt-choice{grid-template-columns:26px minmax(0,1fr) auto}
+.gt-window .gt-order{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:var(--tint);color:var(--accent);font-weight:600}
+.gt-window .gt-empty{padding:24px;background:var(--inset);border-radius:8px}
+.gt-window[aria-busy=true]{cursor:progress}
+@media(max-width:700px){
+  .gt-window .gt-split{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr)}
+  .gt-window aside{flex-direction:row;padding:6px;border-right:0;border-bottom:1px solid var(--line)}
+  .gt-window .gt-body{padding:15px}
+  .gt-window header,.gt-window footer{padding:10px;gap:6px;flex-wrap:wrap}
+  .gt-window .gt-note{flex-basis:100%}
+  .gt-window .gt-note:empty{display:none}
+  .gt-window nav{order:3;flex-basis:100%}
+  .gt-window nav button{flex:1}
+  .gt-window .gt-formrow{grid-template-columns:minmax(0,1fr) auto}
+  .gt-window .gt-formrow label:first-child{grid-column:1/-1}
+  .gt-window .gt-source,.gt-window .gt-choice,.gt-window .gt-line{grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .gt-window .gt-choice{grid-template-columns:26px minmax(0,1fr)}
+  .gt-window .gt-source .gt-meta,.gt-window .gt-line>span,.gt-window .gt-choice .gt-ops{grid-row:2;grid-column:1/-1}
+}

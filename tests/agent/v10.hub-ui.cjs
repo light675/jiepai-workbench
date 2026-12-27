@@ -32,7 +32,24 @@ test('项目概览 · 个人版无主控引导或测试上下文',async t=>{
   await noContext(p);
 });
 
-test('项目概览 · 登录后只读核对，手动启用托管，隔离样例记录按请求去重且不显示原始凭据',async t=>{
+test('本机副本 · 核对期间不读取成员工作，关闭后恢复会话且不迁移项目',async t=>{
+  const p=await enter(t),posts=[];
+  const calls=[];
+  p.on('request',req=>{
+    const path=new URL(req.url()).pathname;
+    if(req.method()==='POST'&&!path.endsWith('/stream-ticket'))posts.push(path);
+    if(path.endsWith('/crew'))calls.push(path);
+  });
+  await control(p,'hub-hosting').click();await screen(p,'hosting');
+  await co(p,'inspect');await screen(p,'hostInspect');
+  assert.deepEqual(calls,[]);
+  const pull=p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/crew'));
+  await p.keyboard.press('Escape');await closed(p);
+  assert.ok((await pull).ok());assert.deepEqual(posts,['/api/agent/hosting/inspect']);
+  await click(p,'back');await place(p,'personal');
+});
+
+test('项目概览 · 登录后只读核对，迁移本机副本，隔离样例记录按请求去重且不显示原始凭据',async t=>{
   const p=await enter(t);
   const posts=[],requests=[];
   p.on('request',r=>{
@@ -44,7 +61,7 @@ test('项目概览 · 登录后只读核对，手动启用托管，隔离样例�
   });
   const raw=()=>p.evaluate(()=>localStorage.getItem(STORAGE_KEY)),before=await raw();
   await noContext(p);
-  assert.match(await p.locator('.hs-location').innerText(),/这台电脑/);
+  assert.match(await p.locator('.hs-location').innerText(),/本机副本.*\n.*甲骨文/);
   assert.equal(await control(p,'windows-history').count(),0);
   await p.locator('[data-help=hub-project]').click();
   await p.locator('#section-help[open]').waitFor();
@@ -60,6 +77,7 @@ test('项目概览 · 登录后只读核对，手动启用托管，隔离样例�
   await sign(p);await closed(p);
   await click(p,'back');
   await place(p,'active');
+  assert.equal(await control(p,'hub-hosting').count(),0);
   const data=await context(p);
   assert.deepEqual(Object.keys(data).sort(),['instance','generation','projectId','hostId','expectedRevision','digest','name','tasks'].sort());
   assert.equal(data.expectedRevision,1);

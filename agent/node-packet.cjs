@@ -54,8 +54,10 @@ function inspect(task,cap,device,at=Date.now()){
     ensure(Roles.listed(a.catalog,Roles.identifier(task.roleModel)),'指定模型已不可用，请重新核对角色和设备。');
     choice(task.roleTerms,['free','included','paid']);
     if(task.roleTerms==='free')ensure(Roles.free(task.roleModel),'请核对模型的计费方式。');
-    if(task.roleTerms==='paid')integer(task.upperCents,1,1000000000);
-    else ensure(task.upperCents===undefined);
+    if(task.roleTerms==='paid'){
+      // null is an explicit provider-billing confirmation. Missing and guessed amounts remain invalid.
+      if(task.upperCents!==null)integer(task.upperCents,1,1000000000);
+    }else ensure(task.upperCents===undefined);
   }else ensure(task.roleModel===undefined&&task.roleTerms===undefined&&task.upperCents===undefined,'固定工具不可覆盖模型。');
   if(task.baseline!==(sync||r).digest)reject(409,'CHANGED','工程基准已改变。');
   integer(task.timeout,1,a.timeout);

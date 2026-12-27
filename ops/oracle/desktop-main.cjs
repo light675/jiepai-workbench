@@ -31,6 +31,7 @@ async function auxiliary(profile){
 function main(){
   for(const k of Object.keys(process.env))if(/^(?:NODE_|JIEPAI_|ELECTRON_|WEBVIEW2_)/i.test(k))delete process.env[k];
   process.env.NODE_DISABLE_COMPILE_CACHE='1';
+  let endRelay,watch,timer,claiming=false;
   let started=false,ready=false,ending=false,gone=false,c,link,profile,device,test,approval;
   const send=s=>{if(!gone&&!process.stdout.destroyed)process.stdout.write('JP1 '+s+'\n');};
   const lines=readline.createInterface({input:process.stdin,terminal:false,crlfDelay:Infinity});
@@ -40,6 +41,8 @@ function main(){
     ending=true;clearTimeout(watchdog);
     lines.close();process.stdin.pause();process.stdin.unref?.();
     approval?.abort();
+    watch=null;clearInterval(timer);
+    endRelay?.();
     device?.peer.close();
     if(ready&&link?.alive())try{await c.logout();}catch{}
     await link?.close();
@@ -66,6 +69,7 @@ function main(){
     if(ending){device?.peer.close();return;}
     const fingerprint=new crypto.X509Certificate(profile.ca).fingerprint256.replaceAll(':','');
     clearTimeout(watchdog);ready=true;
+    if(health.version>=11)endRelay=require(path.join(engine,'agent/studio-git.cjs')).relay(c);
     send('SESSION '+fingerprint+' '+c.sessionCookie());
     send('READY '+ORIGIN+'/#overview');
   }
@@ -75,6 +79,38 @@ function main(){
     const result=await smoke({profile,c,...device,engine,folder:__dirname,...input,signal:approval.signal,
       observe:step=>{if(step==='connected'&&!ending)send('TEST OPEN');}});
     if(!ending)send(result.passed?'TEST PASS 6':'TEST FAIL SAMPLE');
+  }
+  function disarm(){
+    watch=null;clearInterval(timer);approval?.abort();
+    if(!ending)send('TEST OFF');
+  }
+  async function poll(){
+    const active=watch;
+    if(!active||claiming||ending||test||!device?.peer.online())return;
+    claiming=true;
+    try{
+      const spec={...active.scope,hostId:active.host.id};
+      const job=await c.api('/studio/windows',spec,6000);
+      if(job.idle)return;
+      if(job.host?.id!==spec.hostId||!job.claim||!job.id||!job.taskId)throw problem('BAD_TASK');
+      const close=(passed,receipt)=>c.api('/studio/windows',{...spec,claim:job.claim,id:job.id,passed,receipt},6000);
+      if(ending||active!==watch){if(!ending)await close(false);return;}
+      const control=approval=new AbortController();
+      send('TEST START');
+      test=(async()=>{
+        let result,reason='SAMPLE';
+        try{
+          result=await smoke({profile,c,...device,engine,folder:__dirname,scope:active.scope,host:job.host,taskId:job.taskId,
+            signal:control.signal,observe:step=>{if(step==='connected'&&!ending)send('TEST OPEN');}});
+        }catch(e){reason=codeOf(e);}
+        if(!ending){
+          try{await close(!!result?.passed,result?.requestId);}catch{result=null;reason='RECEIPT';}
+          send(result?.passed?'TEST PASS 6':'TEST FAIL '+(control.signal.aborted?'CANCELLED':reason));
+        }
+      })().finally(()=>{test=approval=null;});
+      await test;
+    }catch{if(active===watch){disarm();send('TEST FAIL CHECK');}}
+    finally{claiming=false;}
   }
   lines.on('line',line=>{
     if(ending)return;
@@ -86,7 +122,15 @@ function main(){
     }
     if(!ready)return;
     if(line==='STATUS')return send('STATE '+(test?'ACTIVE':'IDLE'));
-    if(line==='CANCELTEST'){approval?.abort();return;}
+    if(line==='CANCELTEST'){disarm();return;}
+    if(line.startsWith('WINLINK ')&&!test&&!watch){
+      try{
+        if(!device)throw problem('WINDOWS_POLICY');
+        watch=context(line.slice(8));timer=setInterval(poll,4000);timer.unref();
+        send('TEST ON');void poll();
+      }catch(e){send('TEST FAIL '+codeOf(e));}
+      return;
+    }
     if(line.startsWith('WINAPP ')&&!test){
       approval=new AbortController();
       test=run(line.slice(7)).catch(e=>{

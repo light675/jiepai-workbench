@@ -228,6 +228,13 @@ function constraints(db,actor,key,job,metrics,now){
 }
 function inspect(store,actor,key,job,now=Date.now()){
   const db=store.db,b=balance(db,job.quota,now);
+  if(require('./teams.cjs').studio(db,key)){
+    // Record real usage and provider failures, but old quota samples and user-defined
+    // budget policies are not admission criteria for the new role-based workflow.
+    const reasons=[];
+    if(job.deadline&&now+job.seconds*1000>job.deadline)reasons.push('剩余时间不足以覆盖单次时限');
+    return {account:{...b,blocked:false},reasons,data:[],global:0,project:0,accountRevision:0,ok:!reasons.length};
+  }
   const verified=b.kind==='reported'&&b.remaining>0;
   const settings=constraints(db,actor,key,{...job,verified},job.local?measurements(store,now):job.metrics,now);
   const reasons=settings.reasons;

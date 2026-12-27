@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
+const {legacyProject}=require('../../qa/ui-agent.cjs');
 const {lab,click}=require('../../qa/ui-agent.cjs');
 const {transfer}=require('../../qa/coop.cjs');
 const {until}=require('../../qa/lab.cjs');
@@ -45,7 +46,7 @@ async function begin(p,mode){
 }
 test('V8-02 · Edge 两个阶段逐段确认，开启下一阶段与签收均需另行动作',async t=>{
   const {tab,server}=await lab(t,{manualClock:true});
-  const p=await tab('agent',transfer()),original=await raw(p),pump=rollout(server);
+  const p=await legacyProject(tab,transfer()),original=await raw(p),pump=rollout(server);
   await active(p);await begin(p,'stage');
   pump(12);
   await co(p,'reload');await show(p,'gate');
@@ -60,7 +61,7 @@ test('V8-02 · Edge 两个阶段逐段确认，开启下一阶段与签收均需
 });
 test('V8-03 · Edge 全项目模式关闭全部页面，服务推进两个阶段，重开待签收，个人工作区原文不变',async t=>{
   const {tab,server,context}=await lab(t,{manualClock:true});
-  const p=await tab('agent',transfer()),original=await raw(p),pump=rollout(server);
+  const p=await legacyProject(tab,transfer()),original=await raw(p),pump=rollout(server);
   await active(p);await begin(p,'project');
   assert.equal((await host(p)).revision,1);
   await p.close();assert.equal(context.pages().length,0);
@@ -76,7 +77,7 @@ test('V8-03 · Edge 全项目模式关闭全部页面，服务推进两个阶段
 });
 test('V8-02 · Edge 计划优先级、模式变更预览，暂停与接管，原有运行和依据保留',async t=>{
   const {tab,server}=await lab(t,{manualClock:true});
-  const p=await tab('agent',transfer()),pump=rollout(server);
+  const p=await legacyProject(tab,transfer()),pump=rollout(server);
   await active(p);await begin(p,'stage');
   await control(p,'priority','join');
   await field(p,'priority').fill('320');
@@ -101,7 +102,7 @@ test('V8-03 · Edge 在项目托管中配置逐文件核验，启动进程替身
   const {ready}=require('../../qa/ui-agent.cjs');
   const {hash}=require('../../agent/database.cjs');
   const f=configFixture(t),app=await lab(t,{env:f.env,driver:f.driver});
-  const p=await app.tab('agent',ready());
+  const p=await legacyProject(app.tab,ready());
   const before=await raw(p);
   await p.evaluate(async({code,config})=>{
     const scope=await AgentWorkflow.ensure('p');
@@ -131,7 +132,7 @@ test('V8-07 · Edge 两种主题五档宽度，托管、计划、验收、预算
   const {tab,server}=await lab(t,{manualClock:true}),w=transfer();
   w.projects[0].name='ZTransfer · 双端阶段进度'.repeat(5);
   w.projects[0].tasks[4].title='HTTPTransferTest'.repeat(5);
-  const p=await tab('agent',w),pump=rollout(server);
+  const p=await legacyProject(tab,w),pump=rollout(server);
   let count=0;
   async function inspect(){
     for(const mode of ['light','dark']){
@@ -150,7 +151,7 @@ test('V8-07 · Edge 两种主题五档宽度，托管、计划、验收、预算
       }
     }
   }
-  const to=async name=>{await p.locator('#ag-coop [data-tab="'+name+'"]').click();await screen(p,name);};
+  const to=name=>require('../../qa/ui-agent.cjs').openPanel(p,name);
   await active(p);await panel(p,'hosting');await inspect();
   await to('cycles');await co(p,'create');await screen(p,'cycleNew');await inspect();
   await field(p,'limits').fill('不得离开测试范围');await field(p,'acceptance').fill('两端均有证据');

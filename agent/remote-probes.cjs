@@ -80,6 +80,28 @@ function create(store,network){
     }
     return list;
   }
-  return {probe,results,message,close};
+  // The operator can refresh a paired executor's advertised model IDs without
+  // selecting a project, its folders, or any project-specific inference grant.
+  // This path never creates a dispatch proof or a node_access row.
+  async function catalog(actor,device,adapter){
+    const s=clients.get(uuid(device));
+    if(actor.member||actor.owner!==admin.owner||actor.source!==admin.source||!s||!s.metrics||
+       s.at<=Date.now()-network.lifetime||s.probe||s.metrics.running.length||
+       db.prepare("SELECT 1 FROM node_jobs WHERE device=? AND step IN ('offered','committed')").get(device))
+      reject(409,'CHECK_WAIT','工作端正忙或尚未连接。');
+    network.assertCurrent(s);
+    const a=s.info.adapters.find(x=>x.id===adapter&&x.quota&&['codex','opencode'].includes(x.type));
+    ensure(a,'未找到已配对的 AI 工具。');
+    const id=randomUUID(),slot=Promise.withResolvers(),source={adapter,policy:s.info.policy};
+    s.probe={id,source,resolve:slot.resolve,timer:setTimeout(()=>close(s),62000).unref()};
+    try{
+      ensure(network.send(s,'probe-adapter',{id,adapter,policy:source.policy}));
+      const ok=await slot.promise;
+      if(!db.isOpen||!ok||clients.get(s.id)!==s||s.info.policy!==source.policy)reject(409,'PROBE_FAILED','工作端未返回有效目录。');
+      network.assertCurrent(s);
+      return s.info.adapters.find(x=>x.id===adapter);
+    }finally{if(s.probe?.id===id)close(s);}
+  }
+  return {probe,results,message,close,catalog};
 }
 module.exports={create,sources};

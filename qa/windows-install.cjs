@@ -84,7 +84,7 @@ async function run(source){
     const command=(...args)=>nodes('agent/maintenance.cjs',...args);
     const backup=command('backup',data);
     const verified=command('verify',backup.file);
-    assert.ok(verified.checked);assert.equal(verified.version,10);
+    assert.ok(verified.checked);assert.equal(verified.version,11);
     const restored=command('restore',backup.file,dest);
     assert.equal(hash(fs.readFileSync(restored.file)),backup.sha256);
     report.backup={hash:backup.sha256,verified,version:restored.version,host:before.digest};

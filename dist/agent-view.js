@@ -1,10 +1,9 @@
 'use strict';
 const AgentViews=(()=>{
-  const layouts=[['chat','对话工作台','chat'],['board','阶段看板','board'],['org','团队组织图','tree']];
+  const layouts=[['chat','对话工作台','chat'],['org','团队运行图','tree']];
   const stateLabels={queued:['排队中','clock'],running:['执行中','pulse'],cancelled:['已取消','close'],failed:['执行失败','alert'],
     paused:['已暂停','pause'],interrupted:['中断待核对','alert'],waiting:['等前置','clock'],succeeded:['执行结束','check'],
     pausing:['暂停中','pause'],stopping:['停止中','stop']};
-  const stages=[['idle','待调度'],['busy','执行中'],['blocked','受阻'],['review','待验收'],['done','已验收']];
   const act=(op,label,symbol='',kind='',attrs='')=>'<button type="button" data-ag="'+op+'" class="ag-btn '+kind+'" '+attrs+'>'+
     (symbol?icon(symbol):'')+esc(label)+'</button>';
   const mini=(op,label,sym,attrs='')=>act(op,'',sym,'ag-mini','aria-label="'+esc(label)+'" title="'+esc(label)+'" '+attrs);
@@ -45,15 +44,10 @@ const AgentViews=(()=>{
     if(m.parents.has(t.id))return '母任务由你确认，请选择末级任务委派。';
     return '';
   }
-  function taskButton(m,t,rich=false){
-    const r=m.latest.get(t.id),owner=member(m,r?.member);
-    const detail=blocker(m,t)||r?.application?.reason||r?.reviewReason||(r?.decision==='accepted'?'已通过验收':r?.reason)||t.phase;
-    return '<button class="ag-task'+(rich?' ag-tile':'')+'" data-ag="task" '+idAttr(t.id)+' aria-pressed="'+(m.selected===t.id)+'">'+
+  function taskButton(m,t){
+    return '<button class="ag-task" data-ag="task" '+idAttr(t.id)+' aria-pressed="'+(m.selected===t.id)+'">'+
       '<span class="ag-line"><small>'+esc(recordNumber('tasks',t))+'</small>'+tag(m,t)+'</span>'+
-      '<strong>'+esc(t.title)+'</strong>'+
-      (rich && detail?'<small>'+esc(detail)+'</small>':'')+
-      (rich?'<span class="ag-owner">'+(owner?avatar(owner)+esc(owner.name):'未分配')+
-        '<span>'+esc(t.due||'')+'</span></span>':'')+'</button>';
+      '<strong>'+esc(t.title)+'</strong></button>';
   }
   function dispatchStatus(m){
     const h=m.health,ready=!!h?.ready&&!m.issue,global=m.cooperation?.global==='stopped';
@@ -76,17 +70,16 @@ const AgentViews=(()=>{
     return {ready,global,paused,badge,status,resume,message,waiting:waiting.length};
   }
   function toolbar(m,control){
-    const {ready,global,paused,badge,status,resume}=control;
+    const {badge,status}=control;
     return '<header class="ag-bar"><div class="ag-project">'+
-      '<span class="brand-mark" data-icon="pulse"></span><div><h1 title="'+esc(m.project.name)+'">'+esc(m.project.name)+'</h1>'+
-      '<small>'+(m.sample?'隔离样例 · 回放':'Agent 工作空间')+'</small></div></div>'+
+      mini('back','返回项目','left')+'<div class="studio-name"><h1 title="'+esc(m.project.name)+'">'+esc(m.project.name)+'</h1>'+
+      '<small><span class="ag-sim">'+esc(badge)+'</span>'+
+      (m.sample?' · 隔离样例':'<span class="ag-link-status" role="status">'+esc(status)+'</span>')+'</small></div></div>'+
       '<nav class="ag-layouts" aria-label="工作空间布局">'+layouts.map(([id,name,symbol])=>
         act('layout',name,symbol,'',idAttr(id)+' aria-pressed="'+(m.layout===id)+'"')).join('')+'</nav>'+
-      '<div class="ag-controls"><span class="ag-sim">'+icon('diamond')+badge+'</span>'+
-      (m.sample?act('sample','退出样例','left') :
-        '<span class="ag-link-status" role="status">'+esc(status)+'</span>'+
-        mini('pause',resume,paused?'play':'pause',(!ready||!m.scope||global?'disabled':''))
-        +act('stop','紧急停止','stop','ag-danger','title="紧急停止本项目" aria-label="紧急停止本项目" '+(!ready||!m.scope?'disabled':'')))+
+      '<div class="ag-controls">'+(m.sample?act('sample','退出样例','left','ag-quiet'):
+        act('coop','工程交付','layers','ag-quiet',idAttr('releases')+' title="工程交付" aria-label="工程交付"')+
+        act('team','团队与资源','agent','ag-quiet','title="团队与资源" aria-label="团队与资源"'))+
       mini('theme','外观设置','palette')+helpButton('agent','工作空间')+'</div></header>';
   }
   function progress(m){
@@ -97,19 +90,17 @@ const AgentViews=(()=>{
       '<div class="ag-metric"><div class="ag-line"><span>'+text+'</span><strong>'+(den?num+' / '+den:'暂无委派')+'</strong></div>'+
       '<progress value="'+num+'" max="'+(den||1)+'" aria-label="'+text+'"></progress></div>').join('')+'</div>';
   }
-  function members(m) {
-    const busyCount=m.roster.filter(r=>assigned(m,r.id).some(t=>isLive(m.latest.get(t.id)))).length;
-    return '<aside class="ag-people" aria-label="会话列表"><div class="ag-rail-top">'+title('会话')+mini('members','收起成员','left')+'</div>'+
-      '<div class="ag-scroll ag-peers"><div class="ag-kicker">团队 · '+m.roster.length+'</div>'+
-      m.roster.map(r=>{
-        const list=assigned(m,r.id).filter(t=>isLive(m.latest.get(t.id)));
-        return '<button type="button" class="ag-person" data-ag="talk" '+idAttr(r.id)+' aria-pressed="'+(m.channel===r.id)+'">'+
-          avatar(r)+'<span><strong>'+esc(r.name)+'</strong><small>'+esc(r.role)+'</small></span>'+
-          (list.length?'<span class="ag-count" title="活动任务">'+list.length+'</span>':'')+'</button>';
-      }).join('')+
-      '<div class="ag-kicker">群聊</div>'+act('talk','项目讨论组','chat','ag-group',idAttr('team')+' aria-pressed="'+(m.channel==='team')+'"')+
-      (m.sample?'<div class="ag-kicker">专题会</div><p class="ag-muted">暂无专题会</p>':AgentCollab.decorate(m))+'</div>'+
-      '<div class="ag-rail-foot"><small>'+esc(busyCount?busyCount+' 位成员有活动任务':'暂无活动任务')+'</small></div></aside>';
+  function members(m){
+    const people=StudioUI.team(m);
+    return '<aside class="ag-people" aria-label="会话列表"><div class="ag-rail-top">'+title('会话')+mini('members','收起会话','left')+'</div>'+
+      '<div class="ag-scroll ag-peers"'+(m.loadingTeam?' inert aria-busy="true"':'')+'><div class="ag-kicker">私聊 <small>'+people.length+'</small>'+
+      (m.pastPeers?.length?act('coop','历史私聊','clock','ag-quiet studio-past',idAttr('pastPeers')):'')+'</div>'+
+      people.map(row=>StudioUI.compact(m,row)).join('')+
+      '<div class="ag-kicker studio-group-title">群聊'+(m.sample?'':'<span>'+
+        mini('coop','管理群聊','sliders',idAttr('topics'))+mini('coop','新建群聊','plus',idAttr('newTopic'))+'</span>')+'</div>'+
+      act('talk','项目讨论组','chat','ag-group',idAttr('team')+' aria-pressed="'+(m.channel==='team')+'"')+
+      (m.sample?'':AgentCollab.decorate(m))+'</div>'+
+      (m.sample?'':AgentCollab.quickLinks())+'<div class="ag-rail-foot"></div></aside>';
   }
   function feed(m){
     const messages=[];
@@ -134,38 +125,54 @@ const AgentViews=(()=>{
     if(!messages.length) {
       const who=member(m,m.channel);
       const lead=m.channel===m.lead;
+      const group=!who;
+      const message=lead?'先和总设计师讨论目标，确认方案后再开始执行。':
+        group?'所有参与者都可以在这里交流。点名需要回复的成员，避免全员重复发言。':who.description||'向这位成员补充要求或询问进展。';
       return '<div class="ag-welcome"><div class="ag-welcome-mark">'+(who?avatar(who):icon('chat'))+'</div>'+
-        '<h3>'+esc(lead?'本阶段要交付什么？':who?who.name+' · '+who.role:AgentDiscussion.label(m,m.channel))+'</h3>'+
-        '<p>'+esc(who?.description||'记录团队范围内的讨论。')+'。在下方添加说明，或选择一项任务查看委派预览。</p>'+
-        '<p class="ag-muted">'+(m.sample?'隔离样例只回放预设事件。':m.health?.configured?.real?'发送后可以指定模型回答，需另行核对输入。':'消息只在本机记录，不会调用模型。')+'</p>'+
-        (lead&&!m.sample&&m.health?.ready&&storedValue?act('coop','目标拆解','list','ag-quiet','data-id="breakdowns"'):'')+'</div>';
+        '<h3>'+esc(lead?'这个项目想做什么？':who?who.name+' · '+StudioUI.role(who):AgentDiscussion.label(m,m.channel))+'</h3>'+
+        '<p>'+esc(message)+'</p>'+
+        (m.sample?'<p class="ag-muted">隔离样例只回放预设事件。</p>':'')+
+        (lead&&!m.sample&&m.health?.ready&&storedValue&&!m.loadingTeam&&(!m.custom||!who?.effective?.models?.length)?act('team','配置团队与模型','agent','ag-quiet'):'')+'</div>';
     }
     return messages.map(x=>{
-      const author=member(m,x.who);
+      const author=member(m,x.who)||(x.who!=='user'?{name:'已归档成员',role:'历史会话'}:null);
       const task=m.tasks.get(x.taskId);
       return '<article class="ag-post">'+avatar(author)+'<div><div class="ag-sender"><strong>'+esc(author?.name||'我')+'</strong>'+
-        '<small>'+esc(x.activity?'运行记录':author?.role||x.flag)+'</small><time>'+esc(x.when)+'</time></div><p>'+esc(x.text)+'</p>'+
+        '<small>'+esc(x.activity?'运行记录':author?StudioUI.role(author):x.flag)+'</small><time>'+esc(x.when)+'</time></div><p>'+esc(x.text)+'</p>'+
         AgentDiscussion.message(m,x.raw)+(x.activity?act('run','查看原始记录','clock','ag-quiet',idAttr(x.key)):'')+
         (task?taskButton(m,task):'')+'</div></article>';
     }).join('');
   }
-  function chat(m){
+  function chat(m,control){
     const r=member(m,m.channel);
     const draft=m.drafts[m.channel]||'';
-    const t=m.tasks.get(m.selected);
-    return '<div class="ag-chat"><header class="ag-line ag-subhead"><div>'+mini('members','切换成员','menu')+
-      '<strong>'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'</strong><span class="ag-muted">'+esc(r?.role||'项目内会话')+'</span>'+
-      helpButton('agent-chat','会话')+'</div>'+mini('tasks','阶段与任务','list')+'</header>'+
+    const t=m.tasks.get(m.selected),lead=m.channel===m.lead;
+    const topic=m.topics.find(x=>x.id===m.channel);
+    const archived=!!topic?.archived;
+    const hint=lead?'先讨论方案。可用「开始执行」「自动下一阶段」或「请审查」开头。':
+      r?'给 '+r.name+' 发消息…':'输入消息，用「点名」选择需要回复的成员。';
+    const status=({discuss:'讨论方案',step:'按阶段执行',continuous:'自动下一阶段',review:'等待审查'})[m.crew?.directive];
+    const live=window.Crew&&m.scope&&!m.issue&&!m.health?.capabilities?.simulate;
+    const note=m.sample?'仅在样例中记录。':!m.scope?'保存项目后可开始对话。':m.issue?'连接中断，草稿保留在当前窗口。':
+      !live?'消息只记入会话。':!r?'仅点名的成员会被邀请回复。':lead?'讨论方案时不会自动开工。':'按角色已选模型和授权回复。';
+    return '<div class="ag-chat"><header class="ag-line ag-subhead"><div>'+mini('members','切换会话','menu')+
+      '<strong title="'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'">'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'</strong>'+
+      '<span class="ag-muted">'+esc(r?StudioUI.role(r):AgentDiscussion.audience(m,m.channel).length+' 位成员')+'</span>'+
+      helpButton('agent-chat','会话')+'</div><div class="studio-shortcuts">'+
+      StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>'+
       '<section class="ag-log ag-scroll" aria-label="会话内容">'+feed(m)+'</section>'+
       '<div class="ag-compose-wrap">'+(t?'<div class="ag-context">'+icon('tasks')+
         '<button data-ag="task" '+idAttr(t.id)+'>'+esc(recordNumber('tasks',t)+' · '+t.title)+'</button>'+tag(m,t)+
         mini('unpin','取消引用','close')+'</div>':'')+
-      '<form class="ag-compose" id="ag-compose">'+AgentDiscussion.extras(m)+'<textarea name="text" maxlength="4000" aria-label="消息内容" rows="2" placeholder="补充要求或记录问题，Ctrl + Enter 发送">'+esc(draft)+'</textarea>'+
-      '<div class="ag-line"><label><input name="impact" type="checkbox" '+(m.impact?'checked':'')+'> 影响计划，抄送总设计师</label>'+
+      (archived?'<div class="studio-archived">已归档，仅供查看。'+act('coop','管理群聊','sliders','ag-quiet',idAttr('topics'))+'</div>':
+      '<form class="ag-compose" id="ag-compose"><div class="studio-tools">'+AgentDiscussion.extras(m)+
+      (r&&!m.sample&&window.Crew&&m.scope?window.Crew.controls(m,r.id):'')+
+      (status&&lead?'<small class="studio-mode">'+esc(status)+'</small>':'')+'</div>'+
+      '<textarea name="text" maxlength="4000" aria-label="消息内容" rows="2" '+(m.loadingTeam?'disabled placeholder="正在读取团队…"':'placeholder="'+esc(hint)+'"')+'>'+esc(draft)+'</textarea>'+
+      '<div class="ag-line"><label '+(lead?'hidden':'')+'><input name="impact" type="checkbox" '+(m.impact&&!lead?'checked':'')+'> 抄送总设计师</label>'+
         '<div>'+(!m.sample && t && t.status==='todo' && !isLive(m.latest.get(t.id))?act('preview','委派预览','agent','ag-quiet',idAttr(t.id)):'')+
-        '<button type="submit" class="ag-btn ag-primary" '+(!draft.trim()?'disabled':'')+'>记入会话'+icon('send')+'</button></div></div></form>'+
-      '<small class="ag-footnote">'+(m.sample?'仅限样例会话，退出样例不影响项目。':
-        '<span data-connection="'+(m.live?'live':'poll')+'">'+(m.live?'实时连接':m.scope?'定期刷新':'本机会话')+'</span> · 发送不会自动调用模型。')+'</small></div></div>';
+        '<button type="submit" class="ag-btn ag-primary" title="Ctrl + Enter" '+(m.loadingTeam||!draft.trim()?'disabled':'')+'>发送'+icon('send')+'</button></div></div></form>')+
+      '<small class="ag-footnote"><span data-connection="'+(m.live?'live':'poll')+'">'+(m.live?'实时连接':m.scope?'定期刷新':'本机会话')+'</span> · '+esc(note)+'</small></div></div>';
   }
   function phasePick(m){
     const phases=[...new Set(m.project.tasks.map(t=>t.phase).filter(Boolean))];
@@ -176,51 +183,20 @@ const AgentViews=(()=>{
     return '<section class="ag-side" aria-label="阶段与任务"><header class="ag-subhead ag-line">'+title('阶段与任务')+
       mini('hide-detail','收起详情','close')+'</header><div class="ag-scroll ag-task-list">'+phasePick(m)+
       '<p class="ag-goal">'+esc(m.project.description||'从清单选择一项任务，确认上下文和验收条件。')+'</p>'+progress(m)+
+      (m.sample?'':act('sample','查看演练样例','book','ag-quiet'))+
       '<div class="ag-line ag-list-head"><strong>任务 · '+m.rows.length+'</strong>'+
         (m.sample?'':act('history','运行记录','clock','ag-quiet'))+'</div>'+
       (m.rows.map(t=>taskButton(m,t)).join('')||'<p class="ag-muted">项目还没有任务。请返回项目添加一项。</p>')+'</div></section>';
   }
-  function board(m){
-    const rows=m.rows.filter(t=>!m.parents.has(t.id) && label(m,t)[2]!=='personal');
-    const ignored=m.rows.length-rows.length;
-    return '<section class="ag-board ag-scroll"><header class="ag-overview"><div>'+title('阶段看板')+phasePick(m)+
-      '<p>'+esc(m.project.description||'选择卡片查看直接前置、委派进展和验收结论。')+'</p></div>'+progress(m)+'</header>'+
-      '<div class="ag-columns">'+stages.map(([key,name])=>{
-        const tasks=rows.filter(t=>label(m,t)[2]===key);
-        return '<section class="ag-column" data-state="'+key+'"><h3><i></i>'+name+'<small>'+tasks.length+'</small></h3>'+
-          (tasks.map(t=>taskButton(m,t,true)).join('')||'<span class="ag-none">暂无任务</span>')+'</section>';
-      }).join('')+'</div>'+(ignored?'<p class="ag-footnote">另有 '+ignored+' 项母任务或个人已完成任务，可在任务清单中查看。</p>':'')+'</section>';
-  }
-  function org(m){
-    function person(r){
-      const owned=assigned(m,r.id);
-      const current=owned.find(t=>isLive(m.latest.get(t.id)))||owned.find(t=>t.status!=='done');
-      return '<article class="ag-node" draggable="'+(m.custom&&r.id!==m.lead)+'" data-member="'+esc(r.id)+'" data-chosen="'+(m.member===r.id)+'">'+
-        '<button class="ag-person" data-ag="member" '+idAttr(r.id)+'>'+avatar(r)+'<span><strong>'+esc(r.name)+'</strong><small>'+
-        esc(r.role)+'</small></span>'+icon('chevron-right')+'</button>'+
-        (current?'<button class="ag-node-job" data-ag="task" '+idAttr(current.id)+'>'+tag(m,current)+'<span>'+esc(current.title)+'</span></button>':
-        '<span class="ag-node-job">暂无活动任务</span>')+
-        (m.custom?'<small>'+esc((r.temporary?'临时 · ':r.candidate?'候选 · ':'')+(r.parent?'汇报给 '+member(m,r.parent)?.name:'唯一负责人'))+'</small><br>':'')+
-        act('talk',m.custom?'私聊':'联系'+r.name,'chat','ag-quiet',idAttr(r.id))+
-        (m.custom?act('team','配置','agent','ag-quiet',idAttr(r.id)):'')+'</article>';
-    }
-    const lead=m.roster.find(r=>r.id===m.lead);
-    if(m.custom)return '<section class="ag-org ag-scroll"><div class="ag-line">'+title('团队组织图')+
-      act('team','添加成员','plus','',idAttr('new'))+'</div><p class="ag-muted">拖到新上级卡片，或从配置中选择汇报人。调整汇报关系不会提升权限。</p>'+
-      '<div class="ag-tree"><span class="ag-user">我 · 最终决策</span><div class="ag-lead">'+person(lead)+'</div>'+
-      AgentTeam.tree(m,person)+'</div></section>';
-    const groups=[['协调与研究','echo','nova'],['架构与实现','beta','gamma'],['质量与交付','delta','sigma']];
-    return '<section class="ag-org ag-scroll"><div class="ag-line">'+title('团队组织图')+'<small>功能分组不改变成员权限</small></div>'+
-      '<div class="ag-tree"><span class="ag-user">我 · 最终决策</span><div class="ag-lead">'+(lead?person(lead):'暂无总设计师')+'</div>'+
-      '<div class="ag-branches">'+groups.map(([name,...ids])=>'<div><h3>'+name+'</h3>'+ids.map(id=>member(m,id)).filter(Boolean).map(person).join('')+'</div>').join('')+
-      '</div></div></section>';
-  }
   function personInfo(m,r){
     if(!r)return '';
     return '<section class="ag-side"><header class="ag-subhead ag-line">'+title('成员资料')+mini('hide-detail','收起详情','close')+'</header>'+
-      '<div class="ag-scroll ag-details"><div class="ag-person">'+avatar(r)+'<div><strong>'+esc(r.name)+'</strong><small>'+esc(r.role)+'</small></div></div>'+
-      '<p>'+esc(r.description)+'</p>'+(r.effective?AgentTeam.facts(r,m.roster)+act('team','编辑资料与权限','agent','',idAttr(r.id)):
-      '<dl><dt>模型</dt><dd>未绑定真实模型</dd><dt>节点</dt><dd>'+(m.sample?'独立样例':m.health?.capabilities?.simulate?'本机模拟':'未配置')+'</dd></dl>')+
+      '<div class="ag-scroll ag-details"><div class="ag-person">'+avatar(r)+'<div><strong>'+esc(r.name)+'</strong><small>'+esc(StudioUI.role(r))+'</small></div></div>'+
+      '<p>'+esc(r.description)+'</p><dl><dt>汇报</dt><dd>'+esc(member(m,r.parent)?.name||'用户')+'</dd>'+
+      '<dt>模型</dt><dd>'+esc(r.effective?.models?.map(x=>x.name).join('、')||'未绑定模型')+'</dd>'+
+      '<dt>工作端</dt><dd>'+esc(r.effective?.nodes?.map(x=>x.name).join('、')||(m.sample?'独立样例':'尚未分配'))+'</dd></dl>'+
+      (m.sample?'':act('team','角色与工具','agent','',idAttr(r.id))+(window.Crew&&m.scope?window.Crew.controls(m,r.id):''))+
+      (StudioUI.team(m).find(row=>row.person.id===r.id)?.owned||[]).filter(job=>job.source==='crew').slice(0,6).map(job=>StudioUI.formatRow(m,job)).join('')+
       act('talk','发起私聊','chat','ag-primary',idAttr(r.id))+'<h3>关联任务</h3>'+
       (assigned(m,r.id).map(t=>taskButton(m,t)).join('')||'<p>暂无关联任务</p>')+'</div></section>';
   }
@@ -315,7 +291,7 @@ const AgentViews=(()=>{
       (r?.reason && (m.sample || !['accepted','rejected'].includes(r.decision))?'<p class="ag-muted">'+esc(r.reason)+'</p>':'')+
       (t&&!m.sample?'<div class="ag-actions">'+(!isLive(r) && (fresh||!r) && (!r?.decision||r.decision!=='pending' || r.generation!==m.scope?.generation)?
         act('preview',m.health?.capabilities?.simulate?'模拟委派':'委派预览','agent',m.health?.configured?.real?'':'ag-primary',idAttr(t.id)):'')+
-        (m.health?.configured?.real?act('local','本机 CLI','agent','ag-primary',idAttr(t.id)):'')+
+        (m.health?.configured?.real?act('local','本机执行','agent','ag-primary',idAttr(t.id)):'')+
         act('edit','原任务','edit','',idAttr(t.id))+act('history','历史','clock','ag-quiet')+'</div>':'')+
       (r?runInfo(m,r):'<p class="ag-muted">还没有运行。选择委派预览后，确认任务和允许传递的内容。</p>')+
       '</div></section>';
@@ -334,23 +310,14 @@ const AgentViews=(()=>{
     const reset=!m.sample&&m.health?.accessReset&&!m.resetRead?'已恢复或升级主控。请先核对旧执行与挂起工单，再重新授权或配对。':'';
     const control=dispatchStatus(m);
     return '<div class="ag-app" data-layout="'+esc(m.layout)+'">'+toolbar(m,control)+
-      '<div class="ag-ribbon"><div>'+act('back','返回项目','left','ag-quiet')+
-        '<span class="ag-separator"></span><span class="ag-stage" title="'+esc(m.phase||'全部阶段')+'">'+esc(m.phase||'全部阶段')+'</span>'+
-        (m.sample?'<small>阶段模式 · 手动</small>':AgentCycles.ribbon(m.cycle))+'</div><div>'+
-        (!m.sample?act('coop','协作','layers','ag-quiet','data-id="queue" title="派工、会话与专题会" aria-label="协作"')+
-          (m.health?.capabilities?.real&&!m.health?.hub?act('coop','本机工具','layers','ag-quiet','data-id="breakdownResources" title="启用或核对本机模型与文件目录"'):'')+
-          act('team','团队与资源','agent','ag-quiet','title="团队与资源" aria-label="团队与资源"')+
-          act('sample','ZTransfer 样例','book','ag-quiet')+act('history','运行记录','clock','ag-quiet','title="运行记录" aria-label="运行记录"'):
-          '<small>独立样例 · 不写入个人数据</small>'+act('reset-replay','重置样例','swap','ag-quiet'))+
-        (m.layout!=='chat'||!hasSide?mini('tasks','阶段与任务','list'):'')+'</div></div>'+
       (control.message?'<div class="ag-banner ag-dispatch-state" role="status"><span>'+esc(control.message)+'</span>'+
-        (control.waiting?act('history','核对运行','clock','ag-quiet'):act('coop','控制与席位','layers','ag-quiet',idAttr('access')))+'</div>':'')+
+        (control.waiting?act('history','核对运行','clock','ag-quiet'):control.global?act('coop','控制与席位','layers','ag-quiet',idAttr('access')):'')+'</div>':'')+
       ((issue||info||m.notice||reset)?'<div class="ag-banner" role="status"><span>'+esc(m.notice||issue||info||reset)+'</span>'+
         (m.notice?mini('dismiss','关闭提示','close'):issue?act('refresh','重新连接','swap','ag-quiet'):storageWarning?act('back','返回个人项目','left'):
           info?act('save-sample','保存当前示例','plus','ag-quiet'):act('reset-read','已知悉','check','ag-quiet'))+'</div>':'')+
       '<div class="ag-body'+(m.people?' people-on':'')+(hasSide?' panel-on':'')+(m.forcePanel?' reveal':'')+'">'+
         (m.layout==='chat' && m.people?members(m):'')+
-        (m.layout==='chat'?chat(m):m.layout==='board'?board(m):org(m))+
+        (m.layout==='chat'?chat(m,control):StudioUI.monitor(m,control))+
         (hasSide?side(m):'')+'</div></div>';
   }
   return Object.freeze({render,act,mini,tag,avatar,title,time,blocker,member,isLive,taskButton,layouts,dispatchStatus});

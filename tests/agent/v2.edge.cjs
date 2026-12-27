@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {sample,start,until}=require('../../qa/lab.cjs');
-const {pick,click,nav,ready,lab,preview,submit,closed,dispatch,history,approve,complete,restore,task,read}=require('../../qa/ui-agent.cjs');
+const {legacyProject,pick,click,nav,ready,lab,preview,submit,closed,dispatch,history,approve,complete,restore,task,read}=require('../../qa/ui-agent.cjs');
 
 test('AT-03 · 项目 2/3，与母任务子树 100% 独立，工程师看板确认后放行并保留返回路径',async t=>{
   const {tab}=await lab(t);
@@ -30,11 +30,12 @@ test('AT-03 · 项目 2/3，与母任务子树 100% 独立，工程师看板确�
   await click(p,'back');assert.equal(new URL(p.url()).hash,'#tasks');
   assert.equal((await read(p)).projects[0].role,'code');
 });
-test('V2-02 · ZTransfer 三视图定位、草稿、成员私聊与独立样例不调用执行接口',async t=>{
+test('V2-02 · ZTransfer 会话与运行图定位、草稿、成员私聊与独立样例不调用执行接口',async t=>{
   const {tab}=await lab(t);
   const p=await tab('tasks',sample()),before=await read(p),invocations=[];
   await nav(p,'agent');
   await p.locator('.ag-link-status').getByText('本机已连接',{exact:true}).or(p.locator('.ag-link-status:text("本机已连接")')).first().waitFor();
+  const identity=await p.evaluate(()=>ProjectAccess.identity());
   await click(p,'sample');
   p.on('request',req=>{if(req.url().includes('/api/')&&req.method()==='POST')invocations.push(req.url());});
   assert.equal(await p.locator('.ag-peers .ag-person').count(),7);
@@ -45,11 +46,10 @@ test('V2-02 · ZTransfer 三视图定位、草稿、成员私聊与独立样例�
   const details=p.locator('.ag-detail-title');
   assert.equal(await details.textContent(),'修复断线重连');
   await p.fill('#ag-compose textarea','保留这个未发出的草稿');
-  await click(p,'layout','board');
-  assert.equal(await p.locator('.ag-board .ag-tile').count(),6);
-  assert.equal(await p.locator('.ag-board .ag-tile[aria-pressed=true]').getAttribute('data-id'),'reconnect');
-  assert.match(await p.locator('.ag-board [data-id=offline]').innerText(),/过期策略研究|研究分片过期策略/);
-  await click(p,'layout','org');assert.equal(await p.locator('.ag-node').count(),7);
+  await click(p,'layout','org');
+  assert.equal(await p.locator('.studio-wires path').count(),6);
+  assert.equal(await p.locator('.studio-node[data-tone=busy]').count(),2);
+  assert.equal(await p.locator('.ag-node').count(),7);
   assert.equal(await details.textContent(),'修复断线重连');
   await p.locator('.ag-node[data-member=delta] [data-ag=talk]').click();
   assert.match(await p.locator('.ag-chat .ag-subhead').innerText(),/Delta/);
@@ -59,21 +59,21 @@ test('V2-02 · ZTransfer 三视图定位、草稿、成员私聊与独立样例�
   await p.locator('.ag-post').getByText('另测断网').waitFor();
   await click(p,'talk','alpha');
   assert.equal(await p.inputValue('#ag-compose textarea'),'保留这个未发出的草稿');
-  await click(p,'layout','board');await p.reload();
-  await p.locator('.ag-board').waitFor();
+  await click(p,'layout','org');await p.reload();
+  await p.locator('.studio-tree').waitFor();
   assert.equal(await details.textContent(),'修复断线重连');
   await click(p,'layout','chat');
   assert.equal(await p.inputValue('#ag-compose textarea'),'保留这个未发出的草稿');
   assert.deepEqual(invocations,[]);assert.deepEqual(await read(p),before);
-  assert.equal(await p.evaluate(()=>ProjectAccess.identity()),null);
+  assert.deepEqual(await p.evaluate(()=>ProjectAccess.identity()),identity);
   await click(p,'reset-replay');await p.locator('#reset-replay-now').click();
   assert.equal(await p.inputValue('#ag-compose textarea'),'');
   assert.deepEqual(await read(p),before);
   await click(p,'sample');await click(p,'back');assert.equal(new URL(p.url()).hash,'#tasks');
 });
-test('AT-04 · 个人项目三视图、刷新保留真实身份、阶段、选中任务、私聊和未发草稿',async t=>{
+test('AT-04 · 个人项目会话与运行图、刷新保留真实身份、阶段、选中任务、私聊和未发草稿',async t=>{
   const {tab}=await lab(t);
-  const p=await tab('agent',ready()),before=await read(p);
+  const p=await legacyProject(tab,ready()),before=await read(p);
   await click(p,'task','b');await click(p,'talk','delta');
   await p.fill('#ag-compose textarea','请把断网复测纳入方案');
   await p.check('#ag-compose [name=impact]');
@@ -81,8 +81,9 @@ test('AT-04 · 个人项目三视图、刷新保留真实身份、阶段、选�
   await p.locator('.ag-post').getByText('请把断网复测纳入方案').waitFor();
   const id=await p.evaluate(()=>ProjectAccess.identity().instance);
   await p.fill('#ag-compose textarea','草稿，不应派工');
-  await click(p,'layout','org');await click(p,'layout','board');await p.reload();
-  await p.locator('.ag-board [data-id=b][aria-pressed=true]').waitFor();
+  await click(p,'layout','org');await p.reload();
+  await p.locator('.studio-tree').waitFor();
+  assert.equal(await p.locator('.ag-detail-title').textContent(),before.projects[0].tasks.find(t=>t.id==='b').title);
   await click(p,'layout','chat');
   assert.match(await p.locator('.ag-chat .ag-subhead').innerText(),/Delta/);
   assert.equal(await p.inputValue('#ag-compose textarea'),'草稿，不应派工');
@@ -108,10 +109,11 @@ test('AT-05 · 两个 Edge 标签页同时确认同一任务只有一个活动�
   assert.equal((await history(c)).latest[0].decision,'pending');assert.equal((await task(c)).progressLog.length,0);
   await click(c,'reject');await c.getByText(/填写退回原因/).first().waitFor();
   await c.fill('[data-ag-note]','没有实际的工具证据');await click(c,'reject');await pick(c,'retry').waitFor();
-  await click(c,'retry');await c.locator('#ag-retry [name=member]').selectOption('delta');
+  const tester=await c.evaluate(async()=>{const team=await AgentClient.request('/teams/roster?'+new URLSearchParams(AgentWorkflow.scope()));return team.members.find(x=>x.kind==='tester').id;});
+  await click(c,'retry');await c.locator('#ag-retry [name=member]').selectOption(tester);
   await c.locator('#ag-retry [type=submit]').click();await closed(c);
   const jobs=await history(c);
-  assert.equal(jobs.records[0].previousId,jobs.records[1].id);assert.equal(jobs.records[0].member,'delta');
+  assert.equal(jobs.records[0].previousId,jobs.records[1].id);assert.equal(jobs.records[0].member,tester);
 });
 test('V2-04 · 真实浏览器与服务端重开，原 nonce 失效，重新核对后恢复模拟运行',async t=>{
   const {tab,stop,server,dir}=await lab(t,{manualClock:true});

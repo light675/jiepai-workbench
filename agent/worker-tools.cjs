@@ -171,6 +171,7 @@ function authorized(cfg){
     ensure(Buffer.byteLength(stable(result))<=3000000,'回执过大。');
     return result;
   }
-  return {capabilities,probe,validate,execute,rules};
+  const chat=(packet,signal,timeout)=>require('./crew-peer.cjs').runText({tools,details,state,driver},packet,signal,timeout);
+  return {capabilities,probe,validate,execute,rules,chat};
 }
 module.exports={authorized,limits,resources};

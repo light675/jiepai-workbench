@@ -23,9 +23,9 @@ const AgentDiscussion=(()=>{
     const tags=[...marks,...files,x.revision?'指令 r'+x.revision:'',x.purpose==='model'?'模型回应':x.purpose==='fixture'?'测试替身':''].filter(Boolean);
     return (x.quote?'<blockquote>'+esc(x.quote.text)+'</blockquote>':'')+(tags.length?'<small>'+esc(tags.join(' · '))+'</small>':'')+
       '<div class="co-post">'+links.join('')+(own?act('quote','引用')+act('draft-msg','转任务')+
-      (m.health?.configured.real&&x.speaker==='user'?act('ask','指定模型回答'):'')+
-      (x.speaker==='user'&&x.channel===m.lead?(m.health?.configured.real?act('breakdownAsk','请总设计师拆解'):act('breakdownNew','拆成任务组')):''):
-        act('coop','查看重排','directives'))+'</div>';
+      (!window.Crew&&m.health?.configured.real&&x.speaker==='user'?act('ask','指定模型回答'):'')+
+      (x.speaker==='user'&&x.channel===m.lead&&!window.Crew?(m.health?.configured.real?act('breakdownAsk','请总设计师拆解'):act('breakdownNew','拆成任务组')):''):
+        act('talk','查看原会话',x.channel))+'</div>';
   }
   async function send(m,payload,resend=false){
     const channel=payload.channel;
@@ -37,7 +37,10 @@ const AgentDiscussion=(()=>{
     const body=resend||same?pending:confirmed;
     if(!body)return;
     m.retry[channel]=body;
-    try{await AgentClient.request('/messages',{...m.scope,...body});}
+    try{
+      if(window.Crew)await window.Crew.send(m,body);
+      else await AgentClient.request('/messages',{...m.scope,...body});
+    }
     catch(e){if(e.status&&e.status<500)delete m.retry[channel];throw e;}
     delete m.retry[channel];delete m.linked[channel];
     if(m.drafts[channel]?.trim()===body.text)delete m.drafts[channel];
@@ -50,19 +53,45 @@ const AgentDiscussion=(()=>{
   }
   async function render(c,screen,key){
     const {m,member,task,tasks,people,get,post,show,close,route,title,note,btn,check,text,field,raw,empty,when}=c;
+    if(screen==='pastPeers'){
+      const {items}=await get('/messages',{archive:'direct'});
+      m.pastPeers=items.filter(p=>p.count>0);
+      return show('历史私聊',note('这里保留已离开团队的成员与你的私聊，只能查阅。')+
+        (m.pastPeers.map(p=>'<section class="co-entry">'+title(p.name+' · '+StudioUI.role(p),btn('readDirect','查看记录',p.id))+
+          note(p.count+' 条消息 · '+when(p.at))+'</section>').join('')||empty('暂无已离开成员的私聊。')),
+        {readDirect:id=>route('pastConversation',id)});
+    }
+    if(screen==='pastConversation'){
+      const former=m.pastPeers?.find(p=>p.id===key);
+      if(!former)return route('pastPeers');
+      const offsets=[0];
+      const read=async()=>{
+        const batch=await get('/messages',{archive:'direct',channel:key,limit:100,after:offsets.at(-1)});
+        const pager=(offsets.length>1?btn('previous','上一页'):'')+(batch.more?btn('next','下一页'):'');
+        const rows=batch.items.map(item=>'<article class="co-entry"><div class="co-line"><strong>'+
+          esc(item.speaker==='user'?'我':former.name)+'</strong><time>'+esc(when(item.at))+'</time></div><p>'+esc(item.text)+'</p></article>');
+        return show(former.name+' · 历史私聊',title('只读 · 第 '+offsets.length+' 页',btn('allPeers','返回成员'))+
+          (rows.join('')||empty('暂无可查阅的消息。'))+'<div class="co-line">'+pager+'</div>',{
+          allPeers:()=>route('pastPeers'),
+          previous:()=>{if(offsets.length>1)offsets.pop();return read();},
+          next:()=>{if(batch.more)offsets.push(batch.after);return read();}
+        });
+      };
+      return read();
+    }
     if(screen==='topics'){
       const {items}=await get('/topics');m.topics=items;
       const archive=async(id,action)=>{await post('/topics',{id,action});if(action==='archive'&&id===m.channel){m.channel=m.lead;m.messages=[];}return route('topics');};
-      return show('主题会话',title('本项目 · '+items.length+' 个主题',btn('new','新建会话','','ag-primary'))+
-        note('同一成员可以有多个主题。归档会话可以恢复。跨会话分享内容前，先转为已确认的公告或知识。')+
-        (items.map(t=>'<section class="co-entry">'+title(t.label,btn('talk',t.archived?'查看':'继续',t.id)+
+      return show('管理群聊',title('项目会话 · '+items.length,btn('new','新建群聊','','ag-primary'))+
+        note('你可以加入项目内的所有群聊。归档后仍能查看和恢复消息。')+
+        (items.map(t=>'<section class="co-entry">'+title(t.label,btn('talk',t.archived?'查看':'进入会话',t.id)+
           btn(t.archived?'restore':'archive',t.archived?'恢复':'归档',t.id,'ag-quiet'))+note((t.archived?'已归档 · ':'')+
             types[t.kind]+' · '+t.audience.map(member).join('、'))+'</section>').join('')||empty('还没有自定义会话。')),
         {new:()=>route('newTopic'),archive:id=>archive(id,'archive'),restore:id=>archive(id,'restore')});
     }
     if(screen==='newTopic'){
-      return show('新建会话','<label>主题名称<input name="label" required maxlength="100" autofocus></label>'+
-        field('kind','会话类型',Object.entries(types),'topic')+note('主题选 1 位成员，双人会话选 2 位。群聊与临时讨论组至少 2 位。用户始终可以查看。')+
+      return show('新建群聊','<label>会话名称<input name="label" required maxlength="100" autocomplete="off" placeholder="例如 界面设计评审" autofocus></label>'+
+        field('kind','会话类型',Object.entries(types),'group')+note('群聊至少选 2 位成员，双人会话选 2 位，主题选 1 位。你可以随时参与。')+
         '<div class="co-picker">'+people.map(([id,n])=>check('audience',n,id,id===m.channel)).join('')+'</div>',
         {},'新建并进入',async fd=>{
           const t=await post('/topics',{kind:fd.get('kind'),label:fd.get('label'),audience:fd.getAll('audience')});
@@ -184,5 +213,5 @@ const AgentDiscussion=(()=>{
           });
       });
   }
-  return Object.freeze({render,extras,message,send,label,ask});
+  return Object.freeze({render,extras,message,send,label,ask,audience});
 })();

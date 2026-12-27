@@ -31,7 +31,7 @@ function declaration(model){
   ensure(model.channel==='opencode','计费声明仅用于 OpenCode。');
   const b=model.billing;
   object(b,b?.kind==='metered'?['kind','upperCents']:['kind']);
-  choice(b.kind,['included','metered']);
+  choice(b.kind,['included','metered','accepted']);
   if(b.kind==='metered')integer(b.upperCents,1,1000000000);
 }
 function select(model,catalog,limits){
@@ -43,6 +43,8 @@ function select(model,catalog,limits){
     if(!limits||cents>limits.cents)reject(409,'BUDGET','供应方单次费用上限超过团队或成员预算。');
     return {model:name,terms:'paid',cents};
   }
+  // Explicit per-model consent to provider billing. Unknown cost is never recorded as zero.
+  if(model.billing?.kind==='accepted')return {model:name,terms:'paid',cents:null};
   if(model.billing?.kind==='included')return {model:name,terms:'included'};
   if(free(name))return {model:name,terms:'free'};
   reject(409,'TERMS','请在角色设置核对该 OpenCode 模型的账号计费方式，未发起调用。');

@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {lab}=require('../../qa/ui-agent.cjs'),{transfer}=require('../../qa/coop.cjs');
+const {lab,legacyProject}=require('../../qa/ui-agent.cjs'),{transfer}=require('../../qa/coop.cjs');
 const {co,screen,apply,confirm,panel,active,file}=require('../../qa/host-ui.cjs');
 const field=(p,key,value)=>p.locator('#ag-coop [name="'+key+'"]'+(value?'[value="'+value+'"]':''));
 const view=p=>p.evaluate(()=>AgentClient.request('/rules?'+new URLSearchParams(AgentWorkflow.scope())));
@@ -10,7 +10,7 @@ async function policy(p,allow){
   await confirm(p);await screen(p,'rules');await p.locator('#ag-coop [data-co=newRule]').waitFor();
 }
 test('V10-01 · Edge 句式生成、修改条件、确认生效、下载真实备份、停用与撤销可核对',async t=>{
-  const {tab,server}=await lab(t,{manualClock:true}),p=await tab('agent',transfer());
+  const {tab,server}=await lab(t,{manualClock:true}),p=await legacyProject(tab,transfer());
   const old=await p.evaluate(()=>localStorage.getItem(STORAGE_KEY));
   const h=await active(p);await policy(p,['backup','inspect','review']);
   await co(p,'newRule');await screen(p,'ruleNew');
@@ -37,9 +37,9 @@ test('V10-01 · Edge 句式生成、修改条件、确认生效、下载真实�
   assert.equal(await p.evaluate(()=>localStorage.getItem(STORAGE_KEY)),old);
 });
 test('V10-02 · Edge 带入已核对迭代，等待指定时刻，不提前启动或跳过用户签收',async t=>{
-  const {tab,server}=await lab(t,{manualClock:true}),p=await tab('agent',transfer());
+  const {tab,server}=await lab(t,{manualClock:true}),p=await legacyProject(tab,transfer());
   await active(p);await policy(p,['cycle']);
-  await p.locator('#ag-coop .co-nav [data-tab=cycles]').click();await screen(p,'cycles');
+  await require('../../qa/ui-agent.cjs').openPanel(p,'cycles');
   await co(p,'create');await screen(p,'cycleNew');
   await field(p,'executor').selectOption('mock');await field(p,'mode').selectOption('stage');
   await field(p,'goal').fill('示例断线恢复');await field(p,'limits').fill('仅限演练，不对外提交');

@@ -107,6 +107,12 @@ function locks(db,key,actor,f){
   const args=deps.bindingsOf(actor,f),items=[];
   const active=db.prepare("SELECT COUNT(*) n FROM runs r JOIN bindings b ON r.binding_id=b.id LEFT JOIN reviews v ON v.run_id=r.id LEFT JOIN applications a ON a.review_id=v.id"+
     deps.where+" AND (r.status IN ('queued','running','paused','pausing','stopping','interrupted') OR v.decision='pending' OR a.status IN ('pending','failed'))").get(...args).n;
+  if(db.prepare('PRAGMA user_version').get().user_version>=11){
+    const working=db.prepare("SELECT count(*) n FROM crew_jobs WHERE scope=? AND state IN ('queued','running','waiting','stopping','paused')").get(key).n;
+    const windows=db.prepare("SELECT count(*) n FROM studio_windows WHERE scope=? AND state='running'").get(key).n;
+    if(working)items.push({type:'请在聊天中停止执行中的角色工作',n:working});
+    if(windows)items.push({type:'请在工作区菜单关闭 Windows 测试',n:windows});
+  }
   if(active)items.push({type:'存在在途、待验收或待回写运行',n:active});
   for(const [type,table,condition] of [
     ['派工单','work_orders','state IN '+deps.openStates],
@@ -193,6 +199,7 @@ function write(req,h,p,{reason,requestId=randomUUID(),by='user',fingerprint='',d
   }).map(t=>t.id);
   if(roots.length)deps.invalidate(db,h.scope,req.actor,scopeOf(h),roots,requestId,'托管任务进度已被修改，须复核关联结果。');
   journal(db,h.scope,'hosting.saved',h.id,by,{revision:n,digest,source,requestId});
+  if(source!=='secretary'&&req.store.version>=11)require('./studio.cjs').manual(req.store,h.scope,checked,requestId);
   return read(db,updated);
 }
 function personalEdit(req,key){
@@ -297,6 +304,7 @@ function transfer(req,key,op){
     let exported=h.export_digest;
     if(op==='release'){
       idle(db,key,actor,f);
+      if(store.version>=11)db.prepare("UPDATE studio_windows SET state='expired' WHERE scope=? AND state='waiting'").run(key);
       if(store.automation)require('./automation-policy.cjs').freeze(store,key,'主本正在退回。',actor);
       store.notices?.freeze(key,'主本正在退回。');
       const v=download(db,h);
@@ -314,6 +322,14 @@ function route(req,path){
   const {store:{db},actor,method}=req,{key,fields:f}=select(req);owner(actor);
   if(method==='GET'){
     const h=current(db,key);
+    if(path==='/hosting/history-actions'){
+      const panels={'存在在途、待验收或待回写运行':'queue','派工单':'queue','待核实的任务提案':'breakdowns','自主迭代':'cycles',
+        '模型调用':'calls','工程作业':'engineering','业务恢复':'versions','未决交付':'engineering','未结束专题会':'meetings'};
+      const items=locks(db,key,actor,f).filter(v=>Object.hasOwn(panels,v.type)).map(x=>({...x,panel:panels[x.type]}));
+      const rules=db.prepare("SELECT count(*) n FROM rules WHERE scope=? AND state='enabled'").get(key).n;
+      if(rules)items.push({type:'历史规则',panel:'rules',n:rules});
+      return {items};
+    }
     if(path==='/hosting'){
       if(!h&&f.hostId){
         const old=db.prepare('SELECT * FROM hosted_projects WHERE scope=? AND id=?').get(key,uuid(f.hostId));

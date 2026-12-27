@@ -72,14 +72,14 @@ const AgentKnowledge=(()=>{
       const fd=new FormData(form);m.kbQuery={q:fd.get('q').trim(),category:fd.get('category'),layer:fd.get('layer'),offset:0};
       return route('knowledge');
     };
-    const form=show('工程知识库',title('文档目录 · '+page.total,btn('toContext','装配上下文')+btn('newDoc','新建 / 导入','','ag-primary'))+
+    const form=show('工程知识库',title('文档目录 · '+page.total,btn('mount','挂载资料')+btn('newDoc','新建 / 导入','','ag-primary'))+
       '<div class="kb-filters"><label>搜索正文和标题<input type="search" name="q" placeholder="规则、协议或关键字" maxlength="140"'+attr('value',filter.q)+'></label>'+
       field('category','分类',[['','全部分类'],...Object.entries(categories)],filter.category)+field('layer','范围',[['','全部范围'],...Object.entries(layers)],filter.layer)+
       btn('find','检索')+'</div>'+(entries?'<section class="kb-list">'+entries+'</section>':empty(filter.q?'未找到匹配的条目。':'暂时没有条目。可以从一份工程规范或会议决议开始。'))+
       '<div class="co-line">'+(filter.offset?btn('prev','上一页'):'')+(filter.offset+80<page.total?btn('next','下一页'):'')+
       (filter.q||filter.category||filter.layer?btn('clear','清除条件'):'')+'</div>'+
       note('只有已批准的版本才可装入任务。全局条目会跨项目使用，请先去除私人信息。'),
-      {read:id=>route('doc',{id,revision:page.items.find(d=>d.id===id)?.revision}),newDoc:()=>route('writeDoc'),toContext:()=>route('context'),find:(_,form)=>search(form),
+      {read:id=>route('doc',{id,revision:page.items.find(d=>d.id===id)?.revision}),newDoc:()=>route('writeDoc'),mount:()=>route('libraryMount'),toContext:()=>route('context'),find:(_,form)=>search(form),
         prev:()=>move(filter.offset-80),next:()=>move(filter.offset+80),clear:()=>{m.kbQuery=null;return route('knowledge');}});
     if(form)form.elements.q.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();form.querySelector('[data-co=find]').click();}};
   }
@@ -110,7 +110,7 @@ const AgentKnowledge=(()=>{
       pick('tasks','适用任务',q.graph.tasks.map(t=>[t.id,t.title]),d.tasks)+
       pick('roles','适用职责',roles.map(kind=>[kind,AgentRoster.roles[kind]?.[0]||kind]),d.roles)+
       pick('nodes','适用节点',nodes.map(n=>[n.id,n.name]),d.nodes)+
-      check('automatic','批准后，在匹配的任务中自动选择。个人记忆仍需手工选择','yes',d.automatic)+seat,
+      check('automatic','批准后供匹配的任务和团队模型引用。个人记忆仍需手动选择','yes',d.automatic)+seat,
       {load:async(_,form)=>{
         const f=form.elements.md.files[0],v=await readFile(f);
         if(form.elements.content.value&&!confirm('将用所选文件替换当前编辑框的内容，继续吗？'))return;

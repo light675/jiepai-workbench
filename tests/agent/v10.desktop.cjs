@@ -52,7 +52,7 @@ test('AT-20 · 真实启动入口分别检查普通、模拟、仅工程、两�
     let i=0;
     for(const flags of [{},{demo:true},{engineering},{execution,engineering}]){
       const app=await desktop(scope,path.join(root,'路径 带空格 '+(++i)),flags);
-      assert.equal(app.health.version,10);
+      assert.equal(app.health.version,11);
       cleanup.shift();await app.stop();
     }
     fs.writeFileSync(execution,JSON.stringify({...f.policy,expiresAt:Date.now()-500}));

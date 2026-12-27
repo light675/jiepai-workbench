@@ -45,23 +45,6 @@ class DesktopProof {
         return b.ToString();
     }
     static void CheckModals(){
-        if(dialog=="winapp"){
-            Form own=null;
-            foreach(Form form in Application.OpenForms)if(form.Text=="Windows 测试"&&form.Visible){own=form;break;}
-            if(own!=null){
-                bool fixture=false,task=false,sample=false;
-                Button ok=null;
-                foreach(Control c in own.Controls){
-                    if(c.Text.Contains("本机联调 · 隔离样例"))fixture=true;
-                    if(c.Text.Contains("WindowsSmoke")&&c.Text.Contains("隔离样例"))sample=true;
-                    if(c is ComboBox&&((ComboBox)c).Items.Count==1&&c.Text.Contains("核对 Windows 内置程序"))task=true;
-                    if(c is Button&&c.Text=="确认测试")ok=(Button)c;
-                }
-                dialog="none";
-                if(fixture&&task&&sample&&ok!=null){approvedDialogs++;ok.PerformClick();}
-                else{failure=new Exception("不是隔离样例，拒绝测试");own.Close();}
-            }
-        }
         EnumThreadWindows(GetCurrentThreadId(),(h,data)=>{
             if(!IsWindowVisible(h)||Text(h,true)!="#32770")return true;
             string heading=Text(h);
@@ -358,15 +341,15 @@ class DesktopProof {
         await Expect("localStorage.getItem(STORAGE_KEY)===null","fresh personal workspace");
         if(demo){await Demo();return;}
         await Shot("start");
+        await Click(".ag-chat [data-ag=tasks]");
         await Click("[data-ag=sample]");
-        await Click("[data-ag=layout][data-id=board]");
-        await Until("document.querySelectorAll('.ag-board .ag-tile').length===6","board");
+        await Until("document.querySelectorAll('.ag-task-list .ag-task').length===6","sample tasks");
         await Click("[data-ag=layout][data-id=org]");
-        await Until("document.querySelectorAll('.ag-node').length===7","organization");
+        await Until("document.querySelectorAll('.ag-node').length===7&&document.querySelectorAll('.studio-wires path').length===6","organization");
         await Click("[data-ag=sample]");
         await Click("[data-ag=back]");
         await Until("location.hash==='#overview'","personal");
-        Mark("工作台、看板、组织图与返回个人项目");
+        Mark("工作台、样例任务、团队运行图与返回个人项目");
         await Click("#sidebar [data-action=new-project]");
         await Fill("#project-form [name=name]","桌面重开验收");
         await Fill("#project-form [name=role]","student");
@@ -418,6 +401,7 @@ class DesktopProof {
             await Shot("entry");
             await Click("#sidebar [data-action=new-project]");
             await Fill("#project-form [name=name]","本机联调 · 隔离样例");
+            await Fill("#project-form [name=saveLocation]","local");
             await Fill("#project-form [name=template]","empty");
             await Click("#project-form [type=submit]");
             await Until("!document.querySelector('#dialog').open&&currentProject().name==='本机联调 · 隔离样例'","cloud fixture");
@@ -445,15 +429,21 @@ class DesktopProof {
         await Until("JiepaiDesktop.getTestContext()?.tasks?.length===1&&currentProject().name==='本机联调 · 隔离样例'&&currentProject().tasks[0].title==='核对 Windows 内置程序'","cloud host",15000);
         if(stage=="cloud"){
             await Shot("hosted");
-            dialog="winapp";
+            await Click("#content [data-action=windows-history]");
+            await Until("!!document.querySelector('[name=smokeTask]')","manual smoke request");
+            await Click("#dialog .hs-results .ps-version button");
+            await Until("!document.querySelector('dialog[open]')","sample queued");
             await MenuItem("windows");
+            await Until("document.querySelector('[data-workspace=windows]').getAttribute('aria-checked')==='true'","Windows enabled");
             for(int n=0;n<530;n++){
                 await Task.Delay(95);
                 if(failure!=null)throw failure;
-                if(approvedDialogs==1&&!(bool)Field("testing")&&!(bool)Field("choosing"))break;
+                if(((string)Field("statusText")).Contains("6/6"))break;
             }
             var status=(string)Field("statusText");
-            Need(approvedDialogs==1&&status!=null&&status.Contains("6/6"),"native test did not pass");
+            Need(status!=null&&status.Contains("6/6"),"native test did not pass");
+            await MenuItem("windows");
+            await Until("document.querySelector('[data-workspace=windows]').getAttribute('aria-checked')==='false'","Windows disabled");
             Mark("仅确认当前样例任务，反向连接完成 6 项 WinForms 测试");
         }
         await Click("#content [data-action=windows-history]");
@@ -475,6 +465,7 @@ class DesktopProof {
         core.Reload();
         await Task.Delay(880);
         await Until("currentProject().name.includes('ZTransfer')&&document.querySelector('.ag-link-status')?.textContent==='本机已连接'","example");
+        await Click(".ag-chat [data-ag=tasks]");
         await Click(".ag-task-list [data-ag=task][data-id=b]");
         await Click(".ag-details [data-ag=preview]");
         await Until("!!document.querySelector('#ag-dispatch [name=scenario]')","dispatch");

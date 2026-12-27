@@ -1,0 +1,125 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {lab,ready,click,closed,read,legacyProject}=require('../../qa/ui-agent.cjs');
+const {screen}=require('../../qa/host-ui.cjs');
+const settled=p=>p.locator('#ag-root [data-connection=live]').waitFor();
+const room=p=>p.locator('.ag-chat .ag-subhead strong');
+const input=p=>p.locator('#ag-compose textarea');
+const roster=p=>p.evaluate(()=>AgentClient.request('/teams/roster?'+new URLSearchParams(AgentWorkflow.scope())));
+
+test('V11 · 主界面只提供对话与运行图，快捷入口指向当前项目，默认私聊总设计师',async t=>{
+  const {tab}=await lab(t),p=await tab('agent',ready());await settled(p);
+  const ids=css=>p.locator(css).evaluateAll(items=>items.map(i=>i.dataset.id||i.dataset.ag));
+  assert.deepEqual(await ids('.ag-layouts button'),['chat','org']);
+  assert.deepEqual(await ids('.ag-controls [data-ag]'),['releases','team','theme']);
+  assert.deepEqual(await ids('.studio-links [data-ag]'),['bulletins','knowledge','progressNotice']);
+  assert.equal(await p.locator('.ag-board,.ag-ribbon,.ag-side,.co-nav').count(),0);
+  assert.equal(await p.locator('.ag-peers [data-ag=talk]').count(),8);
+  const team=await roster(p);
+  assert.ok(team.enabled);assert.equal(team.revision,1);assert.equal(team.members.length,7);
+  assert.equal(await p.locator('.ag-peers [aria-pressed=true]').getAttribute('data-id'),team.lead);
+  assert.equal(await room(p).textContent(),'Alpha');
+  assert.ok(await p.locator('.ag-chat').getByText('总设计师',{exact:true}).isVisible());
+  assert.deepEqual(await ids('.ag-chat .studio-control button'),['pause','stop']);
+  await click(p,'coop','releases');await screen(p,'releases');
+  assert.equal(await p.locator('#dialog-title').textContent(),'工程交付');
+  await p.keyboard.press('Escape');await closed(p);
+  await click(p,'team');await p.locator('dialog.gt-window[open] .gt-layout').waitFor();
+  await p.keyboard.press('Escape');await p.locator('dialog.gt-window[open]').waitFor({state:'hidden'});
+  await click(p,'coop','progressNotice');await screen(p,'progressNotice');
+  await p.locator('#ag-coop [data-action=close]').click();await closed(p);
+  assert.equal(await room(p).textContent(),'Alpha');
+});
+
+test('V11 · 创建自定义群聊并进入，未点名只记录，群聊和各个私聊的草稿独立',async t=>{
+  const {tab}=await lab(t),p=await tab('agent',ready());await settled(p);
+  const before=await read(p),team=await roster(p);
+  const beta=team.members.find(r=>r.kind==='architect').id;
+  await input(p).fill('总设计师草稿');
+  await p.locator('.studio-group-title [aria-label=新建群聊]').click();await screen(p,'newTopic');
+  const form=p.locator('#ag-coop');
+  assert.equal(await form.locator('[name=kind]').inputValue(),'group');
+  await form.locator('[name=label]').fill('架构讨论 <A>');
+  await form.locator('[name=audience][value="'+beta+'"]').check();
+  await form.locator('[type=submit]').click();await closed(p);
+  await room(p).getByText('架构讨论 <A>',{exact:true}).waitFor();
+  await input(p).fill('只在这个群里记录');await input(p).press('Control+Enter');
+  await p.locator('.ag-post').getByText('只在这个群里记录',{exact:true}).waitFor();
+  const jobs=await p.evaluate(async()=>(await AgentClient.request('/crew?'+new URLSearchParams(AgentWorkflow.scope()))).jobs);
+  assert.equal(jobs.length,0);
+  await click(p,'talk','team');assert.equal(await room(p).textContent(),'项目讨论组');
+  await input(p).fill('全体讨论草稿');
+  await click(p,'talk',beta);assert.equal(await input(p).inputValue(),'');
+  await click(p,'talk',team.lead);assert.equal(await input(p).inputValue(),'总设计师草稿');
+  await click(p,'talk','team');assert.equal(await input(p).inputValue(),'全体讨论草稿');
+  await p.locator('.ag-peers').getByText('架构讨论 <A>').click();
+  await p.locator('.ag-post').getByText('只在这个群里记录',{exact:true}).waitFor();
+  await p.reload();await settled(p);
+  assert.deepEqual(await roster(p),team);
+  assert.deepEqual(await read(p),before);
+});
+
+test('V11 · 项目更新保留输入焦点与光标，运行图正确连接成员、任务及会话',async t=>{
+  const {tab}=await lab(t),p=await tab('agent',ready());await settled(p);
+  await input(p).fill('不要弄丢这个草稿');
+  const selection=await p.evaluate(()=>{
+    const el=document.querySelector('#ag-compose textarea');
+    el.focus();el.setSelectionRange(2,5);
+    AgentSpace.updated({...currentProject(),id:'other'});
+    AgentSpace.updated({...currentProject(),name:'秘书同步示例'});
+    const next=document.querySelector('#ag-compose textarea');
+    return [next===document.activeElement,next.selectionStart,next.selectionEnd,next.value,document.querySelector('.ag-project h1').textContent];
+  });
+  assert.deepEqual(selection,[true,2,5,'不要弄丢这个草稿','秘书同步示例']);
+  await click(p,'sample');await click(p,'layout','org');
+  const card=p.locator('.studio-node[data-member=gamma]');
+  assert.equal(await p.locator('.studio-wires path').count(),6);
+  assert.equal(await p.locator('.studio-node[data-tone=busy]').count(),2);
+  await card.locator('[data-ag=member]').click();
+  assert.match(await p.locator('.ag-details').innerText(),/执行者/);
+  await card.locator('.studio-job[data-id=reconnect]').click();
+  assert.equal(await p.locator('.ag-detail-title').textContent(),'修复断线重连');
+  await card.locator('[data-ag=talk]').click();
+  assert.equal(await room(p).textContent(),'Gamma');
+  await click(p,'sample');await settled(p);assert.equal(await input(p).inputValue(),'不要弄丢这个草稿');
+});
+
+test('V11 · 旧角色聊天原样保留，换团队后只显示确有历史的成员并且只能阅读',async t=>{
+  const {tab}=await lab(t),p=await legacyProject(tab,ready());
+  const entry=p.locator('.ag-people [data-id=pastPeers]');
+  assert.equal(await entry.count(),0);
+  await click(p,'talk','sigma');
+  await p.locator('.ag-post').getByText('旧版审计会话').waitFor();
+  await p.evaluate(()=>GlobalTeam.apply(AgentWorkflow.scope()));
+  await entry.waitFor();
+  assert.equal(await p.locator('.ag-peers [data-id=sigma]').count(),0);
+  const requests=[];p.on('request',req=>{if(req.method()==='POST')requests.push(new URL(req.url()).pathname);});
+  await entry.click();await screen(p,'pastPeers');
+  const form=p.locator('#ag-coop');
+  assert.equal(await form.locator('[data-co=readDirect]').count(),1);
+  await form.locator('[data-co=readDirect][data-key=sigma]').click();
+  await screen(p,'pastConversation');await form.getByText('旧版审计会话',{exact:true}).waitFor();
+  assert.equal(await form.locator('textarea,input,[type=submit],[data-ag=talk],[data-ag=quote]').count(),0);
+  await form.locator('[data-co=allPeers]').click();await screen(p,'pastPeers');
+  await p.keyboard.press('Escape');await closed(p);
+  assert.deepEqual(requests.filter(x=>x!=='/api/agent/stream-ticket'),[]);
+  await p.reload();await entry.waitFor();assert.equal(await room(p).textContent(),'Alpha');
+});
+
+test('V11 · 从通用任务交给已关联团队时只起草总设计师私聊，不自动发送，原草稿不会覆盖',async t=>{
+  const f=require('../../qa/real-lab.cjs').configFixture(t);
+  const {tab}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver:f.driver});
+  const p=await tab('tasks',ready()),requests=[];
+  p.on('request',r=>{if(r.method()==='POST'&&/\/(messages|runs|calls)$/.test(new URL(r.url()).pathname))requests.push(r.url());});
+  const delegate=()=>p.locator('#content [data-action=delegate][data-id=b]:visible').first().click();
+  await delegate();
+  await p.waitForFunction(()=>document.querySelector('#ag-compose textarea')?.value.startsWith('开始执行'));
+  assert.equal(await room(p).textContent(),'Alpha');
+  assert.equal(await p.locator('.ag-context [data-ag=task]').getAttribute('data-id'),'b');
+  assert.equal(await p.locator('#ag-dispatch').count(),0);
+  await input(p).fill('已有的未发消息');
+  await click(p,'back');await delegate();
+  await p.locator('.ag-banner').getByText(/已引用任务并保留原草稿/).waitFor();
+  assert.equal(await input(p).inputValue(),'已有的未发消息');
+  assert.deepEqual(requests,[]);
+});
