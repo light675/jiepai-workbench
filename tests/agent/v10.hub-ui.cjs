@@ -37,7 +37,9 @@ test('项目概览 · 登录后只读核对，手动启用托管，隔离样例�
   const posts=[],requests=[];
   p.on('request',r=>{
     const route=new URL(r.url()).pathname;
-    if(r.method()==='POST')posts.push(route);
+    // Reload may finish issuing its read-only live subscription after the page is visible.
+    // Keep every business POST observable, including unexpected writes during inspection.
+    if(r.method()==='POST'&&route!=='/api/agent/stream-ticket')posts.push(route);
     if(route.endsWith('/windows-test'))requests.push(r.method());
   });
   const raw=()=>p.evaluate(()=>localStorage.getItem(STORAGE_KEY)),before=await raw();
