@@ -17,6 +17,7 @@ namespace Jiepai {
         StreamWriter control;
         int serviceEpoch;
         internal bool ready,started,stopped,reconnecting;
+        bool preconnecting,activated;
         string failure;
         bool ended {get{return host.ended||IsDisposed;}}
         bool closing {get{return host.closing;}}
@@ -59,11 +60,26 @@ namespace Jiepai {
         void Abort(string message){host.Abort(message);}
         bool Confirm(string message){return host.Confirm(message);}
         void RequestExit(bool fromMenu,bool detached){host.RequestExit(fromMenu,detached);}
+        internal void Preconnect(){
+            if(!opt.Cloud||selected||started||ended||closing||requesting)return;
+            preconnecting=true;
+            StartAsync();
+        }
+        void ActivateCloud(){
+            if(!opt.Cloud||!selected||preconnecting||!loaded||!ready||offline||stopped||
+               closing||ended||activated||control==null)return;
+            activated=true;
+            Send("ACTIVATE");
+        }
         internal void EnterWorkspace(){
             if(ended||closing)return;
+            bool firstVisit=preconnecting;
+            preconnecting=false;
+            if(firstVisit&&offline&&!initializing&&!loaded){RetryCloud();return;}
             if(!started)StartAsync();
             else if(ready&&!loaded&&view==null&&!offline)RestoreContent();
             if(loaded){
+                ActivateCloud();
                 appliedTheme=-1;
                 FocusContent();
                 RefreshTitle();
@@ -74,7 +90,8 @@ namespace Jiepai {
         }
         void StartAsync(){
             if(ended||closing)return;
-            started=true;stopped=false;
+            started=true;stopped=false;activated=false;
+            if(opt.Cloud)host.UpdateRemoteState();
             startup.Start();
             int epoch=++serviceEpoch;
             try{

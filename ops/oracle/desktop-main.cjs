@@ -31,7 +31,7 @@ async function auxiliary(profile){
 function main(){
   for(const k of Object.keys(process.env))if(/^(?:NODE_|JIEPAI_|ELECTRON_|WEBVIEW2_)/i.test(k))delete process.env[k];
   process.env.NODE_DISABLE_COMPILE_CACHE='1';
-  let endRelay,watch,timer,claiming=false;
+  let endRelay,watch,timer,claiming=false,serverVersion,activation;
   let started=false,ready=false,ending=false,gone=false,c,link,profile,device,test,approval;
   const send=s=>{if(!gone&&!process.stdout.destroyed)process.stdout.write('JP1 '+s+'\n');};
   const lines=readline.createInterface({input:process.stdin,terminal:false,crlfDelay:Infinity});
@@ -68,16 +68,23 @@ function main(){
     if(!health?.ready||!health.hub)throw problem('HUB');
     if(ending)return;
     const fingerprint=new crypto.X509Certificate(profile.ca).fingerprint256.replaceAll(':','');
-    clearTimeout(watchdog);ready=true;
+    clearTimeout(watchdog);serverVersion=health.version;ready=true;
     send('BOOT 2 '+login.nonce);
     send('SESSION '+fingerprint+' '+c.sessionCookie());
     send('READY '+ORIGIN+'/#overview');
-    // Local test-node checks (including its load sampling) do not gate the UI.
-    if(health.version>=11)endRelay=require(path.join(engine,'agent/studio-git.cjs')).relay(c);
+  }
+  // A warm login only owns the session. Enable background work once, after
+  // the native window first selects this fully loaded workspace.
+  async function activate(){
+    if(serverVersion>=11)endRelay=require(path.join(engine,'agent/studio-git.cjs')).relay(c);
     try{device=await auxiliary(profile);}catch{device=null;}
     if(ending)device?.peer.close();
   }
   async function run(encoded){
+    if(!activation)throw problem('WINDOWS_POLICY');
+    await activation;
+    if(ending)return;
+    if(approval.signal.aborted)throw problem('CANCELLED');
     if(!device)throw problem('WINDOWS_POLICY');
     const input=context(encoded);
     const result=await smoke({profile,c,...device,engine,folder:__dirname,...input,signal:approval.signal,
@@ -87,6 +94,17 @@ function main(){
   function disarm(){
     watch=null;clearInterval(timer);approval?.abort();
     if(!ending)send('TEST OFF');
+  }
+  async function arm(encoded){
+    try{
+      if(!activation)throw problem('WINDOWS_POLICY');
+      const active=watch=context(encoded);
+      await activation;
+      if(ending||watch!==active)return;
+      if(!device)throw problem('WINDOWS_POLICY');
+      timer=setInterval(poll,4000);timer.unref();
+      send('TEST ON');void poll();
+    }catch(e){watch=null;if(!ending)send('TEST FAIL '+codeOf(e));}
   }
   async function poll(){
     const active=watch;
@@ -125,16 +143,13 @@ function main(){
       send('CLOSING');return void stop();
     }
     if(!ready)return;
-    if(line==='STATUS')return send('STATE '+(test?'ACTIVE':'IDLE'));
-    if(line==='CANCELTEST'){disarm();return;}
-    if(line.startsWith('WINLINK ')&&!test&&!watch){
-      try{
-        if(!device)throw problem('WINDOWS_POLICY');
-        watch=context(line.slice(8));timer=setInterval(poll,4000);timer.unref();
-        send('TEST ON');void poll();
-      }catch(e){send('TEST FAIL '+codeOf(e));}
+    if(line==='ACTIVATE'){
+      activation??=activate().catch(e=>fail(codeOf(e)));
       return;
     }
+    if(line==='STATUS')return send('STATE '+(test?'ACTIVE':'IDLE'));
+    if(line==='CANCELTEST'){disarm();return;}
+    if(line.startsWith('WINLINK ')&&!test&&!watch)return void arm(line.slice(8));
     if(line.startsWith('WINAPP ')&&!test){
       approval=new AbortController();
       test=run(line.slice(7)).catch(e=>{

@@ -122,6 +122,16 @@ namespace Jiepai {
         void WorkspaceLoaded(){
             startup.Stop();
             if(!testing)SetStatus("ready",opt.Cloud?"甲骨文已连接":"本机工作区");
+            ActivateCloud();
+            host.WorkspaceReady(this);
+        }
+        internal async void ShowRemoteState(string state){
+            if(opt.Cloud||opt.Profile==null||!loaded||!Alive(view))return;
+            try{
+                var core=view.CoreWebView2;
+                if(SafePage(core.Source))
+                    await core.ExecuteScriptAsync("window.JiepaiWorkspace?.remote?.("+new JavaScriptSerializer().Serialize(state)+")");
+            }catch{ /* A recreated local document will request the current state again. */ }
         }
 
         sealed class ProfileSettings {
@@ -224,6 +234,7 @@ namespace Jiepai {
                 ready=false;
                 retry.Visible=true;
                 SetStatus("offline",message);
+                host.UpdateRemoteState();
             }
             // If the renderer later exits too, expose the native recovery controls.
             // A still-readable offline view keeps its draft and always offers a way back.
@@ -328,7 +339,9 @@ namespace Jiepai {
                         }
                         // A missed file, redirect, invalid path or navigation is
                         // never a reason to load code or markup from the hub.
-                        if(DesktopPage.Api(method,route)&&(e.ResourceContext==CoreWebView2WebResourceContext.Fetch||
+                        // Background overview may only read data and subscribe to updates.
+                        bool readOnly=method=="GET"||route=="/api/agent/host-snapshot"||route=="/api/agent/stream-ticket";
+                        if((!preconnecting||readOnly)&&DesktopPage.Api(method,route)&&(e.ResourceContext==CoreWebView2WebResourceContext.Fetch||
                             e.ResourceContext==CoreWebView2WebResourceContext.XmlHttpRequest||route=="/api/agent/stream"))return;
                     }
                 }

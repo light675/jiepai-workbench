@@ -48,6 +48,14 @@ test('10.5 工作区 · 浏览器保持原保存状态，配对后键盘只激�
   assert.equal(await trigger(p).count(),1);
   assert.equal(await trigger(p).getAttribute('aria-label'),'本地工作区');
   assert.match(await trigger(p).innerText(),/已保存到本机/);
+  for(const [state,caption] of [['connecting','连接中…'],['ready','已连接'],['offline','未连接']]){
+    assert.equal(await p.evaluate(s=>window.JiepaiWorkspace.remote(s),state),true);
+    assert.equal(await menu(p).getAttribute('data-remote'),state);
+    assert.equal(await item(p,'cloud').locator('.ws-remote').textContent(),caption);
+    assert.equal(await menu(p).getAttribute('data-state'),'ready');
+    assert.match(await trigger(p).innerText(),/已保存到本机/);
+  }
+  assert.equal(await p.evaluate(()=>window.JiepaiWorkspace.remote('unknown')),false);
   assert.equal(await menu(p).locator('.ws-details').evaluate(el=>el.hidden),true);
   await trigger(p).focus();await p.keyboard.press('ArrowDown');
   assert.equal(await focus(p),'local');

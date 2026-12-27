@@ -75,6 +75,24 @@ namespace Jiepai {
             current.Visible=true;
             current.EnterWorkspace();
         }
+        // Never display the remote pane or change the selected project just to
+        // warm the connection. A real click can win the race and start it first.
+        internal void WorkspaceReady(WorkspacePane pane){
+            if(opt.Profile==null||ended||closing)return;
+            UpdateRemoteState();
+            if(pane!=local||opt.Cloud||cloud!=null||opt.Demo||opt.Legacy)return;
+            Queue(()=>{
+                if(ended||closing||requesting||shuttingDown||bootCancel||cloud!=null||
+                   current!=local||!local.loaded)return;
+                try{GetWorkspace(true).Preconnect();}
+                catch{local.ShowRemoteState("offline");}
+            });
+        }
+        internal void UpdateRemoteState(){
+            if(ended||closing||local==null||!local.loaded||opt.Profile==null)return;
+            local.ShowRemoteState(cloud!=null&&cloud.offline?"offline":
+                cloud!=null&&cloud.ready&&cloud.loaded?"ready":"connecting");
+        }
         void Display(WorkspacePane target){
             if(ended||closing)return;
             var old=current;

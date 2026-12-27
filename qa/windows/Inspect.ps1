@@ -2,11 +2,12 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Folder,[Parameter(Mandatory)][string]$Lab,[Parameter(Mandatory)][string]$Out,
     [switch]$Busy,[string]$LegacyFile,[string]$CloudProfile,[switch]$ApproveIsolatedSample,
-    [switch]$Workspace,[Alias('Profile','WorkspaceProfile')][string]$ProfilePath)
+    [switch]$Workspace,[switch]$WorkspaceChecks,[Alias('Profile','WorkspaceProfile')][string]$ProfilePath)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($Workspace -and (!$ProfilePath -or $CloudProfile -or $ApproveIsolatedSample -or $LegacyFile -or $Busy)){throw '单窗口验收只使用 -Workspace -ProfilePath，不能同时启用其他模式'}
 if($ProfilePath -and !$Workspace){throw '指定 -ProfilePath 时必须选择 -Workspace'}
+if($WorkspaceChecks -and !$Workspace){throw '额外工作区验收需配合 -Workspace 使用'}
 if($CloudProfile -and (!$ApproveIsolatedSample -or $LegacyFile -or $Busy)){throw '云端联调仅允许专用样例且须单独确认'}
 function Test-JiepaiChildPath([string]$Parent,[string]$Child){
     $prefix=[IO.Path]::GetFullPath($Parent).TrimEnd('\')+'\'
@@ -32,6 +33,7 @@ if($profileDir -and (!(Test-Path -LiteralPath $profileDir -PathType Container) -
 $App=Join-Path $Path '桌面验收'
 $ProfileRoot=Join-Path $Path '验收账户'
 $Steps=if($Workspace){@('workspace','workspace-reopen')}elseif($CloudProfile){@('cloud','cloud-reopen')}elseif($Busy){@('busy')}else{@('create','reopen')}
+if($WorkspaceChecks){$Steps+=@('workspace-offline','workspace-early')}
 [int[]]$Ports=if($Workspace){17644,17646}elseif($CloudProfile){17646}elseif($Busy){17645}else{17644}
 foreach($Stage in $Steps){
     $Dest=$Results+'-'+$Stage+'.json'
@@ -69,7 +71,8 @@ foreach($Stage in $Steps){
     $pi.Environment['TEMP']=$ProfileRoot
     $pi.Environment['TMP']=$ProfileRoot
     $pi.ArgumentList.Add($Stage);$pi.ArgumentList.Add($Dest)
-    if($profileDir){$pi.ArgumentList.Add($profileDir)}
+    if($Stage -eq 'workspace-offline'){$pi.ArgumentList.Add((Join-Path $ProfileRoot 'missing-connection'))}
+    elseif($profileDir){$pi.ArgumentList.Add($profileDir)}
     $proc=[Diagnostics.Process]::Start($pi)
     try{
         if(!$proc.WaitForExit(130000)){throw '隔离验证超时'}

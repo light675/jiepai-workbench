@@ -83,6 +83,9 @@ namespace Jiepai {
                     throw new IOException("Unexpected profile");
                 current=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=cover.BackColor,TabStop=true};
                 view=current;Controls.Add(current);cover.BringToFront();
+                // Hidden WinForms parents defer handle creation. Give WebView2 a
+                // native host without swapping panes or activating the window.
+                if(preconnecting&&(Handle==IntPtr.Zero||current.Handle==IntPtr.Zero))throw new InvalidOperationException();
                 await current.EnsureCoreWebView2Async(environment);
                 if(!Alive(current)||epoch!=serviceEpoch)return;
                 current.AllowExternalDrop=false;
@@ -114,7 +117,9 @@ namespace Jiepai {
                 core.FrameNavigationStarting+=(sender,e)=>e.Cancel=true;
                 core.NewWindowRequested+=(sender,e)=>ProjectWindow(core,epoch,e);
                 core.PermissionRequested+=(sender,e)=>e.State=CoreWebView2PermissionState.Deny;
-                core.WindowCloseRequested+=(sender,e)=>Queue(()=>RequestExit(false,false));
+                core.WindowCloseRequested+=(sender,e)=>Queue(()=>{
+                    if(Alive(current)&&selected&&Visible)RequestExit(false,false);
+                });
                 core.DownloadStarting+=SaveDownload;
                 core.ProcessFailed+=(sender,e)=>{
                     if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited||
@@ -165,7 +170,9 @@ namespace Jiepai {
                 };
                 core.Navigate(opt.Address);
             }catch(WebView2RuntimeNotFoundException){
-                if(!ended&&!closing)Abort("未检测到 Microsoft Edge WebView2 运行时。请按桌面版使用说明安装微软官方运行时，再重新打开节拍。");
+                if(ended||closing||epoch!=serviceEpoch)return;
+                if(opt.Cloud)CloudOffline("甲骨文视图无法启动，请核对 WebView2 运行时。");
+                else Abort("未检测到 Microsoft Edge WebView2 运行时。请按桌面版使用说明安装微软官方运行时，再重新打开节拍。");
             }catch(Exception e){
                 if(ended||closing||epoch!=serviceEpoch)return;
                 if(opt.Cloud){CloudOffline("无法验证甲骨文安全连接或打开桌面视图。");return;}
@@ -217,7 +224,7 @@ namespace Jiepai {
             if(downloads>0){
                 Program.Error("正在导出文件，请等保存完成后再退出。");return false;
             }
-            if(!loaded||view==null||view.IsDisposed)return true;
+            if(preconnecting||!loaded||view==null||view.IsDisposed)return true;
             try{
                 var core=view.CoreWebView2;
                 if(!SafePage(core.Source))throw new InvalidOperationException();
@@ -232,7 +239,7 @@ namespace Jiepai {
 
         void SaveDownload(object sender,CoreWebView2DownloadStartingEventArgs e) {
             var core=sender as CoreWebView2;
-            if(core==null||!SafePage(core.Source)||closing||requesting||
+            if(preconnecting||core==null||!SafePage(core.Source)||closing||requesting||
                 !e.DownloadOperation.Uri.StartsWith("blob:"+opt.Origin+"/",StringComparison.Ordinal)){
                 e.Handled=true;e.Cancel=true;return;
             }

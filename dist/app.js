@@ -467,7 +467,17 @@ window.JiepaiWorkspace=(()=>{
     update();
     return true;
   }
-  return Object.freeze({enable,status});
+  // The other workspace's connection must never replace local save feedback.
+  function remote(state){
+    const names={connecting:'连接中…',ready:'已连接',offline:'未连接'};
+    if(!menu||cloud||!Object.hasOwn(names,state))return false;
+    menu.dataset.remote=state;
+    const caption=menu.querySelector('.ws-remote');
+    caption.textContent=names[state];caption.hidden=false;
+    position();
+    return true;
+  }
+  return Object.freeze({enable,status,remote});
 })();
 function dismissToast() {
   const el = $('#toast');

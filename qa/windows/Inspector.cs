@@ -17,6 +17,7 @@ class DesktopProof {
     static Form win;
     static dynamic core;
     static bool workspace,allowCloud;
+    static long localShownAt,cloudWarmMs;
     static long lastAudit;
     static IntPtr initialWindow;
     static int initialPid;
@@ -77,6 +78,13 @@ class DesktopProof {
     static void Need(bool ok,string operation){
         if(!ok)throw new Exception(operation);
     }
+    static string Diagnostic(Exception error){
+        if(error==null)return null;
+        // File, WebView and connection errors may carry a profile path or
+        // authentication material. Only our fixed test assertions carry text.
+        if(!workspace||error.GetType()==typeof(Exception))return error.Message;
+        return error.GetType().Name;
+    }
     static object Field(object owner,string key){
         Need(owner!=null,"Missing owner for "+key);
         var field=owner.GetType().GetField(key,Flags);
@@ -130,6 +138,20 @@ class DesktopProof {
             "window.__jpInspectorGesture=false;el.addEventListener('click',e=>{window.__jpInspectorGesture=e.isTrusted&&navigator.userActivation.isActive},{capture:true,once:true});"+
             "return {x,y}})()"));
         Need(point!=null,"obscured "+selector);
+        // Retry replaces the original WebView. Witness its trusted navigation
+        // on the old core before disposal, not by evaluating a new document.
+        TaskCompletionSource<bool> retry=null;
+        if(workspace&&selector=="#workspace-menu [data-workspace=retry]"){
+            retry=new TaskCompletionSource<bool>();
+            object old=core;
+            var nav=old.GetType().GetEvent("NavigationStarting");
+            Action<object,object> observe=(sender,args)=>{
+                dynamic e=args;
+                if(e.Uri=="https://127.0.0.1:17646/?jp-workspace=retry")
+                    retry.TrySetResult(e.IsUserInitiated&&!e.IsRedirected);
+            };
+            nav.AddEventHandler(old,Delegate.CreateDelegate(nav.EventHandlerType,observe.Target,observe.Method));
+        }
         foreach(var type in new[]{"mouseMoved","mousePressed","mouseReleased"}){
             string message=json.Serialize(new {type=type,x=point["x"],y=point["y"],button=type=="mouseMoved"?"none":"left",
                 buttons=type=="mousePressed"?1:0,clickCount=type=="mouseMoved"?0:1});
@@ -137,6 +159,11 @@ class DesktopProof {
                 Mark("选择工作区 "+selector.Substring(selector.IndexOf('=')+1).TrimEnd(']'));
             Task done=core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",message);
             await done;
+        }
+        if(retry!=null){
+            await Task.WhenAny(retry.Task,Task.Delay(3000));
+            Need(retry.Task.IsCompleted&&retry.Task.Result,"untrusted retry navigation");
+            return;
         }
         await Expect("window.__jpInspectorGesture===true","untrusted gesture "+selector);
         await Js("delete window.__jpInspectorGesture");
@@ -166,8 +193,9 @@ class DesktopProof {
         Need(count==1,"extra packaged desktop process");
         if(!allowCloud){
             object cloud=Field("cloud");
-            Need(!Listening(17646)&&(cloud==null||(!(bool)Field(cloud,"started")&&!(bool)Field(cloud,"loaded")&&Field(cloud,"view")==null&&!(bool)Field(cloud,"offline"))),
-                "cloud started before a menu gesture");
+            Need(Object.ReferenceEquals(Field("current"),Field("local"))&&((Control)Field("local")).Visible,
+                "background connection replaced local workspace");
+            Need(cloud==null||!((Control)cloud).Visible,"cloud visible before a menu gesture");
         }
     }
     static void UsePane(bool cloud){
@@ -210,17 +238,53 @@ class DesktopProof {
         }
         throw new Exception("timeout switching workspace");
     }
+    static async Task<object> WaitForPreconnect(bool startedOnly){
+        long deadline=clock.ElapsedMilliseconds+35000;
+        while(clock.ElapsedMilliseconds<deadline){
+            if(failure!=null)throw failure;
+            object pane=Field("cloud");
+            if(pane!=null&&(bool)Field(pane,"started")){
+                Need(!(bool)Field(pane,"offline"),"background cloud offline");
+                if(startedOnly||((bool)Field(pane,"ready")&&(bool)Field(pane,"loaded"))){
+                    AuditWindow();
+                    return pane;
+                }
+            }
+            await Task.Delay(50);
+        }
+        throw new Exception("timeout waiting for background cloud");
+    }
     static async Task Workspace(){
         UsePane(false);AuditWindow();
         await Until("document.querySelector('#workspace-switch')?.dataset.cloud==='false'&&activeRole()==='general'","local general entry");
         await Expect("!AgentClient.hub&&!document.querySelector('#workspaceBar')&&document.querySelector('#workspace-menu').hidden","unexpected local interface");
         Need(win.GetType().GetField("workspaceBar",Flags)==null&&Field("current").GetType().GetField("workspaceBar",Flags)==null,"old native toolbar");
-        await Task.Delay(500);AuditWindow();
-        Mark("本机通用项目概览，未提前连接甲骨文");
+        Mark("本机通用项目概览，甲骨文未占用前台");
+        if(stage=="workspace-offline"){
+            await Until("document.querySelector('#workspace-menu').dataset.remote==='offline'","missing profile state");
+            Need(!Listening(17646)&&Listening(17644),"unexpected tunnel");
+            await Mouse("#navigation a[href='#tasks']");
+            await Until("location.hash==='#tasks'&&view==='tasks'&&!AgentClient.hub","local usable offline");
+            AuditWindow();
+            Mark("连接配置不可用时本机任务页仍可操作，无弹窗或隧道");
+            return;
+        }
+        if(stage=="workspace-early"){
+            object pending=await WaitForPreconnect(true);
+            object pipe=Field(pending,"control");
+            Need(pipe!=null&&!(bool)Field(pending,"activated"),"background connection already activated");
+            await SwitchTo(true,true);
+            Need(Object.ReferenceEquals(pending,Field("cloud"))&&Object.ReferenceEquals(pipe,Field("control"))&&
+                (bool)Field("activated"),"early switch started a second service");
+            await Expect("AgentClient.hub&&location.hash==='#overview'","early switch failed");
+            Mark("预连接期间点击，复用同一进程管道并激活一次");
+            return;
+        }
         const string preference="JSON.parse(localStorage.getItem(APPEARANCE_KEY))?.mode==='dark'&&document.documentElement.dataset.accent==='blue'";
         if(stage=="workspace-reopen"){
             await Expect(preference,"local appearance not saved across restart");
-            Mark("新进程只打开本地概览，保留已保存的外观");
+            await WaitForPreconnect(true);
+            Mark("重启默认本机概览，保留外观，后台连接启动后直接退出");
             return;
         }
         Need(Listening(17644),"missing local service");
@@ -234,11 +298,25 @@ class DesktopProof {
         string localStamp=await Js("performance.timeOrigin");
         Need(!String.IsNullOrEmpty(localStamp)&&localStamp!="null","local page identity");
         Mark("隔离本机保存外观并进入任务页，未新增项目或任务");
+        object warmed=await WaitForPreconnect(false);
+        object warmedView=Field(warmed,"view"),warmedPipe=Field(warmed,"control");
+        Need(!(bool)Field(warmed,"activated"),"warm-up must not activate auxiliary work");
+        Need(warmedView!=null&&warmedPipe!=null&&Listening(17646),"background connection missing");
+        await Until("document.querySelector('#workspace-menu')?.dataset.remote==='ready'","remote ready indicator");
+        cloudWarmMs=clock.ElapsedMilliseconds-localShownAt;
+        Mark("甲骨文后台预连接就绪");
+        await Expect("document.querySelector('#workspace-menu').dataset.state==='ready'&&location.hash==='#tasks'&&!AgentClient.hub","local pane interrupted");
+        dynamic warmedCore=((dynamic)warmedView).CoreWebView2;
+        string warmedStamp=await warmedCore.ExecuteScriptAsync("performance.timeOrigin");
         await SwitchTo(true,true);
         await Until("AgentClient.hub&&document.querySelector('meta[name=jiepai-hub]')?.content==='authenticated'&&location.hash==='#overview'","authenticated cloud overview",12000);
         await Expect("!document.cookie.includes('__Host-jp-')","session cookie visible to script");
         object cloudView=Field("view");
         string cloudStamp=await Js("performance.timeOrigin");
+        Need(Object.ReferenceEquals(warmed,Field("current"))&&Object.ReferenceEquals(cloudView,warmedView)&&
+            Object.ReferenceEquals(warmedPipe,Field("control"))&&warmedStamp==cloudStamp,"preconnected session replaced");
+        Mark("首次切换复用后台会话、浏览器及已加载页面");
+        Need((bool)Field("activated"),"explicit switch did not activate cloud");
         Need(!String.IsNullOrEmpty(cloudStamp)&&cloudStamp!="null"&&!Object.ReferenceEquals(localView,cloudView)&&
              !String.Equals((string)core.Environment.UserDataFolder,localProfile,StringComparison.OrdinalIgnoreCase),"workspace profiles not isolated");
         Mark("真实菜单切入已登录甲骨文，两个浏览器目录独立，未触发云端写入或测试");
@@ -322,6 +400,7 @@ class DesktopProof {
         await Until("location.hash==='#overview'&&!!document.querySelector('#content .overview-grid')&&document.querySelector('#content h1')?.textContent===currentProject().name&&document.querySelector('#navigation a[href=\"#overview\"]')?.innerText.includes('项目概览')","overview");
         if(!cloud&&!demo)await Expect("activeRole()==='general'","local default general view");
         if(stage=="create")await Shot("overview");
+        localShownAt=clock.ElapsedMilliseconds;
         Mark("启动直接显示项目概览");
         if(workspace){await Workspace();return;}
         if(cloud){await Cloud();return;}
@@ -487,7 +566,7 @@ class DesktopProof {
             PostMessage(win.Handle,0x112,(IntPtr)0xF060,IntPtr.Zero);
             return;
         }catch(Exception err){
-            failure=err;Mark("检查失败 "+err.Message);
+            failure=err;Mark("检查失败 "+Diagnostic(err));
         }
         try{
             if(core!=null)await Js("document.getElementById('dialog')?.close()");
@@ -522,7 +601,7 @@ class DesktopProof {
     [STAThread]
     static int Main(string[] args){
         stage=args[0];output=args[1];user=Environment.GetEnvironmentVariable("LOCALAPPDATA");
-        workspace=stage=="workspace"||stage=="workspace-reopen";
+        workspace=stage=="workspace"||stage=="workspace-reopen"||stage=="workspace-offline"||stage=="workspace-early";
         Need((user.Contains(@"\桌面版开发\临时\")||user.Contains(@"\节拍工程\验收临时105\"))&&File.Exists(Path.Combine(user,"qa-scope")),"test profile missing");
         Need(workspace||stage=="create"||stage=="reopen"||stage=="busy"||stage=="cloud"||stage=="cloud-reopen","unknown step");
         var app=Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"节拍.exe"));
@@ -537,7 +616,8 @@ class DesktopProof {
         }catch(Exception e){failure=e.GetBaseException();}
         tick.Stop();tick.Dispose();
         var final=new {stage=stage,passed=passed&&failure==null&&result==0,events=events,elapsedMs=clock.ElapsedMilliseconds,
-            result=result,error=failure==null?null:failure.Message,stack=failure==null?null:failure.StackTrace};
+            localOverviewMs=workspace?localShownAt:0,backgroundReadyAfterLocalMs=cloudWarmMs,
+            result=result,error=Diagnostic(failure),stack=workspace||failure==null?null:failure.StackTrace};
         File.WriteAllText(output,json.Serialize(final),new UTF8Encoding(false));
         return final.passed?0:1;
     }
