@@ -1,0 +1,15 @@
+[Unit]
+Description=Jiepai public GitHub inventory socket
+
+[Socket]
+ListenStream=/run/jiepai-intake.sock
+SocketUser=jiepai-hub
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+Backlog=2
+TriggerLimitIntervalSec=0
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

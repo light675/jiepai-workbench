@@ -2,6 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const path=require('node:path'),fs=require('node:fs');
 const {parse,environment}=require('../../agent/desktop.cjs');
+const {migrations}=require('../../agent/database.cjs');
 const {tmp}=require('../../qa/lab.cjs'),{desktop}=require('../../qa/desktop-session.cjs');
 const {configFixture}=require('../../qa/real-lab.cjs'),{fixture}=require('../../qa/engineering.cjs');
 test('AT-20 · 启动包手册内相对链接可达，验收矩阵包含二十项并能回指源码测试',()=>{
@@ -52,7 +53,7 @@ test('AT-20 · 真实启动入口分别检查普通、模拟、仅工程、两�
     let i=0;
     for(const flags of [{},{demo:true},{engineering},{execution,engineering}]){
       const app=await desktop(scope,path.join(root,'路径 带空格 '+(++i)),flags);
-      assert.equal(app.health.version,11);
+      assert.equal(app.health.version,migrations.length);
       cleanup.shift();await app.stop();
     }
     fs.writeFileSync(execution,JSON.stringify({...f.policy,expiresAt:Date.now()-500}));

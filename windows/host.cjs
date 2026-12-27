@@ -100,7 +100,7 @@ function presence(server,port,notify){
 // The checker reads the entire engine tree before the service or its database is opened.
 function verifyEngine(app){
   const proof=require(path.join(app,'agent/integrity.cjs')).check(app);
-  if(proof.version!=='11.0.1'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
+  if(proof.version!=='11.1.0'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
      typeof proof.commit!=='string'||!(/^[a-f0-9]{40}$/.test(proof.commit))||/^0+$/.test(proof.commit))throw Error('PACKAGE');
   return proof;
 }

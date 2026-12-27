@@ -6,14 +6,14 @@ const root=path.resolve(__dirname,'../..');
 const hash=f=>crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const run=(file,args,cwd=root)=>execFileSync(file,args,{cwd,windowsHide:true,encoding:'utf8'}).trim();
 const wrappers=['bootstrap.sh','setup.sh','client.cjs','contract.cjs','enroll.cjs','worker-profile.cjs','jiepai-hub.service',
-  'jiepai-worker.service','install-relay.sh','jiepai-relay.socket','jiepai-relay@.service','sshd-test.conf',
+  'jiepai-worker.service','jiepai-intake.socket','jiepai-intake@.service','install-relay.sh','jiepai-relay.socket','jiepai-relay@.service','sshd-test.conf',
   'Initialize-Desktop.ps1','Trust-TestRelay.ps1','Pair-Desktop.ps1','pair.cjs','tunnel.cjs','README.md'];
 function build(out,snapshot){
   assert.ok(path.isAbsolute(out)&&!fs.existsSync(out)&&!path.resolve(out).toLowerCase().startsWith(root.toLowerCase()+path.sep));
   const commit=run('git',['rev-parse','HEAD']);
   assert.match(commit,/^[a-f0-9]{40}$/);
   if(!snapshot)assert.equal(run('git',['status','--porcelain','--untracked-files=all']),'');
-  const name='Jiepai-Server-11.0.1-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
+  const name='Jiepai-Server-11.1.0-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
   fs.mkdirSync(out,{mode:0o700});fs.mkdirSync(dst,{mode:0o700});fs.mkdirSync(core,{mode:0o700});
   const sources=require('../pack-desktop.cjs').collect().filter(f=>/^(?:agent|dist|node_modules)\//.test(f.name)||
     ['LICENSE','package-lock.json','edge-server.cjs','ai-service.cjs','docs/ws-LICENSE.txt','docs/xterm-LICENSE.txt'].includes(f.name));

@@ -81,7 +81,10 @@ namespace Jiepai {
                 if(opt.Cloud)ReadCloudProfile();
                 control=LocalService.Start(opt,text=>Queue(()=>{if(epoch==serviceEpoch)Signal(text);}),
                     ()=>Queue(()=>{if(epoch==serviceEpoch)ServiceClosed();}));
-                if(opt.Cloud)LoginCloud();
+                if(opt.Cloud){
+                    LoginCloud();
+                    InitializeBrowser();
+                }
                 else control.WriteLine(opt.Message());
             }catch{
                 if(opt.Cloud)CloudOffline("无法读取甲骨文配置或启动连接，请核对配置与当前 Windows 用户。");
@@ -131,6 +134,7 @@ namespace Jiepai {
         }
         protected override void Dispose(bool disposing){
             if(disposing){
+                if(cloudLogin!=null)cloudLogin.TrySetResult(false);
                 if(themeTimer!=null)themeTimer.Dispose();
                 if(testTimer!=null)testTimer.Dispose();
                 if(startup!=null)startup.Dispose();

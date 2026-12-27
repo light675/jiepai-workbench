@@ -9,6 +9,7 @@ const {push}=require('./stream.cjs');
 const T=require('./teams.cjs'),Chat=require('./conversations.cjs'),Brain=require('./crew-brain.cjs');
 const Peer=require('./crew-peer.cjs'),CLI=require('./cli.cjs');
 const Checks=require('./crew-check.cjs');
+const Intake=require('./intake.cjs');
 const {safeText}=require('./workbox.cjs');
 const terminal=new Set(['failed','interrupted','stopped','done']);
 const chooseScope=fields=>Object.fromEntries(names.map(k=>[k,fields[k]]));
@@ -106,6 +107,8 @@ function create({store,local,calls,flags,globalTeam,studio,search=Brain.research
       const {lead,team}=T.roster(db,key);
       const prompt=targets.length===1&&targets[0]===lead?
         Brain.command(body.text.trim().replace(/^@[^\s，,：:]+[\s，,：:]+/u,'')):null;
+      if(prompt&&prompt!=='discuss'&&unfinished(key).some(Intake.analysis))
+        reject(409,'INTAKE_BUSY','请先等工程分析结束并核对建议，再决定是否开始。');
       const directive=prompt||'discuss',scope=chooseScope(body),at=now();
       db.prepare("INSERT OR IGNORE INTO crew_projects(scope,owner,source,identity,directive,revision,next_report,updated) VALUES(?,?,?,?,'discuss',1,?,?)")
         .run(key,actor.owner,actor.source,stable(scope),at+waitMs,at);
@@ -135,11 +138,19 @@ function create({store,local,calls,flags,globalTeam,studio,search=Brain.research
     const members=Object.fromEntries(db.prepare('SELECT member,mode FROM crew_members WHERE scope=?').all(key).map(v=>[v.member,v.mode]));
     const jobs=db.prepare("SELECT j.id,j.channel,j.member,j.state,j.reason,j.created AS at,j.started AS startedAt,j.ended AS endedAt,j.task_id AS taskId,j.model,j.node,j.result,j.directive,substr(m.body,1,100) AS text FROM crew_jobs j JOIN messages m ON m.scope=j.scope AND m.id=j.message WHERE j.scope=? ORDER BY j.created DESC,j.rowid DESC LIMIT 120")
       .all(key);
-    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs};
+    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs,...Intake.snapshot(store,key)};
   }
   function route(req,part){
     owner(req.actor);const {key}=project(req);
     if(req.method==='GET'&&part==='/crew')return list(key);
+    if(req.method==='POST'&&store.version>=12&&part==='/crew/analyze'){
+      write(()=>Intake.start(req,key,{room,allowed,mode,memberMode,schedule,unfinished,enabled:!flags.simulate&&(!!peer||flags.real)}));
+      return list(key);
+    }
+    if(req.method==='POST'&&store.version>=12&&part==='/crew/accept'){
+      write(()=>Intake.accept(req,key,record));
+      return list(key);
+    }
     if(req.method==='POST'&&part==='/crew/messages')return send(req,key);
     if(req.method==='POST'&&part==='/crew/control'){
       const f=req.body;
@@ -352,12 +363,13 @@ function create({store,local,calls,flags,globalTeam,studio,search=Brain.research
     ensure(j?.state==='running','用户或秘书已停止此工作。');
     const key=j.scope,summary=Brain.clean(out.summary);
     if(!receipt(key,'complete/'+j.id))return;
-    const results=actions(req,j,out,sources,candidate);
+    // Intake answers never reach the action executor, even if a repository tries to inject instructions.
+    const results=Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed}):actions(req,j,out,sources,candidate);
     const extra=results.join(' · ').slice(0,480);
     const text=extra?summary.slice(0,3990-extra.length)+'\n\n'+extra:summary;
     const msg=post(req,key,j.member,j.channel,text,j.task_id,j.message,local?.driver?.fixture?'fixture':'model');
     transition(j,'done',extra||'已回复',msg);
-    summarize(req,j);
+    if(!Intake.analysis(j))summarize(req,j);
   }
   function dirty(j){
     for(const {k,m} of store.studio?.notices?.values()||[]){
@@ -369,6 +381,7 @@ function create({store,local,calls,flags,globalTeam,studio,search=Brain.research
   }
   function check(j,h){
     if(closed||h.controller.signal.aborted)throw transient('CANCELLED','本轮已经停止。');
+    if(Intake.analysis(j))Intake.current(db,j.scope,j.root);
     const global=mode(j.scope),member=memberMode(j.scope,j.member);
     if(global!=='open'||member!=='open'){
       h.target=[global,member].includes('stopped')?'stopped':'paused';
@@ -427,7 +440,8 @@ function create({store,local,calls,flags,globalTeam,studio,search=Brain.research
       }
       async function run(again){
         check(j,h);
-        const input=write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),sources,delegated(j),candidate));
+        const input=write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),
+          sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j)));
         let result;
         if(remote){
           // Each user-requested resume is a new packet. The logical job keeps its

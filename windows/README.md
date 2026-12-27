@@ -1,4 +1,4 @@
-# 节拍 Windows 桌面客户端 11.0.1
+# 节拍 Windows 桌面客户端 11.1.0
 
 完整解压后双击 `节拍.exe`，默认进入**本机通用项目概览**。已配对的桌面快捷方式使用 `--profile`，在左下角的「本地工作区」菜单选择甲骨文或本机。从左侧「Agent 视图」进入协作。请保留同目录的 `support` 文件夹。[使用说明](使用说明.html)介绍项目迁移、备份和退出操作。
 
@@ -72,9 +72,9 @@ $app = Join-Path $base 'snapshot'
 ./windows/Build.ps1 @build -OutputDirectory $app -Snapshot
 ```
 
-[打包脚本](../qa/pack-desktop.cjs) 按[发布清单](../qa/release.cjs)从当前源码组装 11.0.1 引擎，校验运行依赖并生成 `support/app/release-manifest.json`。可用 `-ManifestSha256` 核对这份新清单的预期指纹。`-EngineSha256` 用于指定另行核准的输入 ZIP 指纹，Node.js 和许可证的固定校验仍生效。
+[打包脚本](../qa/pack-desktop.cjs) 按[发布清单](../qa/release.cjs)从当前源码组装 11.1.0 引擎，校验运行依赖并生成 `support/app/release-manifest.json`。可用 `-ManifestSha256` 核对这份新清单的预期指纹。`-EngineSha256` 用于指定另行核准的输入 ZIP 指纹，Node.js 和许可证的固定校验仍生效。
 
-构建结果以 JSON 输出，包含桌面程序版本 `11.0.1.0`、提交号及 `sha256`、`manifestSha256`、`smokeSha256`。发包时保留整个输出目录。程序内嵌组件清单，覆盖 WebView2、宿主、引擎校验入口、甲骨文辅助脚本和样例。启动时还会核对引擎文件清单。程序未用发行者证书签名，分发时请另行提供可信的校验值。
+构建结果以 JSON 输出，包含桌面程序版本 `11.1.0.0`、提交号及 `sha256`、`manifestSha256`、`smokeSha256`。发包时保留整个输出目录。程序内嵌组件清单，覆盖 WebView2、宿主、引擎校验入口、甲骨文辅助脚本和样例。启动时还会核对引擎文件清单。程序未用发行者证书签名，分发时请另行提供可信的校验值。
 
 ## 隔离验收
 

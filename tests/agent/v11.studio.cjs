@@ -40,11 +40,41 @@ test('V11 · 升级前自动备份，原有数据校验且二次启动不再迁�
   before.db.exec("INSERT INTO node_audit(id,owner,source,kind,actor,ts,entry) VALUES('qa','fixture','test','sample','user',137,'{}')");before.close();
   const s=openDatabase({dir});
   try{
-    assert.equal(s.version,11);assert.equal(verifyBackup(s.preMigration.file),10);
+    assert.equal(s.version,migrations.length);assert.equal(verifyBackup(s.preMigration.file),10);
     assert.equal(s.db.prepare('SELECT ts FROM node_audit').get().ts,137);
     assert.equal(s.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   }finally{s.close();}
   const after=openDatabase({dir});try{assert.ok(!after.preMigration);}finally{after.close();}
+});
+
+test('工程接入 · 升级历史 V11 时保留讨论状态，不生成来源、派工或已读回执',t=>{
+  const dir=tmp();t.after(()=>clean(dir));
+  const legacy=migrations.slice(0,11);
+  assert.equal(legacy.at(-1),'011-studio.sql');
+  assert.equal(migrations[legacy.length],'012-project-import.sql');
+  const old=openDatabase({dir,list:legacy});
+  try{
+    old.db.exec("INSERT INTO crew_projects VALUES('scope','owner','local','{}','discuss',4,0,137)");
+    old.db.exec("INSERT INTO crew_receipts VALUES('scope','receipt',137)");
+  }finally{old.close();}
+  assert.throws(()=>openDatabase({dir,beforeCommit(n){if(n===legacy.length+1)throw Error('模拟迁移中止');}}));
+  const prior=openDatabase({dir,list:legacy});
+  try{
+    assert.equal(prior.verify(),legacy.length);
+    assert.equal(prior.db.prepare("SELECT directive FROM crew_projects WHERE scope='scope'").get().directive,'discuss');
+  }finally{prior.close();}
+  const current=openDatabase({dir});
+  try{
+    assert.equal(verifyBackup(current.preMigration.file),legacy.length);
+    assert.equal(current.verify(),migrations.length);
+    assert.deepEqual({...current.db.prepare("SELECT directive,revision FROM crew_projects WHERE scope='scope'").get()},
+      {directive:'discuss',revision:4});
+    assert.equal(current.db.prepare("SELECT at FROM crew_receipts WHERE id='receipt'").get().at,137);
+    for(const table of ['project_imports','project_intake','role_receipts','crew_jobs'])
+      assert.equal(current.db.prepare('SELECT count(*) n FROM '+table).get().n,0,table);
+  }finally{current.close();}
+  const reopened=openDatabase({dir});
+  try{assert.ok(!reopened.preMigration);assert.equal(reopened.verify(),migrations.length);}finally{reopened.close();}
 });
 
 test('V11 · GitHub 发布协议只建私有库、逐项目编号，重试不改已有标签，不接受强推',async t=>{

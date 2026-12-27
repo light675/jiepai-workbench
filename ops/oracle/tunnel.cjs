@@ -61,6 +61,9 @@ async function open(profile,notify,session=client(profile.ca)){
         if(link.alive()&&page.text.includes('/hub/access.js'))return link;
       }catch(e){
         if(!['ECONNREFUSED','ECONNRESET','DEADLINE','EPIPE'].includes(e.code))throw e;
+        // A refused local socket is the normal state while OpenSSH verifies the
+        // host. Retry the local port quickly; keep the backoff for network errors.
+        if(e.code==='ECONNREFUSED'){await pause(65);continue;}
       }
       await pause(220);
     }

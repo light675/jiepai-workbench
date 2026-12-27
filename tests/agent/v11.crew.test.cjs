@@ -70,6 +70,59 @@ test('只有明确指令可开工、审查及自动下一阶段',()=>{
   assert.equal(Brain.command('直接'),null);
   assert.equal(Brain.command('开始执行后自动下一阶段'),'continuous');
 });
+async function linked(c){
+  const folder=require('node:path').join(c.dir,'..','fixture-'+randomUUID());
+  fs.mkdirSync(folder);
+  const file=require('node:path').join(folder,'main.js');
+  fs.writeFileSync(file,'function processOrder(){} // TODO add order tests\n');
+  const api=require('../../agent/project-import.cjs').create({picker:async()=>folder});
+  try{
+    const preview=await api({...c.req,body:{kind:'local',gitOnly:false}},'/project-import/preview');
+    await api({...c.req,body:{...c.body,ticket:preview.ticket}},'/project-import/bind');
+  }finally{fs.unlinkSync(file);fs.rmdirSync(folder);}
+  return (path,extra)=>c.store.crew.route({...c.req,body:{...c.body,...extra}},'/crew/'+path);
+}
+test('接续工程 · 新建仅载入各角色 MD，分析须单独发起，提案须本人确认，登记后仍未开工',async t=>{
+  const c=setup(t,p=>{
+    assert.ok(p.roleMd.length&&p.imported.includes('工程盘点'));
+    const actions=[{type:'task',title:'未经授权的实施'},{type:'ask',to:['engineer'],text:'实施'}];
+    if(p.role==='architect')return {summary:'这里有未测接口，需要核对。',actions};
+    assert.equal(p.role,'director');
+    assert.match(p.delegatedResults[0].reply,/未测接口/);
+    return {summary:'建议先补测试。',actions,proposals:[{title:'补充测试',text:'核实未测路径'},{title:'补交付说明',phase:'归档'}]};
+  });
+  const op=await linked(c),panel=()=>JSON.parse(c.db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(c.key).project);
+  await c.pump(400000);
+  assert.equal(c.history.length,0);assert.equal(c.list().loaded,7);assert.equal(c.list().jobs.length,0);
+  assert.equal(c.list().directive,'discuss');assert.equal(panel().tasks.length,0);
+  assert.throws(()=>op('analyze',{revision:1,confirmed:false}));
+  op('analyze',{revision:1,confirmed:true});
+  assert.throws(()=>op('analyze',{revision:1,confirmed:true}));
+  const jobs=await c.drain();
+  assert.deepEqual(jobs.map(j=>j.state),['done','done'],JSON.stringify(jobs));
+  assert.deepEqual(c.history.map(x=>x.role),['architect','director']);
+  const {root,proposals}=c.list().intake;
+  assert.equal(proposals.length,2);assert.equal(panel().tasks.length,0);
+  assert.throws(()=>op('accept',{confirmed:true,root,indices:[0,42]}));
+  assert.equal(panel().tasks.length,0);
+  op('accept',{confirmed:true,root,indices:[1]});
+  assert.equal(panel().tasks.length,1);assert.equal(panel().tasks[0].title,'补交付说明');
+  assert.equal(panel().tasks[0].status,'todo');assert.equal(c.list().directive,'discuss');
+  assert.throws(()=>op('accept',{confirmed:true,root,indices:[1]}));
+  await c.pump(3000);assert.equal(c.history.length,2);
+});
+test('接续工程 · 只讨论不泄露工程摘要，未完成授权或项目更新会阻止过期写入',async t=>{
+  const c=setup(t,p=>({summary:'需要讨论。',proposals:[{title:'旧建议'}]}));
+  const op=await linked(c);
+  c.send('接下来有什么选择？');await c.drain();
+  assert.equal(c.history[0].imported,undefined);
+  c.settings.auth=false;assert.throws(()=>op('analyze',{revision:1,confirmed:true}));c.settings.auth=true;
+  op('analyze',{revision:1,confirmed:true});await c.drain();
+  const {root}=c.list().intake;
+  Studio.manual(c.store,c.key,{...c.project,name:'用户修改了名称'},randomUUID());
+  assert.deepEqual(c.list().intake.proposals,[]);
+  assert.throws(()=>op('accept',{confirmed:true,root,indices:[0]}));
+});
 test('首次对话前就能收到通用面板的秘书通知，不擅自启动模型',async t=>{
   const c=setup(t,()=>{throw Error('未授权');});
   c.store.crew.changed(c.key,{id:randomUUID(),text:'目标调整',taskIds:[]});

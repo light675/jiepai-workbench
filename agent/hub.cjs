@@ -105,7 +105,13 @@ function createHub(input,options={}){
       auth.check(req);
       if(!runtime.health().ready)reject(503,'HUB','主控未就绪。');
       const url=req.url,read=req.method==='GET'||req.method==='HEAD';
-      if(url==='/hub/login')return respond(res,200,auth.login(req,res,await payload(req)));
+      if(url==='/hub/login'){
+        // Optional desktop protocol. Only successful same-origin logins can
+        // receive the runtime bootstrap. Old browser and CLI responses stay unchanged.
+        const result=auth.login(req,res,await payload(req));
+        if(req.headers['x-jiepai-bootstrap']==='1')result.desktop=runtime.desktopBootstrap();
+        return respond(res,200,result);
+      }
       if(url==='/hub/access.js'&&read)return res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'}).end(loginScript);
       const user=auth.get(req);
       if(!user&&read&&url==='/')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(loginPage);

@@ -239,6 +239,8 @@ function apply(req,key,id){
   }
   db.prepare('INSERT INTO global_team_links(scope,library,team,revision,applied_at) VALUES(?,?,?,?,?) ON CONFLICT(scope) DO UPDATE SET library=excluded.library,team=excluded.team,revision=excluded.revision,applied_at=excluded.applied_at')
     .run(key,libraryId(req.actor),resolved.id,data.revision,Date.now());
+  // Validate and load the role documents now. No CLI call, project job or task is created.
+  require('./intake.cjs').prepare(db,key,roleMd);
   return T.summary(db,req.actor,key,T.state(db,key));
 }
 function roleMd(db,key,id){

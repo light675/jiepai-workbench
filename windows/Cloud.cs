@@ -21,6 +21,8 @@ namespace Jiepai {
         string windowsProject="";
         internal string statusText="";
         string fingerprint,session;
+        TaskCompletionSource<bool> cloudLogin;
+        Task<long> verifiedAt;
 
         async void SetStatus(string state,string message){
             statusText=message;
@@ -55,6 +57,8 @@ namespace Jiepai {
                !Regex.IsMatch(settings.certificate??"",@"\A[A-F0-9]{64}\z"))throw new InvalidDataException();
             fingerprint=settings.certificate;
             session=null;
+            verifiedAt=null;
+            cloudLogin=new TaskCompletionSource<bool>();
         }
         void LoginCloud(){
             byte[] encrypted=File.ReadAllBytes(ConfigFile(opt.Profile,"access.dpapi"));
@@ -70,7 +74,13 @@ namespace Jiepai {
         }
         bool CloudSignal(string line){
             if(offline||closing)return true;
-            if(line.StartsWith("SESSION ",StringComparison.Ordinal)){
+            if(line=="VERIFY"){
+                if(ready||session!=null||verifiedAt!=null){
+                    CloudOffline("甲骨文连接状态异常，请重新连接。");return true;
+                }
+                splash.Text="正在验证安全连接…";
+                verifiedAt=VerifyEndpoint(fingerprint);
+            }else if(line.StartsWith("SESSION ",StringComparison.Ordinal)){
                 var parts=line.Split(' ');
                 if(ready||session!=null||parts.Length!=3||parts[1]!=fingerprint||
                    !Regex.IsMatch(parts[2],@"\A__Host-jp-[a-f0-9]{12}=[a-f0-9]{64}\z")){
@@ -82,8 +92,8 @@ namespace Jiepai {
                     CloudOffline("甲骨文服务地址或会话无效。");return true;
                 }
                 ready=true;
-                splash.Text="正在验证安全连接…";
-                InitializeBrowser();
+                splash.Text="正在打开甲骨文项目…";
+                cloudLogin.TrySetResult(true);
             }else if(line.StartsWith("TEST ",StringComparison.Ordinal)){
                 TestSignal(line);
             }else if(line.StartsWith("ERROR ",StringComparison.Ordinal)){
@@ -94,6 +104,8 @@ namespace Jiepai {
         void EndCloudConnection(){
             serviceEpoch++;
             session=fingerprint=null;
+            verifiedAt=null;
+            if(cloudLogin!=null)cloudLogin.TrySetResult(false);
             if(testTimer!=null)testTimer.Stop();
             var pipe=control;
             control=null;
@@ -163,9 +175,26 @@ namespace Jiepai {
                 }
             }
         }
+        static Task<long> VerifyEndpoint(string expected){
+            return Task.Run(()=>{
+                try{CheckEndpoint(expected);return System.Diagnostics.Stopwatch.GetTimestamp();}
+                catch{return 0L;}
+            });
+        }
         async Task ConfigureCloudBrowser(CoreWebView2 core,int epoch){
+            // Only the blank, isolated renderer may start before login. Neither a
+            // session cookie nor a navigation is possible until both checks finish.
+            var gate=cloudLogin;
+            if(gate==null||!(await gate.Task)||epoch!=serviceEpoch||ended||closing)
+                throw new InvalidDataException();
             string expected=fingerprint;
-            await Task.Run(()=>CheckEndpoint(expected));
+            if(!ready||session==null||expected==null)throw new InvalidDataException();
+            long stamp=await (verifiedAt??VerifyEndpoint(expected));
+            if(stamp==0)throw new InvalidDataException();
+            if(epoch!=serviceEpoch||ended||closing)return;
+            // Revalidate after a slow login, renderer start or machine suspend.
+            if(System.Diagnostics.Stopwatch.GetTimestamp()-stamp>2L*System.Diagnostics.Stopwatch.Frequency)
+                await Task.Run(()=>CheckEndpoint(expected));
             if(epoch!=serviceEpoch||ended||closing)return;
             await core.ClearServerCertificateErrorActionsAsync();
             if(epoch!=serviceEpoch||ended||closing)return;

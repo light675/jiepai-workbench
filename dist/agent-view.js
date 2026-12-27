@@ -126,7 +126,8 @@ const AgentViews=(()=>{
       const who=member(m,m.channel);
       const lead=m.channel===m.lead;
       const group=!who;
-      const message=lead?'先和总设计师讨论目标，确认方案后再开始执行。':
+      const message=lead?(m.crew?.loaded?'已载入 '+m.crew.loaded+' 名成员的角色说明。':'')+
+        (m.crew?.intake?'已接入「'+m.crew.intake.name+'」。先讨论目标，或点击「分析工程」核对已有成果。':'先和总设计师讨论目标，确认方案后再开始执行。'):
         group?'所有参与者都可以在这里交流。点名需要回复的成员，避免全员重复发言。':who.description||'向这位成员补充要求或询问进展。';
       return '<div class="ag-welcome"><div class="ag-welcome-mark">'+(who?avatar(who):icon('chat'))+'</div>'+
         '<h3>'+esc(lead?'这个项目想做什么？':who?who.name+' · '+StudioUI.role(who):AgentDiscussion.label(m,m.channel))+'</h3>'+

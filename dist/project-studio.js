@@ -16,16 +16,181 @@ const ProjectStudio=(()=>{
   async function openTeam(){
     try{await identity();await GlobalTeam.open();}catch(e){toast(e.message);}
   }
+  // Keep the preview capability in the current form only. It must never become
+  // part of a personal project, a cross-workspace draft, or GitHub metadata.
+  const pickers=new WeakMap();
+  const importPath='/project-import/';
+  const sourceName=kind=>({local:'本机目录',server:'服务器目录',github:'GitHub 仓库'})[kind];
+  function sourceField(attachOnly=false){
+    if(!hasService())return '';
+    const modes=[['directory',sourceName(AgentClient.hub?'server':'local')],['git','Git 仓库']];
+    if(!attachOnly)modes.unshift(['new','全新项目']);
+    return '<section class="ps-source field full" data-source-picker><input type="hidden" data-source-mode value="'+modes[0][0]+'">'+
+      '<div class="ps-modes" role="group" aria-label="工程来源">'+modes.map(([id,label],i)=>
+        '<button type="button" data-source-kind="'+id+'" aria-pressed="'+(!i)+'">'+label+'</button>').join('')+'</div>'+
+      '<div data-source-input hidden></div><div data-source-list hidden></div><div data-source-result hidden></div>'+
+      '<div data-source-status role="status" aria-live="polite" hidden></div></section>';
+  }
+  function summary(report,expanded=false){
+    const {git,stack=[]}=report;
+    const meta=[(report.truncated?'至少 ':'')+report.files+' 个文件',...stack.slice(0,5)];
+    if(git)meta.push(git.branch||'Git',git.head?.slice(0,10),Number.isInteger(git.dirty)?'未提交 '+git.dirty+' 项':'');
+    return '<div class="ps-snapshot"><strong>'+esc(report.name)+'</strong><small>'+esc(meta.filter(Boolean).join(' · '))+'</small>'+
+      '<details'+(expanded?' open':'')+'><summary>工程摘要</summary><div class="ps-copy">'+esc(report.summary)+'</div></details></div>';
+  }
+  const pickBtn=(action,label,index='')=>'<button type="button" class="button ghost" data-pick="'+action+'" data-row="'+index+'">'+esc(label)+'</button>';
+  function setupPicker(form,attachOnly=false){
+    const root=form.querySelector('[data-source-picker]');
+    if(!root||pickers.has(form))return;
+    const find=s=>root.querySelector(s),mode=find('[data-source-mode]'),area=find('[data-source-input]');
+    const list=find('[data-source-list]'),result=find('[data-source-result]'),status=find('[data-source-status]');
+    const save=form.querySelector('[data-co=bindSource]');
+    const team=form.elements.studioTeam,github=form.elements.studioPrivate,place=form.elements.saveLocation;
+    const name=form.elements.namedItem('name'),template=form.elements.template;
+    const planner=form.querySelector('[data-action=planner]'),role=form.elements.role;
+    let request=null,preview=null,folder=null,original=null,autofill='',defaultId='';
+    const importing=()=>mode.value!=='new';
+    const same=()=>!place||((place.value==='server')===AgentClient.hub);
+    const live=()=>form.isConnected&&dialog.open&&!form.hasAttribute('data-creating')&&!pendingSync;
+    function message(text,error=false){
+      status.hidden=!text;status.classList.toggle('ps-alert',error);status.textContent=text;
+    }
+    function clear(){
+      request?.abort();request=null;preview=null;message('');
+      root.removeAttribute('aria-busy');
+      result.replaceChildren();result.hidden=true;
+      if(save)save.disabled=true;
+      if(name&&autofill&&name.value===autofill)name.value='';
+      autofill='';
+    }
+    function updateTeam(id){
+      defaultId=id||defaultId;
+      if(team&&importing()&&!team.value){
+        const option=Array.from(team.options).find(o=>o.value===defaultId&&o.value)||Array.from(team.options).find(o=>o.value);
+        if(option)team.value=option.value;
+        locationChanged(form);
+      }
+    }
+    function change(kind){
+      clear();folder=null;list.hidden=true;list.replaceChildren();
+      const was=importing();mode.value=kind;
+      for(const btn of root.querySelectorAll('[data-source-kind]'))btn.setAttribute('aria-pressed',String(btn.dataset.sourceKind===kind));
+      if(!attachOnly&&was!==importing()){
+        if(importing()){
+          original={team:team.value,github:github.checked,disabled:place.disabled,template:template.value};
+          team.options[0].disabled=true;github.checked=false;place.disabled=true;
+          template.value='empty';template.disabled=true;
+          planner.hidden=true;updateTeam();
+        }else{
+          team.options[0].disabled=false;team.value=original.team;github.checked=original.github;
+          place.disabled=place.hasAttribute('data-paired')?navigator.onLine===false&&place.value==='local':original.disabled;
+          template.disabled=false;template.value=original.template;planner.hidden=false;
+        }
+        template.closest('label').hidden=importing();
+        role.closest('label').classList.toggle('full',importing());
+        locationChanged(form);
+      }
+      const dir=AgentClient.hub?'浏览服务器目录':'选择本机目录';
+      area.hidden=!importing();
+      area.innerHTML=kind==='new'?'':kind==='git'?
+        '<div class="ps-pick-row"><input type="text" aria-label="GitHub 仓库地址" data-git-url maxlength="300" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false">'+
+        pickBtn('url','读取仓库')+'</div><div class="ps-pick-row">'+pickBtn('directory',dir)+'<small>'+(AgentClient.hub?'服务器可读取公开仓库。私有仓库请选择已克隆的工程目录。':'也可选择已有 Git 工作区。远程仓库使用独立副本。')+'</small></div>':
+        '<div class="ps-pick-row">'+pickBtn('directory',dir)+'<small>只读盘点，保留原文件和未提交的修改。</small></div>';
+      if(kind!=='new'&&AgentClient.hub&&kind==='directory')void browse('');
+    }
+    async function run(path,params,busy){
+      if(!live()||!importing()||!same())return;
+      clear();
+      const task=request=new AbortController();
+      root.setAttribute('aria-busy','true');message(busy);
+      try{
+        await identity();
+        if(!live()||task!==request)return;
+        const out=await api(importPath+path,params,{signal:AbortSignal.any([task.signal,AbortSignal.timeout(180000)])});
+        if(live()&&task===request&&same()){message('');return out;}
+      }catch(e){
+        if(live()&&task===request)message(e.message||'无法读取工程，请重试。',true);
+      }finally{
+        if(task===request){request=null;root.removeAttribute('aria-busy');}
+      }
+    }
+    async function browse(cursor,more=false){
+      const out=await run('browse',{cursor},'正在读取服务器目录…');
+      if(!out)return;
+      const top=more?list.querySelector('.ps-dir-list').scrollTop:0;
+      if(more)out.dirs=[...folder.dirs,...out.dirs];
+      folder=out;list.hidden=false;
+      list.innerHTML='<div class="ps-pick-row">'+(out.parent!=null?pickBtn('up','上一级'):'')+
+        '<strong>'+esc(out.name||'服务器工作区')+'</strong>'+(out.selectable?pickBtn('use','使用此目录'):'')+'</div>'+
+        '<div class="ps-dir-list">'+(out.dirs.map((d,i)=>pickBtn('folder',d.name,i)).join('')||'<small>没有可浏览的子目录</small>')+
+        (out.more?pickBtn('more','更多目录'):'')+'</div>';
+      list.querySelector('.ps-dir-list').scrollTop=top;
+    }
+    async function read(data){
+      const out=await run('preview',data,data.kind==='github'?'正在获取独立副本并读取摘要…':'正在读取工程，请稍候…');
+      if(!out)return;
+      if(!out.ticket||!out.report)return message('没有可用的工程摘要，请重新选择。',true);
+      preview=out;list.hidden=true;result.hidden=false;result.innerHTML=summary(out.report);
+      if(name&&!name.value.trim()){autofill=String(out.report.name||'').trim().slice(0,80);name.value=autofill;}
+      if(save)save.disabled=false;
+      if(form.querySelector('.form-error'))form.querySelector('.form-error').hidden=true;
+    }
+    function readURL(){
+      const input=find('[data-git-url]'),url=input.value.trim();
+      if(!/^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\/?$/i.test(url)||url.includes('..')){
+        clear();message('请填写 https://github.com/所有者/仓库名，勿包含凭据或参数。',true);return;
+      }
+      void read({kind:'github',url:url.replace(/\/$/,'')});
+    }
+    root.addEventListener('click',e=>{
+      const b=e.target.closest('button');if(!b||!live())return;
+      const {sourceKind,pick,row}=b.dataset;
+      if(sourceKind){if(sourceKind!==mode.value&&(sourceKind==='new'||same()))change(sourceKind);return;}
+      if(request||!same())return;
+      const gitOnly=mode.value==='git';
+      switch(pick){
+        case 'directory':{
+          const input=find('[data-git-url]');if(input)input.value='';
+          return AgentClient.hub?browse(''):read({kind:'local',gitOnly});
+        }
+        case 'url':return readURL();
+        case 'up':return browse(folder.parent);
+        case 'folder':return browse(folder.dirs[Number(row)].cursor);
+        case 'more':return browse(folder.more,true);
+        case 'use':return read({kind:'server',cursor:folder.cursor,gitOnly});
+      }
+    });
+    root.addEventListener('input',e=>{
+      if(e.target.matches('[data-git-url]')){clear();list.hidden=true;}
+    });
+    root.addEventListener('keydown',e=>{
+      if(!e.isComposing&&e.key==='Enter'&&e.target.matches('[data-git-url]')){
+        e.preventDefault();if(!request)readURL();
+      }
+    });
+    const ticket=()=>{
+      if(!importing())return '';
+      if(!same())throw Error('请在工程所在的工作区重新选择目录。');
+      if(!preview?.ticket)throw Error(request?'正在读取工程，请等预览完成。':'请先选择工程并核对摘要。');
+      if(team&&!team.value)throw Error('请为已有工程选择协作团队。');
+      return preview.ticket;
+    };
+    pickers.set(form,{ticket,updateTeam});
+    if(attachOnly)change('directory');
+  }
   function teamField(){
     if(!hasService())return '';
     return '<div class="ps-picker field full" data-team-picker><label><span>协作团队</span>'+
       '<select name="studioTeam"><option value="">个人项目</option></select></label>'+
       '<label class="ps-private" hidden><input name="studioPrivate" type="checkbox" checked>用桌面端 GitHub 账号创建私有仓库，保存项目计划和交付版本</label>'+
-      '<small class="ps-tip" hidden>请在目标工作区选择团队，已有项目也可在「团队与资源」中接入。</small></div>';
+      '<small class="ps-tip" hidden>接入已有工程时，请先切换到工程所在工作区再新建。</small>'+
+      '<small class="ps-initialize" hidden>创建后仅初始化角色和职责说明，等待你与总设计师讨论。</small></div>';
   }
-  function selection(form){
+  function selection(form,transfer=false){
+    const ticket=pickers.get(form)?.ticket();
+    if(transfer)return null;
     const field=form.elements.studioTeam;
-    return field&&field.value?{team:field.value==='default'?'':field.value,github:!!form.elements.studioPrivate?.checked}:null;
+    return field&&field.value?{team:field.value==='default'?'':field.value,github:!!form.elements.studioPrivate?.checked,ticket}:null;
   }
   function locationChanged(form){
     const panel=form?.querySelector('[data-team-picker]');if(!panel)return;
@@ -33,11 +198,14 @@ const ProjectStudio=(()=>{
     const other=target&&((target.value==='server')!==AgentClient.hub);
     if(other)select.value='';
     select.disabled=!!other;
+    for(const b of form.querySelectorAll('[data-source-kind]:not([data-source-kind=new])'))b.disabled=!!other;
     panel.querySelector('.ps-tip').hidden=!other;
     panel.querySelector('.ps-private').hidden=!select.value;
+    panel.querySelector('.ps-initialize').hidden=!select.value;
   }
   async function populate(form){
     if(!form?.elements?.studioTeam)return;
+    setupPicker(form);
     locationChanged(form);
     try{
       if(!P.identity()){
@@ -47,6 +215,7 @@ const ProjectStudio=(()=>{
       if(!form.isConnected)return;
       const select=form.elements.studioTeam;
       for(const t of teams)select.add(new Option(t.name+' · '+t.roles.length+' 人'+(t.id===defaultTeam?' · 默认':''),t.id));
+      pickers.get(form)?.updateTeam(defaultTeam);
       locationChanged(form);
     }catch{
       if(form.isConnected)form.elements.studioTeam.add(new Option('团队目录暂不可用',''));
@@ -57,6 +226,10 @@ const ProjectStudio=(()=>{
     const digest=await hash(p);
     const out=await post(scope,'open',{project:p,digest});
     remember(scope,out.digest);
+    if(selected.ticket){
+      try{await api(importPath+'bind',{...scope,ticket:selected.ticket});}
+      catch(error){throw Object.assign(Error(error.message),{importPending:true});}
+    }
     if(selected.github)await post(scope,'github',{enabled:true});
   }
   function notice(s,error){
@@ -165,10 +338,42 @@ const ProjectStudio=(()=>{
     }
     return values;
   }
+  async function sourcePanel(c){
+    const {scope,show,route,title,btn,note,when}=c;
+    const back=()=>route('releases'),here=()=>route('releases','source');
+    const state=await api(importPath+'state?'+query(scope));
+    if(!state.absent){
+      return show('工程来源',title(sourceName(state.kind)||'已关联工程',btn('delivery','返回交付')+btn('syncSource','刷新摘要'))+
+        note('上次盘点 '+when(state.at)+' · 刷新后需重新确认分析，保留原文件，不会自动开工。')+summary(state.report,true),
+        {delivery:back,syncSource:async(_,form,button)=>{
+          button.disabled=true;button.textContent='正在刷新…';
+          try{
+            await api(importPath+'refresh',scope,{signal:AbortSignal.timeout(180000)});
+            if(c.valid()&&form.isConnected&&dialog.open)await here();
+          }finally{
+            button.disabled=false;button.textContent='刷新摘要';
+          }
+        }});
+    }
+    const form=show('工程来源',title('接入已有工程',btn('delivery','返回交付'))+
+      note('关联到当前项目，保留已有任务。请先核对摘要，再与总设计师讨论。')+sourceField(true)+
+      '<div class="co-line">'+btn('bindSource','确认关联','','ag-primary')+'</div>',{
+      delivery:back,
+      bindSource:async(_,current)=>{
+        const ticket=pickers.get(current)?.ticket();
+        if(!ticket||!c.valid())return;
+        await api(importPath+'bind',{...scope,ticket});
+        if(c.valid()&&current.isConnected&&dialog.open)await here();
+      }
+    });
+    if(form)setupPicker(form,true);
+    return form;
+  }
   async function panel(c,name,keyValue){
     const {m,scope,show,route,title,btn,note,when,check,field,empty,close,raw}=c;
     if(!linked(scope))await attach(m.project,scope);
     if(!linked(scope))return show('项目记录',note('请先在项目所属的工作区打开项目。'));
+    if(name==='releases'&&keyValue==='source')return sourcePanel(c);
     if(name==='progressNotice'){
       const out=await get(scope,'reports');
       return show('进度通知',title('项目秘书 · DSH QQ Bot')+
@@ -207,6 +412,7 @@ const ProjectStudio=(()=>{
     const legacy=detail?[]:(await api('/hosting/history-actions?'+query(scope))).items;
     const conflict=conflicts.has(idFor(scope));
     const actions={
+      projectSource:()=>route('releases','source'),
       save:()=>route('repository'),showVersion:id=>route('releases',id),backList:()=>route('releases'),
       resolveOld:id=>{if(legacy.some(item=>item.panel===id))return route(id);},
       stable:()=>route('versions'),legacy:()=>route('engineering'),
@@ -232,7 +438,7 @@ const ProjectStudio=(()=>{
       (v.published?'GitHub '+esc(v.published.slice(0,8)):data.github?'待同步':'工作区版本')+'</small></div>'+btn('showVersion','查看',v.id)+'</div>';
     return show('工程交付',(conflict?title('两边的进度均有改动',btn('reconcile','保留通用项目并备份另一份'))+raw('核对秘书记录',data.md,true):'')+
       (legacy.length?title('历史待处理')+legacy.map(a=>btn('resolveOld',a.type+' · '+a.n,a.panel)).join(''):'')+
-      title('阶段与版本',btn('save','保存版本','','ag-primary'))+
+      title('阶段与版本',btn('projectSource','工程来源')+btn('save','保存版本','','ag-primary'))+
       ([...phases].map(([key,list])=>'<section class="ps-group"><h4>'+esc(key)+'</h4>'+list.map(card).join('')+'</section>').join('')||empty('当前暂无交付版本。保存后可按阶段查看和下载。'))+
       '<details class="ps-settings"><summary>GitHub · '+(data.github?'私有版本库':'未启用')+'</summary>'+
       note(data.repo||'每个项目对应一个私有仓库。仅同步交付版本，桌面端在线并登录 GitHub 后上传。')+
@@ -241,5 +447,5 @@ const ProjectStudio=(()=>{
       title('项目记录',btn('markdown','下载 PROJECT.md'))+raw('当前计划与进度',data.md)+
       '<details class="ps-settings"><summary>历史交付</summary>'+btn('stable','稳定版本')+btn('legacy','历史工程记录')+'</details>',actions);
   }
-  return Object.freeze({attach,saved,init,openTeam,populate,teamField,selection,locationChanged,panel,activate,zip});
+  return Object.freeze({attach,saved,init,openTeam,populate,teamField,sourceField,selection,locationChanged,panel,activate,zip});
 })();

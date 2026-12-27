@@ -158,7 +158,13 @@ function createRuntime({env=process.env,dir=env.JIEPAI_DATA_DIR,open=openDatabas
   }
   const close=()=>{ clearInterval(timer);disconnect();store?.crew?.close();store?.studio?.close();store?.candidateTests?.close();store?.notices?.close();store?.terminals?.close();store?.network?.close();store?.apiShapes?.close();store?.reviewer?.close();calls?.close();calls=null;local?.close();local=null;store?.automation?.close();store?.close();store=null; };
   const monitor=()=>store?require('./supervision.cjs').summary(store):null;
-  return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,monitor,html:body=>flags.enabled
+  // Native clients can receive the same runtime nonce as the authenticated HTML.
+  // Keep it separate from health(), which is also used by local status probes.
+  function desktopBootstrap(){
+    if(!hub||!flags.enabled||!store)reject(503,'HUB','主控未就绪。');
+    return {nonce,health:health()};
+  }
+  return {flags,start,health,authorize,handle,close,advance,upgrade,disconnect,monitor,desktopBootstrap,html:body=>flags.enabled
     ?Buffer.from(body.toString('utf8').replace('name="jiepai-runtime" content="off"','name="jiepai-runtime" content="'+nonce+'"'))
     :body};
 }

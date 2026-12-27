@@ -9,7 +9,7 @@ const {nav,restore,closed}=require('./ui-agent.cjs');
 const {active,host,panel,co,confirm,screen,file,selectFile}=require('./host-ui.cjs');
 const {workspace}=require('./ztransfer.cjs');
 const {check}=require('../agent/integrity.cjs');
-const {hash}=require('../agent/database.cjs');
+const {hash,migrations}=require('../agent/database.cjs');
 async function run(source){
   assert.equal(process.platform,'win32');
   const initial=check(source);
@@ -37,7 +37,8 @@ async function run(source){
     const marker=html.match(/name="jiepai-runtime" content="([a-f0-9]{64})"/)?.[1];
     assert.ok(marker);
     const health=await (await fetch(origin+'/api/agent/health',{headers:{'x-jiepai-client':marker,connection:'close'}})).json();
-    assert.equal(health.ready,true);assert.deepEqual(health.configured,{enabled:true,simulate:false,real:false});
+    assert.equal(health.ready,true);assert.equal(health.version,migrations.length);
+    assert.deepEqual(health.configured,{enabled:true,simulate:false,real:false});
     report.launches.push({version:health.version,port:17642,entry:dir?'recovered':'cmd',grants:health.configured});
     assert.ok(fs.existsSync(path.join(dir||data,'runtime.sqlite')));assert.ok(!fs.existsSync(env.JIEPAI_DATA_DIR));
   }
@@ -84,8 +85,9 @@ async function run(source){
     const command=(...args)=>nodes('agent/maintenance.cjs',...args);
     const backup=command('backup',data);
     const verified=command('verify',backup.file);
-    assert.ok(verified.checked);assert.equal(verified.version,11);
+    assert.ok(verified.checked);assert.equal(verified.version,migrations.length);
     const restored=command('restore',backup.file,dest);
+    assert.equal(restored.version,migrations.length);
     assert.equal(hash(fs.readFileSync(restored.file)),backup.sha256);
     report.backup={hash:backup.sha256,verified,version:restored.version,host:before.digest};
     report.events.push('退出服务，在全新目录校验恢复');

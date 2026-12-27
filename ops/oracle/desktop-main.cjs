@@ -44,7 +44,7 @@ function main(){
     watch=null;clearInterval(timer);
     endRelay?.();
     device?.peer.close();
-    if(ready&&link?.alive())try{await c.logout();}catch{}
+    if(link?.alive()&&c?.sessionCookie())try{await c.logout();}catch{}
     await link?.close();
     send('STOPPED');
   }
@@ -60,10 +60,14 @@ function main(){
     const live=await open(profile,p=>{link=p;if(ending)void p.close();},c);
     if(ending){await live.close();return;}
     live.done.then(()=>{if(!ending)fail('CONNECT');});
-    await c.login(first.slice(6));first='';
+    // The SSH tunnel and the public login page are already verified and pinned.
+    // Let the native WebView run its own certificate check while we authenticate.
+    send('VERIFY');
+    const login=await c.login(first.slice(6),true);first='';
     if(ending){await c.logout();return;}
-    const health=await c.api('/health');
+    const health=login.health||await c.api('/health');
     if(!health?.ready||!health.hub)throw problem('HUB');
+    if(ending)return;
     // Missing or expired Windows test permission never blocks the project UI.
     try{device=await auxiliary(profile);}catch{device=null;}
     if(ending){device?.peer.close();return;}

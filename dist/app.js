@@ -1893,7 +1893,7 @@ const projectPeer = (() => {
     }
     if (server)server.disabled=!online;
     // Never silently change the destination already selected by the user.
-    field.disabled=!online&&field.value==='local';
+    field.disabled=!!field.form.querySelector('[data-source-kind]:not([data-source-kind=new])[aria-pressed=true]')||!online&&field.value==='local';
     field.form.querySelector('#destination-note').textContent=!online&&field.value==='server'?
       '当前离线。请等待连接恢复，或改选本机工作区。':projectLocationNote(field.value);
   }
@@ -1942,7 +1942,9 @@ async function saveCreatedProject(next,server,onHosting,selection=null) {
       if (!server && AgentClient.enabled) scope=await AgentWorkflow.ensure(projectId);
       if(selection)await ProjectStudio.activate(scope,currentProject(),selection);
       else await window.JiepaiProjectCreated?.({projectId,location:server?'server':'local',scope});
-    } catch (error) { if(selection)return 'team-pending'; }
+    } catch (error) { if(selection)return error.importPending?'import-pending':'team-pending'; }
+  } else if(selection) {
+    return 'team-pending';
   }
   return 'ok';
 }
@@ -1974,7 +1976,10 @@ async function createNewProject(form,next,count=0) {
   const destination = form.elements.saveLocation;
   const server = destination.value==='server';
   const transfer = projectPeer.paired() && destination.hasAttribute('data-paired') && server!==AgentClient.hub;
-  const selection=!transfer&&typeof ProjectStudio!=='undefined'?ProjectStudio.selection(form):null;
+  let selection=null;
+  try {
+    if(typeof ProjectStudio!=='undefined')selection=ProjectStudio.selection(form,transfer);
+  } catch(error){return formError(form,error.message);}
   const submit = form.querySelector('[type=submit]');
   const label = submit.textContent;
   const controls = [...dialog.querySelectorAll('input:enabled,select:enabled,textarea:enabled,button:enabled')];
@@ -1997,8 +2002,12 @@ async function createNewProject(form,next,count=0) {
     if (pendingSync && form.isConnected) showSyncWarning();
   }
   if (!form.isConnected || !dialog.open) return;
+  if(status==='import-pending'){
+    dialog.close();AgentSpace.enter();
+    return toast('项目已保存，工程关联待核对。请在「工程交付 → 工程来源」中查看或重试。');
+  }
   if(status==='team-pending'){
-    dialog.close();route('overview');return toast('项目已保存，团队或版本库尚未启用。请在「团队与资源」和「工程交付」中核对。');
+    dialog.close();route('overview');return toast(selection?.ticket?'项目已保存。请在「团队与资源」确认团队，再到「工程交付 → 工程来源」核对关联。':'项目已保存，团队或版本库尚未启用。请在「团队与资源」和「工程交付」中核对。');
   }
   if (status!=='ok' && status!=='pending') {
     if (transfer) return peerFailure(form,status);
@@ -2008,15 +2017,20 @@ async function createNewProject(form,next,count=0) {
   if (transfer) return toast(status==='pending'?'目标工作区已保存副本，请在甲骨文工作区核对托管状态。':
     server?'项目已在甲骨文工作区创建。':'项目已在本地工作区创建。');
   ganttOffset = 0;
-  if(selection&&status==='ok'){AgentSpace.enter();return;}
+  if(selection&&status==='ok'){
+    AgentSpace.enter();
+    toast(selection.ticket?'已关联工程，尚未开工。可先和总设计师讨论或选择「分析工程」。':'团队已初始化。请先与总设计师讨论方案。');
+    return;
+  }
   route(status==='ok' && count && VIEWS.tree ? 'tree' : 'overview');
-  toast(status==='pending' ? hostingPendingMessage :
+  toast(status==='pending' ? hostingPendingMessage+(selection?.ticket?' 确认后请在「工程交付 → 工程来源」重新接入。':'') :
     '已创建项目' + (count ? '，共 ' + count + ' 项任务' : '') + (server ? ' · 已保存到甲骨文' : ' · 仅本机'));
 }
 function showProjectForm(edit) {
   const project = edit ? currentProject() : {};
   const role = project.role || activeRole();
-  const fields = field('项目名称',input('name',project.name,'required maxlength="80" autofocus'),true) +
+  const fields = (!edit && typeof ProjectStudio!=='undefined'?ProjectStudio.sourceField():'') +
+    field('项目名称',input('name',project.name,'required maxlength="80" autofocus'),true) +
     dateFields(edit ? project.start : today(),project.due) +
     field('职业界面',select('role',roleOptions(role)),edit) +
     (edit ? '' : field('项目模板',select('template',option('empty','空白项目') + option('starter',ROLES[role].template)))) +

@@ -10,10 +10,11 @@ function client(ca){
   // TLS sockets never cross clients, profiles or certificate changes.
   const agent=new https.Agent({keepAlive:true,maxSockets:4,maxFreeSockets:2,timeout:15000});
   let cookie='',nonce='';
-  function request(path,body,auth=false,deadline=15000){
+  function request(path,body,auth=false,deadline=15000,bootstrap=false){
     if(!path.startsWith('/')||path.startsWith('//')||/[\\\r\n]/.test(path)||new URL(ORIGIN+path).origin!==ORIGIN)throw bad('BAD_ROUTE');
     const data=body===undefined?null:Buffer.from(JSON.stringify(body));
     const headers={origin:ORIGIN,'content-type':'application/json',...(auth?{'x-jiepai-auth':'1'}:{}),
+      ...(bootstrap&&path==='/hub/login'?{'x-jiepai-bootstrap':'1'}:{}),
       ...cookie?{cookie}:{},...nonce?{'x-jiepai-client':nonce}:{}};
     return new Promise((resolve,reject)=>{
       const req=https.request(ORIGIN+path,{ca,agent,rejectUnauthorized:true,minVersion:'TLSv1.2',headers,
@@ -37,11 +38,23 @@ function client(ca){
       req.on('close',()=>clearTimeout(timer));req.on('error',reject);req.end(data||undefined);
     });
   }
-  async function login(secret){
+  async function login(secret,desktop=false){
     if(!/^[a-f0-9]{64}$/.test(secret))throw bad('BAD_CREDENTIAL');
-    const response=await request('/hub/login',{secret},true);
-    cookie=response.headers['set-cookie'][0].split(';')[0];
-    if(!/^__Host-jp-[a-f0-9]{12}=[a-f0-9]{64}$/.test(cookie))throw bad('BAD_SESSION');
+    const response=await request('/hub/login',{secret},true,15000,desktop);
+    const session=response.headers['set-cookie']?.[0]?.split(';')[0];
+    if(!/^__Host-jp-[a-f0-9]{12}=[a-f0-9]{64}$/.test(session)||response.parsed?.ok!==true||
+       !Number.isSafeInteger(response.parsed.expires))throw bad('BAD_SESSION');
+    cookie=session;nonce='';
+    if(desktop&&Object.hasOwn(response.parsed,'desktop')){
+      const boot=response.parsed.desktop;
+      if(typeof boot?.nonce!=='string'||!/^[a-f0-9]{64}$/.test(boot.nonce)||
+          boot.health?.ready!==true||boot.health.hub!==true||!Number.isSafeInteger(boot.health.version))
+        throw bad('BAD_BOOTSTRAP');
+      nonce=boot.nonce;
+      return {expires:response.parsed.expires,health:boot.health};
+    }
+    // Earlier servers ignore the header. Keep the original, authenticated page
+    // and health checks for those servers only, without retrying a failed login.
     const page=await request('/');
     nonce=page.text.match(/name="jiepai-runtime" content="([a-f0-9]{64})"/)?.[1]||'';
     if(!page.text.includes('name="jiepai-hub"')||!nonce)throw bad('BAD_PAGE');

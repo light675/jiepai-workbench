@@ -35,6 +35,7 @@ function route(req) {
   if(/^\/(?:messages|topics|orders|queue|meetings|seats|attachments|bulletins|directives|calls|stream-ticket|controls\/(?:project|all))(?:\/|$)/.test(path))
     return require('./cooperation.cjs').cooperate(req,path);
   require('./actors.cjs').owner(actor);
+  if(/^\/project-import(?:\/|$)/.test(path))return require('./project-import.cjs').route(req,path);
   if(/^\/global-team(?:\/|$)/.test(path))return require('./global-team.cjs').route(req,path);
   if(/^\/studio(?:\/|$)/.test(path))return require('./studio.cjs').route(req,path);
   if(/^\/crew(?:\/|$)/.test(path)&&store.crew)return store.crew.route(req,path);
