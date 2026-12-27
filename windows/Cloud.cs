@@ -15,55 +15,25 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
 namespace Jiepai {
-    internal sealed partial class DesktopWindow {
-        ToolStrip workspaceBar;
-        ToolStripButton localButton,cloudButton,testButton;
-        ToolStripLabel workspaceStatus;
+    internal sealed partial class WorkspacePane {
         Timer testTimer;
-        bool offline,testing,cancelling,choosing,exitApproved;
+        internal bool offline,testing,cancelling,choosing;
+        internal string statusText="";
         string fingerprint,session;
 
-        void BuildWorkspaceBar(){
-            workspaceBar=new ToolStrip {
-                Dock=DockStyle.Top,GripStyle=ToolStripGripStyle.Hidden,RenderMode=ToolStripRenderMode.System,
-                Font=Font,Padding=new Padding(8,3,8,3),CanOverflow=true,TabStop=true,AccessibleName="工作位置"
-            };
-            localButton=new ToolStripButton("本机"){Checked=!opt.Cloud,ToolTipText="打开本机工作台，项目数据独立保存"};
-            cloudButton=new ToolStripButton("甲骨文"){Checked=opt.Cloud,ToolTipText="打开甲骨文工作台"};
-            testButton=new ToolStripButton("Windows 测试"){Enabled=false,ToolTipText="在甲骨文托管的项目中选择任务，确认后运行本机隔离样例"};
-            workspaceStatus=new ToolStripLabel(opt.Cloud?"正在连接…":"正在启动…"){Margin=new Padding(12,0,6,0)};
-            localButton.Click+=(s,e)=>{if(opt.Cloud)StartOther("--profile \""+opt.Profile+"\"");else FocusContent();};
-            cloudButton.Click+=(s,e)=>{
-                if(!opt.Cloud)StartOther("--cloud \""+opt.Profile+"\"");
-                else if(offline)RetryCloud();
-                else FocusContent();
-            };
-            testButton.Click+=(s,e)=>{if(testing)CancelTest();else SelectTest();};
-            workspaceBar.Items.AddRange(new ToolStripItem[]{
-                localButton,cloudButton,new ToolStripSeparator(),testButton,workspaceStatus
-            });
-            Controls.Add(workspaceBar);
-            workspaceBar.SendToBack();
-            ApplyWorkspaceTheme(false);
-            testTimer=new Timer {Interval=40000};
-            testTimer.Tick+=(s,e)=>CancelTest();
-        }
-        void ApplyWorkspaceTheme(bool dark){
-            if(workspaceBar==null)return;
-            workspaceBar.BackColor=dark?Color.FromArgb(27,32,38):Color.FromArgb(246,248,250);
-            workspaceBar.ForeColor=dark?Color.WhiteSmoke:Color.FromArgb(35,49,57);
-            workspaceStatus.ForeColor=dark?Color.FromArgb(180,201,206):Color.FromArgb(72,98,103);
-            foreach(var b in new[]{localButton,cloudButton,testButton}){
-                b.ForeColor=b.Checked?Color.FromArgb(18,84,101):workspaceBar.ForeColor;
-            }
+        async void SetStatus(string state,string message){
+            statusText=message;
+            if(opt.Profile==null||!loaded||!Alive(view))return;
+            try{
+                var core=view.CoreWebView2;
+                if(!SafePage(core.Source))return;
+                var enc=new JavaScriptSerializer();
+                await core.ExecuteScriptAsync("window.JiepaiWorkspace?.status("+enc.Serialize(state)+","+enc.Serialize(message)+")");
+            }catch{ /* A closed view has no status line. */ }
         }
         void WorkspaceLoaded(){
-            if(workspaceBar==null)return;
             startup.Stop();
-            if(!testing){
-                workspaceStatus.Text=opt.Cloud?"甲骨文已连接":"本机工作区";
-                testButton.Enabled=opt.Cloud&&!choosing;
-            }
+            if(!testing)SetStatus("ready",opt.Cloud?"甲骨文已连接":"本机工作区");
         }
 
         sealed class ProfileSettings {
@@ -98,7 +68,6 @@ namespace Jiepai {
             }finally{Array.Clear(key,0,key.Length);}
         }
         bool CloudSignal(string line){
-            if(line=="CLOSING"||line.StartsWith("KEEP ",StringComparison.Ordinal))return false;
             if(offline||closing)return true;
             if(line.StartsWith("SESSION ",StringComparison.Ordinal)){
                 var parts=line.Split(' ');
@@ -112,7 +81,7 @@ namespace Jiepai {
                     CloudOffline("甲骨文服务地址或会话无效。");return true;
                 }
                 ready=true;
-                workspaceStatus.Text="正在验证安全连接…";
+                splash.Text="正在验证安全连接…";
                 InitializeBrowser();
             }else if(line.StartsWith("TEST ",StringComparison.Ordinal)){
                 if(testing)TestSignal(line);
@@ -135,40 +104,32 @@ namespace Jiepai {
                 try{pipe.Dispose();}catch(IOException){}
             }
             testing=cancelling=false;
+            stopped=true;
         }
         void CloudOffline(string message){
-            if(ended||closing||offline)return;
-            offline=true;
-            startup.Stop();
-            EndCloudConnection();
-            // A disconnect can arrive while the user is still reviewing a form.
-            if(exitApproved||shuttingDown){Finish();return;}
-            ready=false;
-            testButton.Enabled=false;testButton.Text="Windows 测试";
-            cloudButton.Text="重试甲骨文";
-            workspaceStatus.Text="未连接";
-            workspaceStatus.ToolTipText=message;
-            // Keep a previously loaded document available to copy unsaved text.
-            // Its network handlers are invalidated by the service epoch.
-            if(loaded){
-                workspaceStatus.Text="已断开，请保留未保存的内容";
-                return;
+            if(ended||closing)return;
+            if(!offline){
+                offline=true;
+                startup.Stop();
+                EndCloudConnection();
+                // A disconnect can arrive while the user is still reviewing a form.
+                ready=false;
+                retry.Visible=true;
+                SetStatus("offline",message);
             }
-            splash.Text=message+"\n可点击上方「本机」继续工作，或重试连接。";
-            cover.Visible=true;
-            cover.BringToFront();
+            // If the renderer later exits too, expose the native recovery controls.
+            // A still-readable offline view keeps its draft and always offers a way back.
+            if(loaded&&Alive(view))return;
+            splash.Text=message+"\n可以返回本地工作区，或重新连接。";
+            cover.Visible=true;cover.BringToFront();
         }
         async void RetryCloud(){
-            if(!offline||initializing||requesting||closing||ended)return;
-            requesting=true;
+            if(!offline||initializing||requesting||closing||ended||!selected||host.delivering)return;
+            reconnecting=true;
             bool leave=await MayLeave(true);
-            requesting=false;
-            if(!leave||closing||ended)return;
-            loaded=false;
-            offline=false;
-            cloudButton.Text="甲骨文";
-            workspaceStatus.Text="正在连接…";
-            workspaceStatus.ToolTipText="";
+            reconnecting=false;
+            if(!leave||closing||ended||!selected)return;
+            loaded=false;offline=false;retry.Visible=false;
             splash.Text="正在重新连接甲骨文…";
             cover.Visible=true;cover.BringToFront();
             StartAsync();
@@ -270,7 +231,7 @@ namespace Jiepai {
             return line.Length<=limit?line:line.Substring(0,limit)+"…";
         }
         bool CanTest(int epoch){
-            return opt.Cloud&&epoch==serviceEpoch&&ready&&!offline&&!requesting&&loaded&&Alive(view)&&
+            return opt.Cloud&&selected&&Visible&&epoch==serviceEpoch&&ready&&!offline&&!requesting&&loaded&&Alive(view)&&
                 CloudOriginOnly(view.CoreWebView2.Source)&&SafePage(view.CoreWebView2.Source);
         }
         string PickTask(TestContext ctx){
@@ -307,7 +268,7 @@ namespace Jiepai {
                 form.Controls.AddRange(new Control[]{heading,caption,list,note,cancel,ok});
                 form.AcceptButton=cancel;form.CancelButton=cancel;
                 form.ResumeLayout(true);
-                if(form.ShowDialog(this)!=DialogResult.OK||list.SelectedIndex<0)return null;
+                if(form.ShowDialog(host)!=DialogResult.OK||list.SelectedIndex<0)return null;
                 return ctx.tasks[list.SelectedIndex].id;
             }
         }
@@ -315,7 +276,6 @@ namespace Jiepai {
             if(choosing||testing)return;
             int epoch=serviceEpoch;
             choosing=true;
-            testButton.Enabled=false;
             try{
                 if(!CanTest(epoch))return;
                 // This is strictly a native, user-initiated read. No WebMessage,
@@ -339,38 +299,34 @@ namespace Jiepai {
                 var request=new {ctx.instance,ctx.generation,ctx.projectId,taskId,ctx.hostId,ctx.expectedRevision,ctx.digest};
                 string command="WINAPP "+Convert.ToBase64String(Encoding.UTF8.GetBytes(json.Serialize(request)));
                 testing=true;cancelling=false;
-                testButton.Text="取消测试";
-                testButton.Enabled=true;
-                workspaceStatus.Text="准备 Windows 测试…";
+                SetStatus("testing","准备 Windows 测试…");
                 testTimer.Start();
                 Send(command);
             }catch{
                 if(!ended&&!closing&&!offline)Program.Error("无法核对当前任务。请确认项目已在甲骨文托管，刷新后重试。");
             }finally{
                 choosing=false;
-                if(!ended&&!closing&&!offline&&!testing)testButton.Enabled=ready&&loaded;
             }
         }
         void CancelTest(){
             if(!testing||cancelling)return;
-            testTimer.Stop();cancelling=true;testButton.Enabled=false;
-            workspaceStatus.Text="正在取消测试…";
+            testTimer.Stop();cancelling=true;
+            SetStatus("cancelling","正在取消测试…");
             Send("CANCELTEST");
         }
         void TestSignal(string line){
             if(line=="TEST OPEN"){
-                if(!cancelling)workspaceStatus.Text="WindowsSmoke 测试中 · 最长 40 秒";
+                if(!cancelling)SetStatus("testing","WindowsSmoke 测试中 · 最长 40 秒");
                 return;
             }
             bool passed=line=="TEST PASS 6";
             if(!passed&&!line.StartsWith("TEST FAIL ",StringComparison.Ordinal))return;
             string reason=passed?"":line.Substring(10);
             testTimer.Stop();
-            workspaceStatus.Text=passed?"Windows 测试通过 · 6/6":cancelling?"已取消测试":
+            string status=passed?"Windows 测试通过 · 6/6":cancelling?"已取消测试":
                 reason=="TIMEOUT"?"测试超时":"测试未通过"+(Regex.IsMatch(reason,@"\A[A-Z_]{1,40}\z")?" · "+reason:"");
-            testButton.Text="Windows 测试";
-            testButton.Enabled=ready&&loaded&&!offline;
             testing=cancelling=false;
+            SetStatus("ready",status);
         }
     }
 }

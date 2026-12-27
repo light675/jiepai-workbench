@@ -7,7 +7,7 @@ const fs=require('node:fs'),path=require('node:path'),{X509Certificate}=require(
 const {execFileSync,execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const pkg=process.env.PAIRED_QA_DESKTOP;
-test('Windows WebView2 · 双工作端真实窗口事件、加密交接、模板保存、服务器托管及反向新建',
+test('Windows WebView2 · 单窗口真实点击、用户手势、双向切换、模板保存、服务器托管及反向新建',
   {skip:process.platform!=='win32'||!pkg},async t=>{
   const hub=await labHub(t),local=await service(t);
   const dir=tmp(t),bin=path.resolve(pkg,'support'),refs=[];
@@ -16,7 +16,7 @@ test('Windows WebView2 · 双工作端真实窗口事件、加密交接、模板
     if(file.startsWith('Microsoft.'))refs.push('/r:'+file);
   }
   const program=path.join(dir,'PairTest.exe');
-  const sources=['Paired.cs','../../windows/ProjectTransfer.cs','../../windows/ProjectChannel.cs'].map(x=>path.resolve(__dirname,x));
+  const sources=['Paired.cs','../../windows/ProjectTransfer.cs','../../windows/WorkspaceNavigation.cs'].map(x=>path.resolve(__dirname,x));
   const csc=path.join(process.env.WINDIR,'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
   try{
     execFileSync(csc,['/nologo','/codepage:65001','/utf8output','/target:exe','/platform:x64','/warnaserror+',
@@ -28,5 +28,5 @@ test('Windows WebView2 · 双工作端真实窗口事件、加密交接、模板
   child.child.stdin.end([local.origin,hub.origin,hash,hub.cookie(),''].join('\n'));
   let stdout;
   try{({stdout}=await child);}finally{await new Promise(resolve=>setTimeout(resolve,2200));}
-  assert.match(stdout,/LOCAL_TO_CLOUD_OK\s+CLOUD_TO_LOCAL_OK\s+BOTH_RECEIPTS_OK/);
+  assert.match(stdout,/WORKSPACE_BOTH_WAYS_OK\s+LOCAL_TO_CLOUD_OK\s+CLOUD_TO_LOCAL_OK\s+BOTH_RECEIPTS_OK/);
 });

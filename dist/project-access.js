@@ -97,7 +97,7 @@ const ProjectAccess = (() => {
     // Invalidate first. A failed import can require reconfirmation, but never accepts an old result for a new source.
     if (restore || expected===null) invalidateSource();
     localStorage.setItem(STORAGE_KEY,raw);
-    return {raw,workspace:typeof AgentHosting==='undefined'?workspace:AgentHosting.project(workspace)};
+    return {raw,workspace:typeof AgentHosting==='undefined'?workspace:AgentHosting.project(workspace,true)};
   }
   function exclusive(fn,required=true) {
     const locks=globalThis.navigator?.locks;

@@ -459,7 +459,7 @@ window.showPlanner = (() => {
       const target=form.elements.saveLocation;
       if (target.hasAttribute('data-paired') && (target.value==='server')!==AgentClient.hub &&
           connection.key.length>=8 && JSON.stringify(project).includes(connection.key))
-        throw Error('草稿中包含本次接口的密钥，请移除后再交给另一窗口。');
+        throw Error('草稿中包含本次接口的密钥，请移除后再交给另一工作区。');
       return createNewProject(form,validateWorkspace(next),count);
     }
     if (!await persist(validateWorkspace(next))) throw Error('保存失败，请检查本地存储。草稿已保留。');

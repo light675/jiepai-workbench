@@ -11,13 +11,11 @@ namespace Jiepai {
         readonly NotifyIcon tray;
         readonly ContextMenuStrip menu;
         readonly ToolStripMenuItem pin;
-        readonly Panel cover;
-        readonly Label splash;
-        readonly Timer startup;
-        StreamWriter control;
-        int serviceEpoch;
-        bool ready,bootCancel,requesting,explicitQuit,closing,ended,reported,shuttingDown,edgeOpen;
-        string failure;
+        WorkspacePane current,local,cloud;
+        internal bool bootCancel,requesting,closing,ended,shuttingDown,edgeOpen;
+        bool explicitQuit,reported;
+        internal bool delivering,deliveryStarted;
+        internal WorkspacePane Current {get{return current;}}
         public int Result {get;private set;}
 
         public DesktopWindow(Options options) {
@@ -35,19 +33,9 @@ namespace Jiepai {
             Bounds=new Rectangle(work.Left+Math.Max(0,(work.Width-w)/2),work.Top+Math.Max(0,(work.Height-h)/2),
                 Math.Min(work.Width,w),Math.Min(work.Height,h));
             if(!opt.Legacy)RestoreBoundsFromFile();
-            cover=new Panel {Dock=DockStyle.Fill,BackColor=Color.FromArgb(247,249,248)};
-            var mark=new PictureBox {Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.CenterImage,Width=58,Height=50};
-            splash=new Label {Text="正在打开"+opt.Title+"…",Width=460,Height=44,TextAlign=ContentAlignment.TopCenter,
-                ForeColor=Color.FromArgb(44,70,64),Font=new Font("Microsoft YaHei UI",10.5F)};
-            cover.Controls.Add(mark);cover.Controls.Add(splash);
-            cover.Resize+=(s,e)=>{
-                mark.Location=new Point((cover.Width-mark.Width)/2,cover.Height/2-45);
-                splash.Location=new Point((cover.Width-splash.Width)/2,cover.Height/2+11);
-            };
-            Controls.Add(cover);
-            if(opt.Profile!=null)BuildWorkspaceBar();
+            current=GetWorkspace(opt.Cloud);
             menu=new ContextMenuStrip {Font=Font,ShowImageMargin=true};
-            menu.Items.Add("打开"+opt.Title,null,(s,e)=>ActivateExisting());
+            menu.Items.Add("打开"+AppTitle,null,(s,e)=>ActivateExisting());
             pin=new ToolStripMenuItem("关窗后保持后台运行"){CheckOnClick=true};
             menu.Items.Add(pin);
             if(!opt.Legacy)menu.Items.Add("收起到托盘",null,(s,e)=>HideForWork(false));
@@ -63,17 +51,50 @@ namespace Jiepai {
             }
             menu.Items.Add("使用说明",null,(s,e)=>HelpPage());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("退出"+opt.Title,null,(s,e)=>RequestExit(true,false));
-            tray=new NotifyIcon {Icon=Icon,Text=opt.Title,ContextMenuStrip=menu,Visible=true};
+            menu.Items.Add("退出"+AppTitle,null,(s,e)=>RequestExit(true,false));
+            tray=new NotifyIcon {Icon=Icon,Text=AppTitle,ContextMenuStrip=menu,Visible=true};
             tray.DoubleClick+=(s,e)=>ActivateExisting();
             tray.BalloonTipClicked+=(s,e)=>ActivateExisting();
-            startup=new Timer {Interval=30000};
-            startup.Tick+=(s,e)=>{
-                startup.Stop();
-                if(ended)return;
-                if(opt.Cloud&&!loaded)CloudOffline("甲骨文连接超时，请检查网络。");
-                else if(!ready)Abort("服务启动超时。请稍后再试，或检查工作目录是否可写。");
-            };
+        }
+        string AppTitle {get{return opt.Profile!=null?"节拍":opt.Title;}}
+        WorkspacePane GetWorkspace(bool remote){
+            var pane=remote?cloud:local;
+            if(pane!=null)return pane;
+            Options args=opt;
+            if(remote!=opt.Cloud){
+                if(opt.Profile==null)throw new InvalidOperationException();
+                args=new Options(new string[]{remote?"--cloud":"--profile",opt.Profile});
+            }
+            pane=new WorkspacePane(this,args){Visible=false};
+            if(remote)cloud=pane;else local=pane;
+            Controls.Add(pane);
+            return pane;
+        }
+        public void StartAsync(){
+            if(ended||closing)return;
+            current.Visible=true;
+            current.EnterWorkspace();
+        }
+        void Display(WorkspacePane target){
+            if(ended||closing)return;
+            var old=current;
+            current=target;
+            Text=current.opt.Title;
+            current.Visible=true;
+            current.BringToFront();
+            if(old!=target)old.Visible=false;
+            current.EnterWorkspace();
+        }
+        internal void ChangeWorkspace(WorkspacePane source,bool remote){
+            if(ended||closing||requesting||opt.Profile==null||current!=source||source.choosing||
+                source.reconnecting||deliveryStarted||opt.Legacy||opt.Demo)return;
+            if(delivering&&current.opt.Cloud==remote)return;
+            Display(GetWorkspace(remote));
+        }
+        void OpenDataManager(){current.OpenDataManager();}
+        internal void EdgeClosed(){
+            edgeOpen=false;
+            if(!pin.Checked)RequestExit(false,true);
         }
 
         void RestoreBoundsFromFile(){
@@ -91,7 +112,7 @@ namespace Jiepai {
             }catch{ /* No layout saved yet, or the monitor was unplugged. */ }
         }
         void SaveBoundsToFile(){
-            if(opt.Legacy||!ready)return;
+            if(opt.Legacy||!current.started)return;
             try{
                 var b=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;
                 if(b.Width<MinimumSize.Width||b.Height<MinimumSize.Height)return;
@@ -145,18 +166,18 @@ namespace Jiepai {
         }
         public void ActivateExisting(){
             if(ended||closing)return;
-            if(!ready)bootCancel=false;
-            if(opt.Legacy){if(ready)OpenEdge();return;}
+            bootCancel=false;
+            if(opt.Legacy){if(current.ready)OpenEdge();return;}
             if(!Visible)Show();
             if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
-            if(ready&&!loaded&&view==null&&!bootCancel&&!recovering)RestoreContent();
-            BringToFront();Activate();FocusContent();AcceptProject();
+            BringToFront();Activate();
+            if(current.started)current.EnterWorkspace();
         }
         void HideForWork(bool busy) {
             if(!opt.Legacy)Hide();
             tray.ShowBalloonTip(3500,opt.Title,busy?"工作仍在后台继续。双击托盘图标返回，右键可退出。":"已收起到托盘。双击图标可恢复窗口。",ToolTipIcon.Info);
         }
-        void OpenEdge(){
+        internal void OpenEdge(){
             try{
                 string exe=null;
                 foreach(string key in new[]{"ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA"}){
@@ -166,7 +187,7 @@ namespace Jiepai {
                     if(File.Exists(candidate)){exe=candidate;break;}
                 }
                 if(exe==null)throw new FileNotFoundException();
-                Send("OPEN");
+                current.Send("OPEN");
                 Process.Start(new ProcessStartInfo(exe,"--profile-directory=Default --app="+opt.Address){
                     UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(exe)
                 }).Dispose();
@@ -175,145 +196,96 @@ namespace Jiepai {
             }
         }
 
-        public void StartAsync(){
-            if(ended)return;
-            startup.Start();
-            int epoch=++serviceEpoch;
-            try{
-                if(opt.Cloud)ReadCloudProfile();
-                control=LocalService.Start(opt,text=>Queue(()=>{if(epoch==serviceEpoch)Signal(text);}),
-                    ()=>Queue(()=>{if(epoch==serviceEpoch)ServiceClosed();}));
-                if(opt.Cloud)LoginCloud();
-                else control.WriteLine(opt.Message());
-            }catch{
-                if(opt.Cloud)CloudOffline("无法读取甲骨文配置或启动连接，请核对配置与当前 Windows 用户。");
-                else Abort("无法启动节拍本机服务。请确认程序已完整解压，并且允许本机运行。");
+        internal void Keep(string reason){
+            requesting=false;
+            if(bootCancel){
+                bootCancel=false;
+                if(Visible&&!opt.Legacy)current.EnterWorkspace();
+            }
+            switch(reason){
+                case "VISIBLE":return;
+                case "ACTIVE":case "SAVING":
+                    if(explicitQuit)Program.Error("仍有任务正在执行或数据正在保存。请等待完成，或先在工作区停止任务并核对后再退出。");
+                    else HideForWork(true);
+                    return;
+                case "SCHEDULED":
+                    if(!explicitQuit){HideForWork(true);return;}
+                    if(Confirm("仍有排程或待处理工作。退出后会停止调度，下次启动将按已有规则处理。确定现在退出吗？")){
+                        requesting=true;local.Send("EXIT");
+                    }
+                    return;
+                default:Program.Error("暂时无法核对工作状态。请先在「运行监控」中检查，再尝试退出。");return;
             }
         }
-        void Send(string command){
-            if(ended||closing)return;
-            try{control.WriteLine(command);}
-            catch{
-                if(opt.Cloud)CloudOffline("甲骨文连接已断开。");
-                else Abort("本机服务连接已中断。请退出后重新打开节拍。");
-            }
-        }
-        void Signal(string line){
-            if(ended)return;
-            if(opt.Cloud&&CloudSignal(line))return;
-            if(line.StartsWith("ERROR ")){
-                switch(line.Substring(6)){
-                    case "PORT":failure="本机端口 "+opt.Port+" 已被占用。请先退出同一版本的旧窗口，再打开节拍。没有接管或停止其他程序。";break;
-                    case "LOCKED":failure="另一个服务正在使用本工作区。请先正常关闭它，再打开节拍。";break;
-                    case "PACKAGE":failure="应用文件不完整或已发生变化。请解压可信的完整桌面包，保留现有项目数据。";break;
-                    case "CONFIG":failure="启动许可无效或已到期。请检查所选文件，或不带参数重新启动。";break;
-                    default:failure="无法启动本机服务。请检查程序目录和本机端口。";break;
-                }
-                return;
-            }
-            if(!opt.Cloud&&(line=="READY "+opt.Port+" ONLINE"||line=="READY "+opt.Port+" PERSONAL")){
-                ready=true;startup.Stop();
-                if(bootCancel){RequestExit(false,false);return;}
-                if(opt.Legacy)OpenEdge();else InitializeBrowser();
-                return;
-            }
-            if(line=="EDGE_OPEN"&&opt.Legacy){edgeOpen=true;return;}
-            if(line=="EDGE_CLOSED"&&opt.Legacy){
-                edgeOpen=false;
-                if(!pin.Checked)RequestExit(false,true);
-                return;
-            }
-            if(line=="CLOSING"){
-                closing=true;startup.Stop();SaveBoundsToFile();Hide();return;
-            }
-            if(line.StartsWith("KEEP ")){
-                requesting=exitApproved=false;
-                // A task may already be running when the user closes the splash screen.
-                // Initialize the content on the next activation after a refused close.
-                if(bootCancel){
-                    bootCancel=false;
-                    if(Visible&&!opt.Legacy)RestoreContent();
-                }
-                switch(line.Substring(5)){
-                    case "VISIBLE":return;
-                    case "ACTIVE":case "SAVING":
-                        if(explicitQuit)Program.Error("仍有任务正在执行或数据正在保存。请等待完成，或先在工作空间停止任务并核对后再退出。");
-                        else HideForWork(true);
-                        return;
-                    case "SCHEDULED":
-                        if(!explicitQuit){HideForWork(true);return;}
-                        if(Confirm("仍有排程或待处理工作。退出后会停止调度，下次启动将按已有规则处理。确定现在退出吗？")){
-                            requesting=true;Send("EXIT");
-                        }
-                        return;
-                    default:Program.Error("暂时无法核对工作状态。请先在「运行监控」中检查，再尝试退出。");return;
-                }
-            }
-        }
-        bool Confirm(string message){
-            return MessageBox.Show(Visible?this:null,message,opt.Title,MessageBoxButtons.YesNo,
+        internal bool Confirm(string message){
+            return MessageBox.Show(Visible?this:null,message,Text,MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
         }
-        async void RequestExit(bool fromMenu,bool detached){
+        internal async void RequestExit(bool fromMenu,bool detached){
             if(requesting||closing||ended)return;
-            if(opt.Cloud&&!ready){
-                requesting=true;
-                if(!await MayLeave()){requesting=false;return;}
-                SaveBoundsToFile();
-                EndCloudConnection();
-                Finish();
-                return;
-            }
-            if(!ready){bootCancel=true;Hide();return;}
             if(!fromMenu&&pin.Checked){HideForWork(false);return;}
-            requesting=true;explicitQuit=fromMenu;
+            explicitQuit=fromMenu;
+            if(delivering||cloud!=null&&(cloud.testing||cloud.choosing||cloud.reconnecting)){
+                Keep("ACTIVE");return;
+            }
+            if(local!=null&&local.started&&!local.ready&&!local.stopped){
+                bootCancel=true;Hide();return;
+            }
+            requesting=true;
             if(opt.Legacy&&edgeOpen&&fromMenu&&!Confirm("旧版 Edge 页面仍在使用本机服务。请先保存修改并关闭对应页面。确定现在停止服务吗？")){
                 requesting=false;return;
             }
+            // Check both tabs before stopping either service. A hidden editor can still have a draft.
             if(!opt.Legacy&&!bootCancel){
-                bool ok=await MayLeave();
-                if(!ok){requesting=false;return;}
+                var first=current;
+                var other=current==local?cloud:local;
+                foreach(var pane in new[]{first,other}){
+                    if(pane!=null&&!await pane.MayLeave()){
+                        requesting=false;
+                        if(!closing&&!ended){Display(pane);ActivateExisting();}
+                        return;
+                    }
+                    if(ended||closing)return;
+                }
             }
-            if(opt.Cloud){
-                exitApproved=true;
-                if(offline){Finish();return;}
-            }
-            if(!ended&&!closing)Send(detached?"DETACH":"CLOSE");
+            // Let the local scheduler veto closing before logging out of the server.
+            if(local!=null&&local.ready&&!local.stopped)local.Send(detached?"DETACH":"CLOSE");
+            else StartClosing(null);
+        }
+        internal void StartClosing(WorkspacePane first){
+            if(ended||closing)return;
+            SaveBoundsToFile();closing=true;Hide();
+            if(cloud!=null&&cloud!=first&&cloud.started&&!cloud.stopped)cloud.Send("EXIT");
+            CheckClosed();
+        }
+        internal void CheckClosed(){
+            if(ended||!closing&&!shuttingDown)return;
+            if(local!=null&&local.started&&!local.stopped)return;
+            if(cloud!=null&&cloud.started&&!cloud.stopped)return;
+            Finish();
         }
         protected override void OnFormClosing(FormClosingEventArgs e) {
             if(!ended&&!closing){
-                // A plain WM_CLOSE (including some shell close buttons) is reported as
-                // TaskManagerClosing by WinForms. Keep the handle alive until the service replies.
                 if(e.CloseReason==CloseReason.WindowsShutDown){
-                    shuttingDown=true;
-                    SaveBoundsToFile();if(ready)Send("EXIT");
+                    shuttingDown=true;SaveBoundsToFile();
+                    if(local!=null&&local.ready)local.Send("EXIT");
+                    if(cloud!=null&&cloud.started)cloud.Send("EXIT");
                 }else{
                     e.Cancel=true;
                     RequestExit(false,false);
                 }
-            }
+            }else if(!ended&&closing&&e.CloseReason!=CloseReason.WindowsShutDown)e.Cancel=true;
             base.OnFormClosing(e);
         }
         protected override void OnFormClosed(FormClosedEventArgs e){
-            base.OnFormClosed(e);
-            // Our message loop also supports the tray-only Edge mode and has no MainForm.
-            // A session shutdown must never depend on BeginInvoke on a destroyed handle.
-            Finish();
-        }
-        void ServiceClosed(){
-            if(ended)return;
-            if(opt.Cloud&&!closing&&!shuttingDown){
-                CloudOffline("与甲骨文的连接已断开。");return;
-            }
-            if(!closing&&!shuttingDown)Abort(failure??"本机服务已停止。请重新打开节拍，并核对上一次操作。");
-            else Finish();
+            base.OnFormClosed(e);Finish();
         }
         public void Unhandled(){
             if(!ended&&!reported)Abort("桌面窗口遇到异常。请重新打开节拍，核对未保存的工作。");
         }
-        void Abort(string message){
+        internal void Abort(string message){
             if(ended||reported)return;
-            reported=true;Result=1;startup.Stop();closing=true;
+            reported=true;Result=1;closing=true;
             SaveBoundsToFile();
             if(!shuttingDown)Program.Error(message);
             Finish();
@@ -325,12 +297,8 @@ namespace Jiepai {
         }
         protected override void Dispose(bool disposing){
             if(disposing){
-                if(themeTimer!=null)themeTimer.Dispose();
-                if(testTimer!=null)testTimer.Dispose();
-                if(startup!=null)startup.Dispose();
                 if(tray!=null){tray.Visible=false;tray.Dispose();}
                 if(menu!=null)menu.Dispose();
-                try{if(control!=null)control.Dispose();}catch(IOException){}
             }
             base.Dispose(disposing);
         }

@@ -8,9 +8,11 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace Jiepai {
-    internal sealed partial class DesktopWindow {
+    internal sealed partial class WorkspacePane {
         WebView2 view;
-        bool loaded,recovering,initializing,loaderConfigured,readingTheme;
+        internal bool loaded;
+        bool recovering,initializing,readingTheme,localStartChosen;
+        static bool loaderConfigured;
         Timer themeTimer;
         int appliedTheme=-1;
         uint inputStamp;
@@ -23,10 +25,10 @@ namespace Jiepai {
         void RestoreContent(){
             if(!opt.Legacy&&!loaded&&!initializing&&!recovering)InitializeBrowser();
         }
-        void FocusContent(){if(view!=null&&loaded&&!view.IsDisposed)view.Focus();}
-        async void OpenDataManager(){
+        void FocusContent(){if(selected&&Visible&&view!=null&&loaded&&!view.IsDisposed)view.Focus();}
+        internal async void OpenDataManager(){
             if(ended||closing||requesting||opt.Legacy)return;
-            ActivateExisting();
+            host.ActivateExisting();
             if(!loaded||!Alive(view))return;
             try{
                 var core=view.CoreWebView2;
@@ -72,7 +74,6 @@ namespace Jiepai {
                     throw new IOException("Unexpected profile");
                 current=new WebView2 {Dock=DockStyle.Fill,DefaultBackgroundColor=cover.BackColor,TabStop=true};
                 view=current;Controls.Add(current);cover.BringToFront();
-                if(workspaceBar!=null)workspaceBar.SendToBack();
                 await current.EnsureCoreWebView2Async(environment);
                 if(!Alive(current)||epoch!=serviceEpoch)return;
                 current.AllowExternalDrop=false;
@@ -92,7 +93,14 @@ namespace Jiepai {
                     if(!Alive(current)||epoch!=serviceEpoch)return;
                 }
                 core.NavigationStarting+=(sender,e)=>{
-                    if(!SafePage(e.Uri)||!Alive(current)||epoch!=serviceEpoch)e.Cancel=true;
+                    if(!Alive(current)||epoch!=serviceEpoch&&!offline){e.Cancel=true;return;}
+                    // A reload after losing the tunnel must not replace the last readable
+                    // document (including its return-to-local menu) with a network error.
+                    if(offline&&SafePage(e.Uri)){e.Cancel=true;return;}
+                    if(!SafePage(e.Uri)){
+                        e.Cancel=true;
+                        if(e.IsUserInitiated&&!e.IsRedirected)WorkspaceNavigation(core,epoch,e.Uri);
+                    }
                 };
                 core.FrameNavigationStarting+=(sender,e)=>e.Cancel=true;
                 core.NewWindowRequested+=(sender,e)=>ProjectWindow(core,epoch,e);
@@ -102,7 +110,7 @@ namespace Jiepai {
                 core.ProcessFailed+=(sender,e)=>{
                     if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited||
                        e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)
-                        Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});
+                        Queue(()=>{if(Alive(current)&&(epoch==serviceEpoch||offline))BrowserError();});
                 };
                 core.NavigationCompleted+=async(sender,e)=>{
                     if(!Alive(current)||epoch!=serviceEpoch)return;
@@ -120,15 +128,25 @@ namespace Jiepai {
                         var result=await core.ExecuteScriptAsync("!!(document.getElementById('content') && typeof syncRoute==='function' && typeof hasEdits==='function')");
                         if(!Alive(current)||epoch!=serviceEpoch)return;
                         if(result!="true"){Queue(()=>{if(Alive(current)&&epoch==serviceEpoch)BrowserError();});return;}
-                        if(opt.Profile!=null){
-                            await core.ExecuteScriptAsync("if(window.JiepaiPeer)window.JiepaiPeer.enable()");
+                        if(!opt.Legacy&&!opt.Cloud&&!opt.Demo&&opt.Overview&&!localStartChosen){
+                            localStartChosen=true;
+                            await core.ExecuteScriptAsync("if(typeof window.JiepaiLocalStart==='function')window.JiepaiLocalStart()");
                             if(!Alive(current)||epoch!=serviceEpoch)return;
+                        }
+                        if(opt.Profile!=null){
+                            var bind=await core.ExecuteScriptAsync(
+                                "(()=>{window.JiepaiPeer?.enable();return window.JiepaiWorkspace?.enable("+
+                                (opt.Cloud?"true":"false")+")===true})()");
+                            if(!Alive(current)||epoch!=serviceEpoch)return;
+                            if(bind!="true"){
+                                if(opt.Cloud){CloudOffline("甲骨文服务尚未更新工作区菜单，请核对服务器版本。");return;}
+                                throw new InvalidDataException("Workspace menu unavailable");
+                            }
                         }
                         loaded=true;
                         cover.Visible=false;
                         WorkspaceLoaded();
                         FocusContent();
-                        AcceptProject();
                         WatchTheme();
                         await SetTitleColor(core);
                     }catch{
@@ -151,7 +169,7 @@ namespace Jiepai {
             // Do not query the page when the user is idle, working elsewhere or in tray mode.
             themeTimer=new Timer {Interval=850};
             themeTimer.Tick+=async(sender,e)=>{
-                if(ActiveForm!=this||WindowState==FormWindowState.Minimized||!Visible||!loaded||!Alive(view)||readingTheme)return;
+                if(!selected||Form.ActiveForm!=host||host.WindowState==FormWindowState.Minimized||!Visible||!loaded||!Alive(view)||readingTheme)return;
                 var last=new LastInput {size=8};
                 if(!GetLastInputInfo(ref last)||last.time==inputStamp)return;
                 inputStamp=last.time;
@@ -163,11 +181,10 @@ namespace Jiepai {
             if(readingTheme)return;
             readingTheme=true;
             try{
-                if(!loaded||!SafePage(core.Source))return;
+                if(!selected||!loaded||!SafePage(core.Source))return;
                 int dark=(await core.ExecuteScriptAsync("document.documentElement.dataset.theme==='dark'"))=="true"?1:0;
-                if(!IsDisposed&&!closing&&dark!=appliedTheme){
-                    DwmSetWindowAttribute(Handle,20,ref dark,4);
-                    ApplyWorkspaceTheme(dark!=0);
+                if(!IsDisposed&&!closing&&selected&&dark!=appliedTheme){
+                    DwmSetWindowAttribute(host.Handle,20,ref dark,4);
                     appliedTheme=dark;
                 }
             }catch{ /* The system title bar still works without dark-theme support. */ }
@@ -175,9 +192,9 @@ namespace Jiepai {
         }
         void BrowserError(){
             if(recovering||closing||ended)return;
-            if(opt.Cloud){CloudOffline("无法载入甲骨文界面，请检查连接后重试。");return;}
+            if(opt.Cloud){loaded=false;CloudOffline("无法载入甲骨文界面，请检查连接后重试。");return;}
             recovering=true;loaded=false;
-            bool retry=MessageBox.Show(this,"界面与本机服务的连接中断。已保存内容仍会保留。是否重新打开界面？",
+            bool retry=MessageBox.Show(host,"界面与本机服务的连接中断。已保存内容仍会保留。是否重新打开界面？",
                 opt.Title,MessageBoxButtons.RetryCancel,MessageBoxIcon.Warning)==DialogResult.Retry;
             recovering=false;
             if(retry)InitializeBrowser();
@@ -186,7 +203,7 @@ namespace Jiepai {
                 RequestExit(false,false);
             }
         }
-        async Task<bool> MayLeave(bool reconnect=false){
+        internal async Task<bool> MayLeave(bool reconnect=false){
             if(downloads>0){
                 Program.Error("正在导出文件，请等保存完成后再退出。");return false;
             }
@@ -196,8 +213,8 @@ namespace Jiepai {
                 if(!SafePage(core.Source))throw new InvalidOperationException();
                 var state=await core.ExecuteScriptAsync("typeof hasEdits==='function' && hasEdits()");
                 if(state=="false")return true;
-                if(!Visible)ActivateExisting();
-                return Confirm(reconnect?"表单仍有未保存的修改。要放弃修改并重新连接吗？":"表单仍有未保存的修改。要放弃修改并退出吗？");
+                if(!host.Visible)host.ActivateExisting();
+                return Confirm((opt.Cloud?"甲骨文":"本地工作区")+(reconnect?"有未保存的修改。要放弃修改并重新连接吗？":"有未保存的修改。要放弃修改并退出吗？"));
             }catch{
                 return ended||closing||Confirm(reconnect?"暂时无法核对未保存的表单。仍要重新连接吗？":"暂时无法核对未保存的表单。仍要退出吗？");
             }
@@ -221,7 +238,7 @@ namespace Jiepai {
                         save.FileName=file;
                         save.CheckPathExists=true;save.OverwritePrompt=true;save.RestoreDirectory=true;
                         save.Filter="所有文件 (*.*)|*.*";
-                        if(save.ShowDialog(this)!=DialogResult.OK)return;
+                        if(save.ShowDialog(host)!=DialogResult.OK)return;
                         if(Program.IsUnder(Program.Root,save.FileName)||Program.IsUnder(opt.Data,save.FileName)||
                            (opt.Profile!=null&&Program.IsUnder(opt.Profile,save.FileName))){
                             Program.Error("请把导出文件保存到文档或其他个人目录，避免放在应用和运行数据目录中。");return;

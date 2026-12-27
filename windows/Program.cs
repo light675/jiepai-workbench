@@ -15,8 +15,8 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyProduct("节拍项目工作台")]
 [assembly: AssemblyCopyright("Copyright © 2026 light675")]
 [assembly: AssemblyDescription("节拍 · Windows 桌面工作台")]
-[assembly: AssemblyVersion("10.4.0.0")]
-[assembly: AssemblyFileVersion("10.4.0.0")]
+[assembly: AssemblyVersion("10.5.0.0")]
+[assembly: AssemblyFileVersion("10.5.0.0")]
 
 namespace Jiepai {
     internal sealed class Options {
@@ -67,7 +67,7 @@ namespace Jiepai {
                seen.Contains("--agent")&&seen.Contains("--project"))throw new ArgumentException();
         }
         public string Message(){
-            // The local button and the local shortcut share the same private, operator-provisioned profile.
+            // Both initial local entry and later switches use the same private profile.
             string personal=!Cloud && Profile!=null && !Grants.Contains("--execution")
                 ? Path.Combine(Profile,"local","execution.json") : null;
             return new JavaScriptSerializer().Serialize(new {mode=Mode,grants=Grants.ToArray(),personal=personal});
@@ -139,8 +139,10 @@ namespace Jiepai {
                     return 2;
                 }
                 Scrub();
-                SetCurrentProcessExplicitAppUserModelID("Light675.Jiepai."+o.Mode);
-                string name=@"Local\Jiepai.W10."+ShortId(Options.Home.ToUpperInvariant())+"."+o.Mode;
+                // Paired entry points share a single window. Mode still selects the right service.
+                string appMode=o.Profile!=null?"app":o.Mode;
+                SetCurrentProcessExplicitAppUserModelID("Light675.Jiepai."+appMode);
+                string name=@"Local\Jiepai.W10."+ShortId(Options.Home.ToUpperInvariant())+"."+appMode;
                 bool owns;
                 using(var activate=new EventWaitHandle(false,EventResetMode.AutoReset,name+".activate"))
                 using(var mutex=new Mutex(true,name,out owns)){
@@ -150,7 +152,7 @@ namespace Jiepai {
                         return 0;
                     }
                     try{
-                        try{CheckComponents(o.Cloud);}catch{
+                        try{CheckComponents(o.Profile!=null);}catch{
                             Error("程序文件缺失或与发布版本不一致。请在新的空目录完整解压桌面包，保留已有数据。");
                             return 3;
                         }

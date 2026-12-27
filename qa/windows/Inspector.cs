@@ -9,12 +9,17 @@ using System.Threading.Tasks;
 using System.Text;
 using System.Reflection;
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Web.Script.Serialization;
 
 class DesktopProof {
     const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
     static Form win;
     static dynamic core;
+    static bool workspace,allowCloud;
+    static long lastAudit;
+    static IntPtr initialWindow;
+    static int initialPid;
     static string stage,output,user;
     static List<string> events=new List<string>();
     static bool passed,started;
@@ -31,6 +36,7 @@ class DesktopProof {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder s,int len);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool SetWindowText(IntPtr h,string text);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
     delegate bool EnumCallback(IntPtr h,IntPtr d);
     static string Text(IntPtr h,bool cls=false){
@@ -78,7 +84,7 @@ class DesktopProof {
                 }else if(dialog=="idle"&&body.Contains("仍有任务")){
                     dialog="none";PostMessage(h,0x111,(IntPtr)1,IntPtr.Zero);
                 }else if(heading.StartsWith("节拍")){
-                    if(failure==null)failure=new Exception("Unexpected desktop prompt "+body.Substring(0,Math.Min(60,body.Length)));
+                    if(failure==null)failure=new Exception("Unexpected desktop prompt");
                     PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);
                 }
             }
@@ -88,7 +94,19 @@ class DesktopProof {
     static void Need(bool ok,string operation){
         if(!ok)throw new Exception(operation);
     }
-    static object Field(string key){return win.GetType().GetField(key,Flags).GetValue(win);}
+    static object Field(object owner,string key){
+        Need(owner!=null,"Missing owner for "+key);
+        var field=owner.GetType().GetField(key,Flags);
+        Need(field!=null,"Missing desktop field "+key);
+        return field.GetValue(owner);
+    }
+    static object Field(string key){
+        switch(key){
+            case "current":case "local":case "cloud":case "requesting":case "closing":case "ended":
+                return Field(win,key);
+            default:return Field(Field(win,"current"),key);
+        }
+    }
     static void Mark(string s){events.Add(s);File.AppendAllText(output+".steps",clock.ElapsedMilliseconds+" "+s+"\n");}
     static async Task<string> Js(string js){
         string response=await core.ExecuteScriptAsync(js);
@@ -111,6 +129,173 @@ class DesktopProof {
         string q="document.querySelector("+json.Serialize(selector)+")";
         await Until(q+"&&!"+q+".disabled",selector);
         await Js(q+".click()");
+    }
+    // WebView2's in-process CDP transport does not open a listening socket or
+    // enable DevTools, script messages or host objects. The browser itself must
+    // create the trusted link activation seen by the host's navigation guard.
+    static async Task Mouse(string selector){
+        string q="document.querySelector("+json.Serialize(selector)+")";
+        if((selector=="#workspace-switch"||selector.StartsWith("#navigation "))&&
+            await Js("!!(document.querySelector('.menu-toggle')?.getClientRects().length&&!document.querySelector('#sidebar')?.classList.contains('is-open'))")=="true")
+            await Mouse(".menu-toggle");
+        await Until(q+"&&"+q+".getClientRects().length&&!"+q+".disabled&&!"+q+".inert","visible "+selector);
+        await Js(q+".scrollIntoView({block:'nearest',inline:'nearest'})");
+        await Task.Delay(90);
+        var point=json.Deserialize<Dictionary<string,double>>(await Js(
+            "(()=>{const el="+q+",b=el.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;"+
+            "if(!el.contains(document.elementFromPoint(x,y)))return null;"+
+            "window.__jpInspectorGesture=false;el.addEventListener('click',e=>{window.__jpInspectorGesture=e.isTrusted&&navigator.userActivation.isActive},{capture:true,once:true});"+
+            "return {x,y}})()"));
+        Need(point!=null,"obscured "+selector);
+        foreach(var type in new[]{"mouseMoved","mousePressed","mouseReleased"}){
+            string message=json.Serialize(new {type=type,x=point["x"],y=point["y"],button=type=="mouseMoved"?"none":"left",
+                buttons=type=="mousePressed"?1:0,clickCount=type=="mouseMoved"?0:1});
+            Task done=core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",message);
+            await done;
+        }
+        await Expect("window.__jpInspectorGesture===true","untrusted gesture "+selector);
+        await Js("delete window.__jpInspectorGesture");
+    }
+    static bool Listening(int port){
+        foreach(var ep in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())if(ep.Port==port)return true;
+        return false;
+    }
+    static void AuditWindow(){
+        Need(win!=null&&win.IsHandleCreated&&!win.IsDisposed&&win.Handle==initialWindow,"window handle changed");
+        int pid;
+        Need(GetWindowThreadProcessId(initialWindow,out pid)!=0&&pid==initialPid,"desktop pid changed");
+        int windows=0;
+        foreach(Form form in Application.OpenForms)if(form.GetType().Name=="DesktopWindow")windows++;
+        Need(windows==1,"unexpected DesktopWindow count");
+        // Ignore Windows WebView2 and Node subprocesses, and other installations.
+        string root=AppDomain.CurrentDomain.BaseDirectory;
+        int count=0;
+        foreach(string name in new[]{"Lab","节拍"})foreach(var process in Process.GetProcessesByName(name)){
+            using(process){
+                string image;
+                try{image=process.MainModule.FileName;}catch(System.ComponentModel.Win32Exception){continue;}
+                catch(InvalidOperationException){continue;}
+                if(String.Equals(image,Path.Combine(root,name+".exe"),StringComparison.OrdinalIgnoreCase))count++;
+            }
+        }
+        Need(count==1,"extra packaged desktop process");
+        if(!allowCloud){
+            object cloud=Field("cloud");
+            Need(!Listening(17646)&&(cloud==null||(!(bool)Field(cloud,"started")&&!(bool)Field(cloud,"loaded")&&Field(cloud,"view")==null&&!(bool)Field(cloud,"offline"))),
+                "cloud started before a menu gesture");
+        }
+    }
+    static void UsePane(bool cloud){
+        object current=Field("current");
+        Need(current is Panel&&current.GetType().Name=="WorkspacePane"&&((Panel)current).Visible,"active workspace panel");
+        Need(Object.ReferenceEquals(current,Field(cloud?"cloud":"local"))&&(bool)Field(Field("opt"),"Cloud")==cloud,
+            "wrong active workspace");
+        dynamic browser=Field("view");core=browser.CoreWebView2;
+        string folder=Path.GetFullPath((string)core.Environment.UserDataFolder);
+        Need(folder.StartsWith(Path.GetFullPath(user).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase),"profile is not isolated");
+        Need(!core.Settings.IsWebMessageEnabled&&!core.Settings.AreHostObjectsAllowed&&!core.Settings.AreDevToolsEnabled,"host bridge must be disabled");
+        string prefix=cloud?"https://127.0.0.1:17646/":"http://127.0.0.1:17644/";
+        Need(((string)core.Source).StartsWith(prefix,StringComparison.Ordinal),"unexpected pane origin");
+    }
+    static async Task MenuItem(string item){
+        await Mouse("#workspace-switch");
+        await Until("!document.querySelector('#workspace-menu').hidden&&document.querySelector('#workspace-switch').getAttribute('aria-expanded')==='true'","workspace menu");
+        if(workspace&&!allowCloud&&item=="cloud"){AuditWindow();allowCloud=true;}
+        await Mouse("#workspace-menu [data-workspace="+item+"]");
+    }
+    static async Task SwitchTo(bool cloud,bool first){
+        object prior=Field("current");
+        await MenuItem(cloud?"cloud":"local");
+        long until=clock.ElapsedMilliseconds+(first?55000:9000);
+        while(clock.ElapsedMilliseconds<until){
+            if(failure!=null)throw failure;
+            object target=Field(cloud?"cloud":"local");
+            if(target!=null){
+                Need(!(bool)Field(target,"offline"),"workspace service offline");
+                if(Object.ReferenceEquals(target,Field("current"))&&(bool)Field(target,"loaded")&&((Control)target).Visible){
+                    UsePane(cloud);
+                    await Until("document.querySelector('#workspace-switch')?.dataset.cloud==='"+(cloud?"true":"false")+"'","menu workspace label");
+                    Need(!((Control)prior).Visible,"previous pane still visible");
+                    Need(Listening(17644)&&Listening(17646),"workspace services not both running");
+                    AuditWindow();return;
+                }
+            }
+            await Task.Delay(80);
+        }
+        throw new Exception("timeout switching workspace");
+    }
+    static async Task Workspace(){
+        UsePane(false);AuditWindow();
+        await Until("document.querySelector('#workspace-switch')?.dataset.cloud==='false'&&activeRole()==='general'","local general entry");
+        await Expect("!AgentClient.hub&&!document.querySelector('#workspaceBar')&&document.querySelector('#workspace-menu').hidden","unexpected local interface");
+        Need(win.GetType().GetField("workspaceBar",Flags)==null&&Field("current").GetType().GetField("workspaceBar",Flags)==null,"old native toolbar");
+        await Task.Delay(500);AuditWindow();
+        Mark("本机通用项目概览，未提前连接甲骨文");
+        const string preference="JSON.parse(localStorage.getItem(APPEARANCE_KEY))?.mode==='dark'&&document.documentElement.dataset.accent==='blue'";
+        if(stage=="workspace-reopen"){
+            await Expect(preference,"local appearance not saved across restart");
+            Mark("新进程只打开本地概览，保留已保存的外观");
+            return;
+        }
+        Need(Listening(17644),"missing local service");
+        object localView=Field("view");
+        string localProfile=(string)core.Environment.UserDataFolder;
+        // A preference in the disposable local profile is the only saved change.
+        await Js("setAppearance({mode:'dark',accent:'blue'})");
+        await Until(preference,"local preference");
+        await Mouse("#navigation a[href='#tasks']");
+        await Until("location.hash==='#tasks'&&view==='tasks'","local task view");
+        string localStamp=await Js("performance.timeOrigin");
+        Need(!String.IsNullOrEmpty(localStamp)&&localStamp!="null","local page identity");
+        Mark("隔离本机保存外观并进入任务页，未新增项目或任务");
+        await SwitchTo(true,true);
+        await Until("AgentClient.hub&&document.querySelector('meta[name=jiepai-hub]')?.content==='authenticated'&&location.hash==='#overview'","authenticated cloud overview",12000);
+        await Expect("!document.cookie.includes('__Host-jp-')","session cookie visible to script");
+        object cloudView=Field("view");
+        string cloudStamp=await Js("performance.timeOrigin");
+        Need(!String.IsNullOrEmpty(cloudStamp)&&cloudStamp!="null"&&!Object.ReferenceEquals(localView,cloudView)&&
+             !String.Equals((string)core.Environment.UserDataFolder,localProfile,StringComparison.OrdinalIgnoreCase),"workspace profiles not isolated");
+        Mark("真实菜单切入已登录甲骨文，两个浏览器目录独立，未触发云端写入或测试");
+        for(int i=0;i<2;i++){
+            await SwitchTo(false,false);
+            Need(Object.ReferenceEquals(localView,Field("view"))&&await Js("performance.timeOrigin")==localStamp,"local pane reloaded");
+            await Expect("location.hash==='#tasks'&&view==='tasks'&&activeRole()==='general'&&"+preference,"local state lost");
+            if(i==1)break;
+            Mark("回到原本机任务页，已保存偏好与页面状态保持");
+            await SwitchTo(true,false);
+            Need(Object.ReferenceEquals(cloudView,Field("view"))&&await Js("performance.timeOrigin")==cloudStamp,"cloud pane reloaded");
+            await Expect("AgentClient.hub&&location.hash==='#overview'","cloud session lost");
+            Mark("再次进入甲骨文复用同一已登录页面");
+        }
+        AuditWindow();
+        Mark("两次往返期间保持原进程、唯一桌面窗体和窗口句柄");
+        await SwitchTo(true,false);
+        // Close only the disposable client's input pipe. The real server stays up.
+        ((StreamWriter)Field("control")).Dispose();
+        await Until("document.querySelector('#workspace-menu').dataset.state==='offline'","offline menu",15000);
+        Need(!Listening(17646)&&(bool)Field("offline"),"client connection still open");
+        core.Reload();
+        await Task.Delay(650);
+        await Expect("document.querySelector('#workspace-menu')?.dataset.state==='offline'","offline reload lost menu");
+        await MenuItem("local");
+        for(int i=0;i<80&&!Object.ReferenceEquals(Field("current"),Field("local"));i++)await Task.Delay(75);
+        UsePane(false);AuditWindow();
+        Need(Object.ReferenceEquals(localView,Field("view"))&&await Js("performance.timeOrigin")==localStamp,"local pane lost on disconnect");
+        await Expect("location.hash==='#tasks'&&view==='tasks'&&"+preference,"offline return lost local state");
+        Mark("仅断开隔离客户端，断线刷新仍可从菜单返回本机原页面");
+        await MenuItem("cloud");
+        for(int i=0;i<80&&!Object.ReferenceEquals(Field("current"),Field("cloud"));i++)await Task.Delay(75);
+        UsePane(true);AuditWindow();
+        await MenuItem("retry");
+        for(int i=0;i<450;i++){
+            if(!(bool)Field("offline")&&(bool)Field("loaded")&&!Object.ReferenceEquals(cloudView,Field("view")))break;
+            await Task.Delay(100);
+        }
+        Need(!(bool)Field("offline")&&(bool)Field("loaded")&&!Object.ReferenceEquals(cloudView,Field("view")),"cloud retry failed");
+        UsePane(true);AuditWindow();
+        await Until("AgentClient.hub&&document.querySelector('meta[name=jiepai-hub]')?.content==='authenticated'","cloud retry not authenticated");
+        await SwitchTo(false,false);
+        Mark("用同一窗体菜单重连甲骨文并再次返回本机");
     }
     static async Task Fill(string selector,string value){
         await Js("(()=>{const el=document.querySelector("+json.Serialize(selector)+");el.value="+json.Serialize(value)+";el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))})()");
@@ -149,14 +334,18 @@ class DesktopProof {
         Need(((string)core.Environment.UserDataFolder).StartsWith(user,StringComparison.OrdinalIgnoreCase),"profile is not isolated");
         Need(!core.Settings.IsWebMessageEnabled&&!core.Settings.AreHostObjectsAllowed&&!core.Settings.AreDevToolsEnabled,"host bridge must be disabled");
         await Until("location.hash==='#overview'&&!!document.querySelector('#content .overview-grid')&&document.querySelector('#content h1')?.textContent===currentProject().name&&document.querySelector('#navigation a[href=\"#overview\"]')?.innerText.includes('项目概览')","overview");
+        if(!cloud&&!demo)await Expect("activeRole()==='general'","local default general view");
         if(stage=="create")await Shot("overview");
         Mark("启动直接显示项目概览");
+        if(workspace){await Workspace();return;}
         if(cloud){await Cloud();return;}
         await Click("#navigation a[href='#agent']");
         await Until("document.querySelector('.ag-link-status')?.textContent==='"+(demo?"本机已连接":"本机执行关闭")+"'","ready");
         Mark("真实桌面版 WebView2 就绪 "+core.Environment.BrowserVersionString);
         if(stage=="reopen"){
-            await Expect("currentProject().name==='桌面重开验收'&&currentProject().role==='student'&&currentProject().tasks.length===1&&currentProject().tasks[0].title==='隔离桌面任务'","persistence");
+            // A 10.5 launch can show General temporarily without changing the saved selection.
+            await Expect("(()=>{const w=JSON.parse(localStorage.getItem(STORAGE_KEY)),p=w.projects.find(x=>x.id===w.selected);"+
+                "return p.name==='桌面重开验收'&&p.role==='student'&&p.tasks.length===1&&p.tasks[0].title==='隔离桌面任务'})()","persistence");
             await Expect("document.documentElement.dataset.theme==='dark'&&document.documentElement.dataset.accent==='blue'","theme did not persist");
             await Shot("reopened");
             Mark("跨进程恢复项目、职业、任务和夜间主题");
@@ -222,7 +411,7 @@ class DesktopProof {
         Need(win.Text.Contains("甲骨文"),"workspace title");
         await Expect("AgentClient.hub&&!!document.querySelector('meta[name=jiepai-hub]')&&!document.cookie.includes('__Host-jp-')","trusted login");
         await Until("!!document.querySelector('[data-hub-location]')","hosting status");
-        Need(((ToolStripButton)Field("testButton")).Enabled,"test entry");
+        await Until("document.querySelector('#workspace-menu [data-workspace=windows]')&&!document.querySelector('#workspaceBar')","test menu entry");
         Mark("独立 HTTPS 主控登录，项目概览和辅助设备入口可用");
         if(stage=="cloud"){
             await Expect("localStorage.getItem(STORAGE_KEY)===null","not an isolated WebView");
@@ -257,14 +446,14 @@ class DesktopProof {
         if(stage=="cloud"){
             await Shot("hosted");
             dialog="winapp";
-            ((ToolStripButton)Field("testButton")).PerformClick();
+            await MenuItem("windows");
             for(int n=0;n<530;n++){
                 await Task.Delay(95);
                 if(failure!=null)throw failure;
                 if(approvedDialogs==1&&!(bool)Field("testing")&&!(bool)Field("choosing"))break;
             }
-            var status=(ToolStripLabel)Field("workspaceStatus");
-            Need(approvedDialogs==1&&status.Text.Contains("6/6"),"native test "+status.Text);
+            var status=(string)Field("statusText");
+            Need(approvedDialogs==1&&status!=null&&status.Contains("6/6"),"native test did not pass");
             Mark("仅确认当前样例任务，反向连接完成 6 项 WinForms 测试");
         }
         await Click("#content [data-action=windows-history]");
@@ -322,26 +511,35 @@ class DesktopProof {
     }
     static void Watch(object sender,EventArgs e){
         CheckModals();
-        if(stage.StartsWith("cloud")&&win!=null&&!started&&(bool)Field("offline")){
-            failure=new Exception("cloud offline "+((ToolStripLabel)Field("workspaceStatus")).Text);
+        if(stage.StartsWith("cloud")&&win!=null&&!started&&Field("current")!=null&&(bool)Field("offline")){
+            failure=new Exception("cloud offline");
             Application.ExitThread();return;
         }
-        if(clock.ElapsedMilliseconds>(stage.StartsWith("cloud")?118000:75000)){
+        if(clock.ElapsedMilliseconds>(stage.StartsWith("cloud")||workspace?118000:75000)){
             if(failure==null)failure=new Exception("lab timed out");
             Application.ExitThread();return;
         }
-        if(started)return;
+        if(started){
+            if(workspace&&!passed&&failure==null&&clock.ElapsedMilliseconds-lastAudit>350){
+                lastAudit=clock.ElapsedMilliseconds;
+                try{AuditWindow();}catch(Exception e1){failure=e1;}
+            }
+            return;
+        }
         if(win==null){
             foreach(Form current in Application.OpenForms)if(current.GetType().Name=="DesktopWindow"){win=current;break;}
         }
-        if(win==null||!(bool)Field("loaded"))return;
+        if(win==null||!win.Visible||!win.IsHandleCreated||Field("current")==null||!(bool)Field("loaded"))return;
+        initialWindow=win.Handle;
+        using(var app=Process.GetCurrentProcess())initialPid=app.Id;
         started=true;Run();
     }
     [STAThread]
     static int Main(string[] args){
         stage=args[0];output=args[1];user=Environment.GetEnvironmentVariable("LOCALAPPDATA");
-        Need(user.Contains(@"\桌面版开发\临时\")&&File.Exists(Path.Combine(user,"qa-scope")),"test profile missing");
-        Need(stage=="create"||stage=="reopen"||stage=="busy"||stage=="cloud"||stage=="cloud-reopen","unknown step");
+        workspace=stage=="workspace"||stage=="workspace-reopen";
+        Need((user.Contains(@"\桌面版开发\临时\")||user.Contains(@"\节拍工程\验收临时105\"))&&File.Exists(Path.Combine(user,"qa-scope")),"test profile missing");
+        Need(workspace||stage=="create"||stage=="reopen"||stage=="busy"||stage=="cloud"||stage=="cloud-reopen","unknown step");
         var app=Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"节拍.exe"));
         var entry=app.GetType("Jiepai.Program").GetMethod("Main",BindingFlags.Static|BindingFlags.NonPublic);
         tick=new System.Windows.Forms.Timer {Interval=85};
@@ -349,7 +547,8 @@ class DesktopProof {
         Application.Idle+=(s,e)=>{if(!tick.Enabled)tick.Start();};
         int result=-1;
         try{
-            result=(int)entry.Invoke(null,new object[]{stage.StartsWith("cloud")?new[]{"--cloud",args[2]}:stage=="busy"?new[]{"--demo"}:new string[0]});
+            result=(int)entry.Invoke(null,new object[]{workspace?new[]{"--profile",args[2]}:
+                stage.StartsWith("cloud")?new[]{"--cloud",args[2]}:stage=="busy"?new[]{"--demo"}:new string[0]});
         }catch(Exception e){failure=e.GetBaseException();}
         tick.Stop();tick.Dispose();
         var final=new {stage=stage,passed=passed&&failure==null&&result==0,events=events,elapsedMs=clock.ElapsedMilliseconds,

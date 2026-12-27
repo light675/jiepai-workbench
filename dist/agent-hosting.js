@@ -186,7 +186,8 @@ const AgentHosting=(()=>{
   async function preventRestore(){
     if(has()||(P.coordinated()&&(await openLedger())?.length))stop('请先逐个退回托管项目，再替换工作区或重新登记。');
   }
-  function project(w){
+  function project(w,committed=false){
+    if(typeof localStartWorkspace==='function')w=localStartWorkspace(w,committed);
     if(!w||!has())return w;
     try{
       const items=list();
@@ -307,7 +308,8 @@ const AgentHosting=(()=>{
             markVerified(old);
           }
         }
-        if(changed&&!dialog.open&&state.selected===selected){
+        if(changed&&!dialog.open&&(state.selected===selected||
+            typeof localStartSelection==='function'&&localStartSelection(selected,state.selected))){
           state=project(validateWorkspace(JSON.parse(storedValue)));render();
         }
         status();

@@ -381,7 +381,7 @@ test('桌面交接 · AI 跨窗口仅传确认的草稿，不带配置或密钥�
   assert.deepEqual(await local.evaluate(()=>window.opened),[]);
   await local.locator('#planner-preview [name=description]').evaluate(el=>{el.value='超'.repeat(90000);});
   await local.locator('#planner-preview [type=submit]').click();
-  assert.match(await local.locator('#planner-preview .form-error').innerText(),/256 KiB.*目标窗口/);
+  assert.match(await local.locator('#planner-preview .form-error').innerText(),/256 KiB.*目标工作区/);
   assert.deepEqual(await local.evaluate(()=>window.opened),[]);
   await local.locator('#planner-preview [name=description]').fill('保留这条项目说明');
   const x=await handoff(local);

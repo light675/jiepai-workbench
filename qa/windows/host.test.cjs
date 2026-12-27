@@ -11,7 +11,7 @@ const probe=(mode,grants=[])=>config(mode,grants,home,engine);
 
 test('桌面端校验运行清单，版本与架构固定，提交和文件数随构建变化',t=>{
   const root=path.resolve(__dirname,'../..');
-  const proof={version:'10.4.0',system:'win32-x64',commit:'1'.repeat(40),files:217};
+  const proof={version:'10.5.0',system:'win32-x64',commit:'1'.repeat(40),files:217};
   const stub=t.mock.method(require('../../agent/integrity.cjs'),'check',app=>{
     assert.equal(app,root);
     return proof;

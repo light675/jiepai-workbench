@@ -1,4 +1,6 @@
 const ICONS = {
+  computer:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/>',
+  cloud:'<path d="M7 19a5 5 0 1 1 .4-10A6.6 6.6 0 0 1 20 11a4.2 4.2 0 0 1-2 8Z"/>',
   board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16M5 9h2m4 3h2m4-4h2"/>',
   chat:'<path d="M5 18l-2 3V6a3 3 0 013-3h12a3 3 0 013 3v9a3 3 0 01-3 3H5Z"/><path d="M7 9h10M7 13h6"/>',
   stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',
@@ -213,7 +215,7 @@ if(typeof AgentClient!=='undefined' && AgentClient.enabled){
       ['确认切换','核对项目和任务，备份并预备，再确认启用。服务器随后保存修改，本机仍保留切换前的原件。'],
       ['待核对','切换中、断线或修订不一致时，请在原浏览器重新核对主本。其他项目不会一起迁移。']];
     SECTION_GUIDES['windows-history']=['Windows 测试记录','这里仅展示当前托管项目的 Windows 隔离样例记录。',
-      ['发起测试','请在桌面工具栏选择当前任务，核对程序和授权后单独发起。查看记录不会发起测试。'],
+      ['发起测试','在桌面版打开左下角的「甲骨文」菜单，选择「Windows 测试」，核对任务和授权后再确认。查看记录不会发起测试。'],
       ['如何解读','每次请求只显示最新状态。记录中的修订号对应发起时的项目，任务名称取自当前修订。'],
       ['验收范围','通过只说明隔离样例的检查通过，不代表业务验收，也不会改变任务状态。']];
   }
@@ -333,6 +335,133 @@ function hydrate(container) {
     if (drawing) el.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + drawing + '</svg>';
   });
 }
+// Only a paired desktop mounts this menu. These are ordinary same-origin links:
+// the host cancels the four exact, user-initiated navigations in the same window.
+window.JiepaiWorkspace=(()=>{
+  let trigger,menu,cloud=false,phase='ready',message='';
+  const states={ready:'',offline:'连接已断开',starting:'正在连接…',testing:'Windows 测试中',cancelling:'正在取消测试…'};
+  const footer=$('.sidebar-footer'),saved=$('#save-status');
+  const links=()=>[...menu.querySelectorAll('a')].filter(x=>!x.inert&&x.getClientRects().length);
+  function position(){
+    if(menu.hidden)return;
+    const r=trigger.getBoundingClientRect();
+    if(!r.width||r.bottom<0||r.top>innerHeight)return hide();
+    const x=Math.max(8,Math.min(r.left,innerWidth-menu.offsetWidth-8));
+    const before=r.top-menu.offsetHeight-6;
+    const y=before>=8?before:Math.min(r.bottom+6,innerHeight-menu.offsetHeight-8);
+    menu.style.left=Math.round(x)+'px';
+    menu.style.top=Math.max(8,Math.round(y))+'px';
+  }
+  function hide(refocus=false){
+    if(!menu||menu.hidden)return;
+    menu.hidden=true;
+    trigger.setAttribute('aria-expanded','false');
+    if(refocus)trigger.focus({preventScroll:true});
+  }
+  function show(){
+    if(document.querySelector('dialog[open]'))return;
+    menu.hidden=false;
+    trigger.setAttribute('aria-expanded','true');
+    position();
+    menu.querySelector('[aria-checked=true]').focus({preventScroll:true});
+  }
+  function attach(){
+    // The Agent rail is re-rendered independently of the project sidebar.
+    const target=content.querySelector('.ag-rail-foot')||content.querySelector('.ag-project')||footer;
+    if(trigger.parentElement!==target)target.append(trigger);
+    position();
+  }
+  function update(){
+    const label=cloud?'甲骨文':'本地工作区';
+    const save=saved.textContent==='本地工作区'?'尚未保存项目':saved.textContent;
+    const issue=/异常|保护原件/.test(save);
+    const detail=message||states[phase];
+    const note=issue?save:phase==='ready'?(/测试/.test(message)?message:save):states[phase];
+    trigger.dataset.cloud=String(cloud);
+    trigger.dataset.tone=issue||phase==='offline'?'error':phase!=='ready'?'working':
+      /离线|待核对|未通过|失败/.test(note)?'warning':'normal';
+    trigger.setAttribute('aria-label',label);
+    trigger.title=[label,detail,save].filter(Boolean).join(' · ');
+    trigger.querySelector('#workspace-label').textContent=label;
+    trigger.querySelector('#workspace-note').textContent=note;
+    menu.dataset.state=phase;
+    for(const link of menu.querySelectorAll('[role=menuitemradio]')){
+      link.setAttribute('aria-checked',String(link.dataset.workspace===(cloud?'cloud':'local')));
+    }
+    const testing=menu.querySelector('[data-workspace=windows]');
+    const retry=menu.querySelector('[data-workspace=retry]');
+    const prior=menu.contains(document.activeElement);
+    menu.querySelector('.ws-tools').hidden=!cloud||phase==='starting';
+    testing.hidden=phase==='offline';
+    retry.hidden=phase!=='offline';
+    testing.inert=phase==='cancelling';
+    testing.setAttribute('aria-disabled',String(testing.inert));
+    testing.lastElementChild.textContent=phase==='testing'?'取消 Windows 测试':
+      phase==='cancelling'?'正在取消…':'Windows 测试';
+    // Healthy save status already appears on the switch. Keep the menu compact.
+    menu.querySelector('.ws-details').hidden=phase==='ready'&&!issue&&note===save;
+    menu.querySelector('.ws-message').textContent=detail;
+    menu.querySelector('.ws-saved').textContent=save;
+    position();
+    if(prior&&!menu.hidden&&!links().includes(document.activeElement))
+      menu.querySelector('[aria-checked=true]').focus({preventScroll:true});
+  }
+  function mount(){
+    const template=$('#workspace-template').content.cloneNode(true);
+    hydrate(template);
+    trigger=template.querySelector('#workspace-switch');
+    menu=template.querySelector('#workspace-menu');
+    saved.closest('.local-state').hidden=true;
+    document.body.append(menu);
+    attach();
+    new MutationObserver(attach).observe(content,{childList:true,subtree:true});
+    new MutationObserver(update).observe(saved,{childList:true,characterData:true,subtree:true});
+    trigger.addEventListener('click',()=>menu.hidden?show():hide(true));
+    // Let Chromium activate the original link before dismissing the menu.
+    menu.addEventListener('click',event=>{
+      if(event.target.closest('a[data-workspace]'))setTimeout(()=>hide(true),0);
+    });
+    document.addEventListener('keydown',event=>{
+      if(event.isComposing||event.defaultPrevented)return;
+      if(menu.hidden){
+        if(event.target===trigger&&['ArrowUp','ArrowDown'].includes(event.key)){
+          event.preventDefault();show();
+        }
+        return;
+      }
+      if(event.key==='Tab'){hide(true);return;}
+      if(!['Escape','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      event.stopPropagation();
+      if(event.key==='Escape')return hide(true);
+      const items=links(),i=items.indexOf(document.activeElement);
+      const next=event.key==='Home'?0:event.key==='End'?items.length-1:i+(event.key==='ArrowUp'?-1:1);
+      items[(next+items.length)%items.length]?.focus();
+    },true);
+    const outside=event=>{
+      if(!menu.hidden&&!menu.contains(event.target)&&!trigger.contains(event.target))hide();
+    };
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('focusin',outside,true);
+    document.addEventListener('scroll',position,true);
+    window.addEventListener('resize',position);
+    window.addEventListener('blur',()=>hide());
+  }
+  function enable(isCloud){
+    if(typeof isCloud!=='boolean')return false;
+    if(!trigger)mount();
+    if(cloud!==isCloud){phase='ready';message='';hide();}
+    cloud=isCloud;update();
+    return true;
+  }
+  function status(state,text=''){
+    if(!trigger||!Object.hasOwn(states,state)||typeof text!=='string')return false;
+    phase=state;message=text.trim().slice(0,256);
+    update();
+    return true;
+  }
+  return Object.freeze({enable,status});
+})();
 function dismissToast() {
   const el = $('#toast');
   clearTimeout(toastTimer);
@@ -870,7 +999,7 @@ function overview(project,alerts,trend=trendModel(project,leafTasks(project))) {
     '<button class="totals journal-open" data-action="journal" aria-haspopup="dialog" title="查看项目进度记录">进度点 <b>' + points + '</b>' + icon('chevron-right') + '</button>' +
     button('进度树','goto','tree','ghost','data-view="tree"') + '</div>' + meter(percent) +
     (total ? chartFor(trend) :
-      '<div class="start-here"><h3>先安排第一项任务</h3><p>也可以从「' + ROLES[activeRole()].template + '」模板开始。</p>' + button('使用模板','use-template','list') + '</div>') + '</section>';
+      '<div class="start-here"><h3>先安排第一项任务</h3><p>也可以从「' + (ROLES[project.role]?.template || ROLES.general.template) + '」模板开始。</p>' + button('使用模板','use-template','list') + '</div>') + '</section>';
   const summaryLinks = ['requirements','defects'].map(kind=>{
     const items = project[kind];
     return '<div class="related-row"><button class="related-link" data-action="drill" data-kind="' + kind + '" data-filter="todo">' + icon(KINDS[kind].icon) + '未完成' + KINDS[kind].single + '<b>' + items.filter(t=>t.status!=='done').length + '</b>' + icon('chevron-right') + '</button>' + helpButton(kind) + '</div>';
@@ -1531,7 +1660,7 @@ async function submitRecord(form) {
     if (children.length) {
       let childNumber = p.tasks.reduce((max,t)=>Math.max(max,t.number),0);
       const shared = {};
-      for (const [key] of ROLES[activeRole()].extra || []) shared[key] = item[key] || '';
+      for (const [key] of ROLES[currentProject().role || activeRole()].extra || []) shared[key] = item[key] || '';
       for (const title of children) p.tasks.push({title,id:uid(),number:++childNumber,parent:item.id,dependency:'',
         start:item.start,due:item.due,phase:item.phase,priority:item.priority,status:'todo',completedOn:'',milestone:false,description:'',progressLog:[],...shared});
     }
@@ -1633,9 +1762,9 @@ const projectPeer = (() => {
   function checked(project,nonce){
     const text=JSON.stringify(project);
     if (!text || new TextEncoder().encode(text).length>256*1024)
-      throw Error('新项目超过 256 KiB，请精简草稿或直接在目标窗口新建。');
+      throw Error('新项目超过 256 KiB，请精简草稿或直接在目标工作区新建。');
     if (/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|github_pat_)[\w-]{12,}|(?:api[_ -]?key|password|authorization|access[_ -]?token|密钥|密码)\s*[:=]\s*\S+|\bBearer\s+[\w./+-]{10,})/i.test(text))
-      throw Error('新项目可能含有密钥或密码，请移除后再交给另一窗口。');
+      throw Error('新项目可能含有密钥或密码，请移除后再交给另一工作区。');
     const p=JSON.parse(text);
     const invalid=()=>{throw Error('只可交接本次新建的项目和未开始的任务，请核对草稿。');};
     if (!object(p,fields)||!fields.every(k=>Object.hasOwn(p,k))||!validId(p.id)||p.id===nonce||
@@ -1687,7 +1816,7 @@ const projectPeer = (() => {
   function send(form,project){
     if (!enabled||receiving||outbound||!dialog.open||!form.matches('#project-form[data-edit=false],#planner-preview'))return 'busy';
     if (!AgentClient.hub&&navigator.onLine===false)return 'offline';
-    if (!navigator.userActivation?.isActive)throw Error('请通过创建按钮或保存快捷键确认跨窗口新建。');
+    if (!navigator.userActivation?.isActive)throw Error('请使用创建按钮或保存快捷键，确认在另一工作区新建项目。');
     const nonce=crypto.randomUUID();
     const payload=checked({...project,id:uncertainIds.get(form)||project.id},nonce);
     return new Promise(resolve=>{
@@ -1721,7 +1850,7 @@ const projectPeer = (() => {
       remember(nonce,status);
       if (dialog.querySelector('#peer-progress'))dialog.close();
     }
-    if (status==='error')return toast('接收未完成。原窗口保留了新建表单。');
+    if (status==='error')return toast('接收未完成。原工作区保留了新建表单。');
     if (!dialog.open&&state.selected===project.id) {
       ganttOffset=0;
       route('overview');
@@ -1767,9 +1896,10 @@ const projectPeer = (() => {
 })();
 const hostingPendingMessage='本机已保留副本。服务器托管尚未确认，请在「项目托管」中核对后继续。';
 function projectLocationNote(value) {
-  if (value==='server') return '创建后自动托管新项目和任务，本机保留初始副本。不上传工程文件，请勿填写密钥。';
+  if (value==='server') return (projectPeer.paired()&&!AgentClient.hub?'在同一窗口的甲骨文工作区创建并托管。':'创建后自动托管新项目和任务。') +
+    '本机保留初始副本。不上传工程文件，请勿填写密钥。';
   if (projectPeer.paired())return AgentClient.hub?
-    '将在独立的「节拍（本机）」窗口创建，项目和任务仅保存到本机工作区。':
+    '在同一窗口的本地工作区创建，项目和任务仅保存在本机。':
     (navigator.onLine===false?'当前离线。':'')+'仅保存在本机工作区，不会自动上传。';
   if (AgentClient.hub) return (AgentHosting.canCreateOnServer() ? '' : '服务器暂不可用。') +
     '仅保存在此入口的本机存储中，不会自动上传。可稍后在「项目托管」中切换。';
@@ -1780,7 +1910,7 @@ function projectLocationField(preferred) {
   const available = AgentClient.hub ? AgentHosting.canCreateOnServer() : paired && navigator.onLine!==false;
   const destination = available && (preferred==='server'||!preferred&&AgentClient.hub) ? 'server' : 'local';
   const options = (available ? option('server','服务器 · 甲骨文',destination) : '') +
-    option('local',paired ? '本机 · 独立工作区' : '仅本机',destination);
+    option('local',paired ? '本地工作区' : '仅本机',destination);
   return '<div class="hs-destination"><label class="field"><span>保存位置</span>' +
     '<select name="saveLocation" aria-describedby="destination-note"' + (available ? '' : ' disabled') +
     (paired ? ' data-paired' : '') + '>' + options + '</select></label><p id="destination-note" aria-live="polite">' +
@@ -1823,7 +1953,7 @@ function peerFailure(form,status) {
     return;
   }
   formError(form,({
-    busy:'目标窗口正在编辑或处理其他操作。请先保留并关闭那里的草稿，再重试。',
+    busy:'目标工作区正在处理其他操作。请先保存并关闭那里的草稿，再重试。',
     offline:'服务器暂不可用。请检查甲骨文连接，或改选本机。'
   })[status]||'目标工作区未能接收项目。请核对连接和保存位置后重试，草稿已保留。');
 }
@@ -1840,7 +1970,7 @@ async function createNewProject(form,next,count=0) {
   form.setAttribute('data-creating','');
   form.setAttribute('aria-busy','true');
   controls.forEach(el=>el.disabled=true);
-  submit.textContent = transfer?'等待目标窗口…':'正在保存…';
+  submit.textContent = transfer?'等待目标工作区…':'正在保存…';
   let status;
   try {
     // No await before send(): WebView2 requires the original user gesture.
@@ -1861,8 +1991,8 @@ async function createNewProject(form,next,count=0) {
     return formError(form,'未能保存到本机，请检查存储空间和工作区状态。草稿已保留。');
   }
   dialog.close();
-  if (transfer) return toast(status==='pending'?'目标窗口已保存副本，请在甲骨文窗口核对托管状态。':
-    server?'项目已在甲骨文窗口创建并托管。':'项目已在独立的本机工作区创建。');
+  if (transfer) return toast(status==='pending'?'目标工作区已保存副本，请在甲骨文工作区核对托管状态。':
+    server?'项目已在甲骨文工作区创建并托管。':'项目已在本地工作区创建。');
   ganttOffset = 0;
   route(status==='ok' && count && VIEWS.tree ? 'tree' : 'overview');
   toast(status==='pending' ? hostingPendingMessage :
@@ -2253,7 +2383,7 @@ const actions = {
     const target = currentProject().tasks.find(t=>t.id===id);
     if (!target) return;
     const preset = {parent:id,phase:target.phase};
-    for (const [key] of ROLES[activeRole()].extra || []) preset[key] = target[key] || '';
+    for (const [key] of ROLES[currentProject().role || activeRole()].extra || []) preset[key] = target[key] || '';
     showRecord('tasks','',preset);
   },
   close: () => dialog.close(),

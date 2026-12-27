@@ -112,6 +112,29 @@
     <dl id="help-steps"></dl>
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
+  <template id="workspace-template">
+    <button id="workspace-switch" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="workspace-menu" aria-describedby="workspace-note">
+      <span class="ws-mark" aria-hidden="true"><span data-icon="computer"></span><span data-icon="cloud"></span></span>
+      <span class="ws-caption"><strong id="workspace-label"></strong><span id="workspace-note"></span></span>
+      <span data-icon="swap" aria-hidden="true"></span>
+    </button>
+    <div id="workspace-menu" role="menu" aria-label="切换工作区" hidden>
+      <a role="menuitemradio" tabindex="-1" data-workspace="local" href="/?jp-workspace=local">
+        <span data-icon="computer"></span>本地工作区<span data-icon="check"></span>
+      </a>
+      <a role="menuitemradio" tabindex="-1" data-workspace="cloud" href="/?jp-workspace=cloud">
+        <span data-icon="cloud"></span>甲骨文<span data-icon="check"></span>
+      </a>
+      <div class="ws-tools" role="group" aria-label="甲骨文操作" hidden>
+        <a role="menuitem" tabindex="-1" data-workspace="windows" href="/?jp-workspace=windows"><span data-icon="tasks"></span><span></span></a>
+        <a role="menuitem" tabindex="-1" data-workspace="retry" href="/?jp-workspace=retry"><span data-icon="swap"></span>重试连接</a>
+      </div>
+      <div class="ws-details" role="status" aria-live="polite">
+        <div class="ws-message"></div>
+        <div class="ws-saved"></div>
+      </div>
+    </div>
+  </template>
   <input id="import-file" type="file" accept=".json,application/json" hidden>
 </body>
 </html>

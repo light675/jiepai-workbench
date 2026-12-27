@@ -12,7 +12,64 @@ const ROLES = {
     extra:[['moduleName','模块','例如 账户服务'],['branch','代码分支','例如 feat/login']],
     steps:[['确认本次迭代范围','需求'],['完成核心功能与单元测试','开发'],['代码评审与联调','评审'],['回归测试与缺陷修复','测试'],['发布版本并验证','发布']] }
 };
+// Desktop starts on the overview. Keep this window's initial selection separate from
+// the stored workspace so a launch cannot write a project, history or hosting marker.
+let localLanding = null;
+let localStartHandled = false;
+function localStartSelection(from, to) {
+  return !!localLanding && localLanding.original === from && localLanding.selected === to &&
+    from !== to && storedValue === localLanding.raw && !storageWarning && !pendingSync;
+}
+function localStartWorkspace(workspace, committed = false) {
+  if (committed) localStartHandled = true;
+  if (!localLanding) return workspace;
+  const {raw, original, selected} = localLanding;
+  // A real save (even choosing the previously stored project) supersedes this view.
+  // A hosting refresh may rebuild the same workspace without committing a change.
+  if (committed || storageWarning || pendingSync || storedValue !== raw ||
+      localStorage.getItem(STORAGE_KEY) !== raw) {
+    localLanding = null;
+    return workspace;
+  }
+  if (selected === original || workspace?.selected !== original ||
+      !workspace.projects.some(p => p.id === selected)) return workspace;
+  return {...workspace, selected};
+}
+function temporaryRole() {
+  if (!localLanding?.role) return '';
+  const project = currentProject();
+  if (project?.id === localLanding.selected && project.role === localLanding.role &&
+      !storageWarning && !protectedExample) return project.role;
+  localLanding = null;
+  return '';
+}
+function localRoleNotice() {
+  const role = temporaryRole();
+  if (!role) return '';
+  return '<span data-local-preview>临时通用视图</span> ' +
+    button('返回' + ROLES[role].name + '界面','choose-role','left','ghost','data-role="' + role + '" data-return-role');
+}
+window.JiepaiLocalStart = function () {
+  if (localStartHandled) return true;
+  localStartHandled = true;
+  if (window !== window.top || location.protocol !== 'http:' || location.hostname !== '127.0.0.1' ||
+      AgentClient.hub || document.querySelector('meta[name="jiepai-hub"]') ||
+      location.hash !== '#overview' || view !== 'overview' || storageWarning || protectedExample ||
+      pendingSync || drag || document.querySelector('dialog[open],form[data-edited=true]')) return true;
+  const project = currentProject();
+  if (!project || project.role === 'general') return true;
+  try {
+    if (localStorage.getItem(STORAGE_KEY) !== storedValue) return true;
+  } catch { return true; }
+  const general = state.projects.filter(p => p.role === 'general');
+  const target = general.find(p => p.name === '通用项目') || general[0];
+  localLanding = {raw:storedValue, original:project.id, selected:target?.id ?? project.id, role:target ? '' : project.role};
+  if (target) state = {...state, selected:target.id};
+  render();
+  return true;
+};
 function activeRole() {
+  if (temporaryRole()) return 'general';
   const role = currentProject()?.role || state.role;
   return Object.hasOwn(ROLES, role) ? role : 'general';
 }
@@ -20,14 +77,17 @@ function roleOptions(role) {
   return Object.entries(ROLES).map(([key, spec]) => option(key,spec.name,role)).join('');
 }
 function showRoles() {
-  const selected = activeRole();
+  const original = temporaryRole();
+  const selected = original || activeRole();
   const rows = Object.entries(ROLES).map(([key, spec]) =>
     '<button type="button" class="project-card' + (key === selected ? ' selected' : '') + '" data-action="choose-role" data-role="' + key + '"><span class="project-card-mark">' + icon(spec.icon) +
     '</span><span><strong>' + spec.name + '</strong><small>' + spec.hint + '</small></span>' + icon(key === selected ? 'check' : 'chevron-right') + '</button>').join('');
   const agent = '<button type="button" class="project-card" data-action="choose-role" data-role="agent">' +
     '<span class="project-card-mark">' + icon('agent') + '</span><span><strong>Agent 视图</strong>' +
     '<small>'+(typeof AgentClient!=='undefined' && AgentClient.enabled?'打开工作空间，保留当前职业':'功能规划中，保留当前职业')+'</small></span>' + icon('chevron-right') + '</button>';
-  modal('切换职业界面','<div class="dialog-body"><p>每个项目单独记住选择。切换后，原有任务和专属字段都会保留。</p><div class="project-list">' + rows + agent + '</div></div>');
+  const hint = original ? '当前临时显示通用视图。选「' + ROLES[original].name + '」返回原职业，选择其他职业会保存到此项目。' :
+    '每个项目单独记住选择。切换后，原有任务和专属字段都会保留。';
+  modal('切换职业界面','<div class="dialog-body"><p>' + hint + '</p><div class="project-list">' + rows + agent + '</div></div>');
 }
 function agentView() {
   if (typeof AgentClient!=='undefined' && AgentClient.enabled) return AgentSpace.landing();
@@ -44,7 +104,8 @@ async function chooseRole(role) {
     return;
   }
   if (!Object.hasOwn(ROLES,role)) return;
-  if (!await changeProject(p => { p.role = role; })) return;
+  if (temporaryRole() === role) localLanding = null;
+  else if (!await changeProject(p => { p.role = role; })) return;
   dialog.close();
   filters = {};
   if (view === 'role' || view === 'overview') render();
@@ -52,7 +113,8 @@ async function chooseRole(role) {
   toast('已切换到' + ROLES[role].name + '界面');
 }
 function roleTaskFields(item) {
-  const spec = ROLES[activeRole()];
+  // The preview changes navigation and summaries, never the editable field set.
+  const spec = ROLES[currentProject()?.role] || ROLES[activeRole()];
   const options = spec.steps.map(([,name]) => '<option value="' + esc(name) + '"></option>').join('');
   const phase = field(spec.phase,input('phase',item.phase,'maxlength="60" list="phase-suggestions" placeholder="输入或选择"') + '<datalist id="phase-suggestions">' + options + '</datalist>');
   return phase + (spec.extra || []).map(([key,title,hint]) =>
@@ -128,7 +190,7 @@ function rolePreview(project) {
   const title = {student:'科目进度',cad:'出图环节',code:'迭代队列',general:'阶段进度'}[role];
   const groups = roleSections(project);
   const taskCount = groups.reduce((n,[,items])=>n+items.length,0);
-  return '<section class="panel breakdown">' + panelHeader(title,'',button('查看全部','goto','arrow','ghost','data-view="role"')) +
+  return '<section class="panel breakdown">' + panelHeader(title,localRoleNotice(),button('查看全部','goto','arrow','ghost','data-view="role"')) +
     (project.tasks.length ? groups.slice(0,5).map(([name,rows],index) => {
       const {total,done,percent} = progressTotals(rows);
       const team = role === 'code';
@@ -376,7 +438,7 @@ function roleView(project) {
   const spec = ROLES[key];
   const tasks = project.tasks;
   const hint = {general:'按阶段汇总最末级任务的完成情况',student:'按科目安排学习，优先查看近期考试和作业',cad:'用空格组合搜索图号和版次，直接在表中更新出图环节',code:'点击前置任务查看阻塞项。三列只统计末级任务，母任务需手动确认。'}[key];
-  const header = pageHeader(spec.title,hint,button('切换职业','roles',spec.icon) + button('新建任务','record','plus','primary','data-kind="tasks"'));
+  const header = pageHeader(spec.title,localRoleNotice() || hint,button('切换职业','roles',spec.icon) + button('新建任务','record','plus','primary','data-kind="tasks"'));
   if (!tasks.length) return header + '<section class="panel">' + empty('这个项目还没有任务。',button('按职业模板添加任务','use-template','plus')) + '</section>';
   if (key === 'cad') return header + cadLedger(tasks);
   if (key==='code') {

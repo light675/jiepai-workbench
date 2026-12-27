@@ -13,7 +13,7 @@ function build(out,snapshot){
   const commit=run('git',['rev-parse','HEAD']);
   assert.match(commit,/^[a-f0-9]{40}$/);
   if(!snapshot)assert.equal(run('git',['status','--porcelain','--untracked-files=all']),'');
-  const name='Jiepai-Server-10.4.0-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
+  const name='Jiepai-Server-10.5.0-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
   fs.mkdirSync(out,{mode:0o700});fs.mkdirSync(dst,{mode:0o700});fs.mkdirSync(core,{mode:0o700});
   const sources=require('../pack-desktop.cjs').collect().filter(f=>/^(?:agent|dist|node_modules)\//.test(f.name)||
     ['LICENSE','package-lock.json','edge-server.cjs','ai-service.cjs','docs/ws-LICENSE.txt','docs/xterm-LICENSE.txt'].includes(f.name));
