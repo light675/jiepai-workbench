@@ -255,6 +255,10 @@ namespace Jiepai {
         internal void StartClosing(WorkspacePane first){
             if(ended||closing)return;
             SaveBoundsToFile();closing=true;Hide();
+            // Only after the local service accepts shutdown. A veto or tray
+            // minimize keeps both documents and their editors alive.
+            if(local!=null)local.ReleaseBrowser();
+            if(cloud!=null)cloud.ReleaseBrowser();
             if(cloud!=null&&cloud!=first&&cloud.started&&!cloud.stopped)cloud.Send("EXIT");
             CheckClosed();
         }

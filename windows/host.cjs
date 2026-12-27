@@ -104,6 +104,14 @@ function verifyEngine(app){
   return proof;
 }
 
+// Called only once the scheduler and write guards allow shutdown. Chromium can
+// leave a speculative socket open without ever finishing an HTTP request. It
+// must not keep the process (and its single-instance lock) alive after exit.
+function closeDesktopServer(server,done){
+  server.close(done); // stops accepting and disconnects upgraded sockets first
+  server.closeAllConnections();
+}
+
 function main(){
   const app=path.resolve(__dirname,'app'),lib=s=>require(path.join(app,s));
   let pipeClosed=false,closing=false,server,store,edge,orphanTimer,booted=false,ready=false;
@@ -117,8 +125,7 @@ function main(){
     closing=true;clearInterval(orphanTimer);edge?.stop();
     lines.close();process.stdin.pause();process.stdin.unref?.();
     if(server?.listening){
-      server.close(()=>send('STOPPED'));
-      server.closeIdleConnections();
+      closeDesktopServer(server,()=>send('STOPPED'));
     }
   }
   function fail(code){
@@ -205,5 +212,5 @@ function main(){
   process.stdin.on('error',parentGone);
   process.stdout.on('error',parentGone);
 }
-module.exports={modes,config,activity,presence,verifyEngine};
+module.exports={modes,config,activity,presence,verifyEngine,closeDesktopServer};
 if(require.main===module)main();

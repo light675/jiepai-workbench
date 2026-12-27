@@ -22,6 +22,16 @@ namespace Jiepai {
         [StructLayout(LayoutKind.Sequential)]
         struct LastInput { public uint size,time; }
         [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput input);
+        internal void ReleaseBrowser(){
+            loaded=false;
+            if(closing&&themeTimer!=null)themeTimer.Stop();
+            var old=view;
+            view=null;
+            if(old!=null){
+                Controls.Remove(old);
+                old.Dispose();
+            }
+        }
         void RestoreContent(){
             if(!opt.Legacy&&!loaded&&!initializing&&!recovering)InitializeBrowser();
         }
@@ -55,8 +65,7 @@ namespace Jiepai {
             if(ended||closing||initializing)return;
             int epoch=serviceEpoch;
             initializing=true;
-            loaded=false;
-            if(view!=null){var old=view;view=null;Controls.Remove(old);old.Dispose();}
+            ReleaseBrowser();
             cover.Visible=true;cover.BringToFront();
             WebView2 current=null;
             try{
@@ -199,7 +208,7 @@ namespace Jiepai {
             recovering=false;
             if(retry)InitializeBrowser();
             else{
-                if(view!=null){var failed=view;view=null;Controls.Remove(failed);failed.Dispose();}
+                ReleaseBrowser();
                 RequestExit(false,false);
             }
         }
