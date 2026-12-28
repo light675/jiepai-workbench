@@ -182,12 +182,41 @@ function authorized(cfg){
     ensure(Buffer.byteLength(stable(result))<=3000000,'回执过大。');
     return result;
   }
+  // A team can start several roles with one adapter. Share only its cold
+  // catalog lookup, never a role process, model selection or explicit scan.
+  const warming=new Map();
+  function coldProbe(id,signal){
+    signal.throwIfAborted();
+    let batch=warming.get(id);
+    if(!batch){
+      batch={controller:new AbortController(),users:0};
+      warming.set(id,batch);
+      batch.ready=probe(id,batch.controller.signal).finally(()=>{
+        if(warming.get(id)===batch)warming.delete(id);
+      });
+    }
+    batch.users++;
+    return new Promise((resolve,reject)=>{
+      const cancel=()=>{
+        reject(signal.reason);
+        if(--batch.users===0&&warming.get(id)===batch){
+          // A replacement arriving before the driver exits needs a new probe.
+          warming.delete(id);
+          batch.controller.abort();
+        }
+      };
+      if(signal.aborted)cancel();
+      else signal.addEventListener('abort',cancel,{once:true});
+      batch.ready.then(resolve,reject).finally(()=>signal.removeEventListener('abort',cancel));
+    });
+  }
   async function chat(packet,signal,timeout,options){
     const {adapter,expires}=packet;
     const program=tools.find(t=>t.id===adapter&&isModel(t));
     ensure(program&&expires<=cfg.expires&&expires>Date.now());
     if(!details.get(adapter)?.version){
-      await probe(adapter,signal);
+      await coldProbe(adapter,signal);
+      signal.throwIfAborted();
       options?.onProbe?.();
     }
     signal.throwIfAborted();

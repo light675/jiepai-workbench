@@ -16,8 +16,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("节拍项目工作台")]
 [assembly: AssemblyCopyright("Copyright © 2026 light675")]
 [assembly: AssemblyDescription("节拍 · Windows 桌面工作台")]
-[assembly: AssemblyVersion("11.6.4.0")]
-[assembly: AssemblyFileVersion("11.6.4.0")]
+[assembly: AssemblyVersion("11.6.5.0")]
+[assembly: AssemblyFileVersion("11.6.5.0")]
 
 namespace Jiepai {
     internal sealed class DataRootException : IOException {

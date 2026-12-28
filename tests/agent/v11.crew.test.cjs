@@ -467,7 +467,10 @@ function teamStartup(t,studio=Studio,secretaryAgy=false){
     }
     assert.fail(JSON.stringify({terminal:c.list().terminal,jobs:c.list().jobs}));
   };
-  return {...c,set,members,unavailable,failed,started,current,until};
+  const control=mode=>require('../../agent/routes.cjs').route({...c.req,
+    url:new URL('http://localhost/api/agent/controls'),body:{...c.body,mode},
+    local:{...c.local,control(){}},calls:{stopChannel(){}}});
+  return {...c,set,members,unavailable,failed,started,current,until,control};
 }
 test('开工集合 · 创建、候选方案、仅授权和普通私聊都不预启动其他成员',async t=>{
   const c=teamStartup(t);
@@ -592,6 +595,135 @@ for(const command of ['开始执行','自动下一阶段'])test('开工集合 ·
   assert.equal(c.list().jobs.filter(j=>j.member===engineer).length,1);
   assert.equal(tasks().length,1);
   assert.equal(tasks()[0].status,'todo');
+});
+for(const returned of [false,true])test('开工集合 · 恢复'+(returned?'连续调度':'执行者子任务')+'时无须打开私聊，全员后台到位且原编号不变',async t=>{
+  const c=teamStartup(t);
+  const {director,engineer}=c.ids;
+  c.send('自动下一阶段',{workChallenge:(await c.set(true)).work.challenge});
+  await c.until(()=>c.started.length===c.members.length);
+  const dir=c.current(director).opt.workDir,lead=c.current(director).opt.request;
+  assert.ok(dir);
+  const root=lead({type:'context'}).roundId;
+  lead({type:'dispatch',to:engineer,text:'核对构建结果'});
+  lead({type:'ready'});
+  await c.until(({jobs})=>jobs.some(j=>j.member===engineer&&j.state==='running'));
+  if(returned){
+    const worker=c.current(engineer).opt.request;
+    worker({type:'context'});
+    worker({type:'finish',text:'已完成构建核对'});
+    await c.until(({jobs})=>jobs.some(j=>j.coordination==='continued'&&j.state==='running'));
+  }
+  const before=c.list().jobs,active=before.filter(j=>j.state==='running');
+  assert.equal(active.length,1);
+  const [job]=active;
+  assert.equal(job.member,returned?director:engineer);
+  assert.notEqual(job.id,root);
+  assert.equal(c.started.length,c.members.length);
+  c.control('paused');
+  await c.until(({jobs})=>jobs.some(j=>j.id===job.id&&j.state==='paused'));
+  assert.ok(c.started.every(child=>child.ended));
+  c.store.crew.close();c.start();
+  await c.pump();
+  assert.equal(c.started.length,c.members.length);
+  c.control('open');
+  // No renderer, session-open request or crew status poll drives recovery.
+  for(let i=0;i<5;i++)await c.pump();
+  assert.equal(c.started.length,2*c.members.length);
+  const {terminal,jobs}=c.list();
+  assert.deepEqual(jobs.map(j=>[j.id,j.state]),before.map(j=>[j.id,j.state]));
+  for(const {id,name} of c.members){
+    const {opt}=c.current(id);
+    assert.equal(terminal.sessions[id].state,'live');
+    assert.equal(terminal.sessions[id].work,true);
+    assert.equal(opt.workDir,dir);
+    assert.equal(opt.initial,true);
+    const ctx=opt.request({type:'context'});
+    assert.equal(ctx.roleBriefing.name,name);
+    assert.equal(ctx.roleMd,GT.roleMd(c.db,c.key,id));
+    assert.equal(ctx.roundId,id===job.member?job.id:undefined);
+    if(id!==job.member)opt.request({type:'ready'});
+  }
+  c.control('open');await c.pump();
+  assert.deepEqual(c.list().terminal.sessions,terminal.sessions);
+  assert.equal(c.started.length,2*c.members.length);
+  assert.equal(c.history.length,0);
+});
+test('开工集合 · 重启接手已排队的开工指令，单独暂停的角色等到恢复才补开',async t=>{
+  const c=teamStartup(t);
+  const {architect}=c.ids;
+  c.member(architect,'paused');
+  c.send('开始执行',{workChallenge:(await c.set(true)).work.challenge});
+  c.store.crew.close();c.start();
+  for(let i=0;i<5;i++)await c.pump();
+  assert.equal(c.current(architect),undefined);
+  assert.equal(c.started.length,c.members.length-1);
+  c.member(architect,'open');
+  await c.until(()=>!!c.current(architect));
+  const first=c.current(architect);
+  assert.equal(first.opt.request({type:'context'}).memberId,architect);
+  first.opt.request({type:'ready'});
+  c.member(architect,'paused');await c.pump();
+  assert.equal(first.ended,true);
+  assert.equal(c.current(architect),undefined);
+  c.member(architect,'open');
+  await c.until(()=>!!c.current(architect));
+  const ctx=c.current(architect).opt.request({type:'context'});
+  assert.equal(ctx.roleBriefing.name,c.members.find(m=>m.id===architect).name);
+  assert.equal(ctx.roundId,undefined);
+  assert.equal(c.started.length,c.members.length+1);
+  assert.equal(c.list().jobs.length,1);
+});
+test('开工集合 · 旧页面打开请求不抢启讨论终端，手动结束再打开只补该角色的工程终端',async t=>{
+  const c=teamStartup(t),member=c.ids.researcher;
+  const terminal=fields=>c.store.crew.route({...c.req,body:{...c.body,member,...fields}},'/crew/terminal');
+  const open=()=>terminal({op:'open',cols:120,rows:40});
+  c.send('开始执行',{workChallenge:(await c.set(true)).work.challenge});
+  await open(); // A stale renderer sees an empty room before the first scheduler pulse.
+  assert.equal(c.started.length,0);
+  await c.until(()=>c.started.length===c.members.length);
+  const first=c.current(member),before=c.list().terminal.sessions;
+  const dir=c.current(c.ids.director).opt.workDir;
+  assert.equal(first.opt.workDir,dir);
+  assert.equal(first.opt.request({type:'context'}).roundId,undefined);
+  first.opt.request({type:'ready'});
+  await open();
+  assert.equal(c.current(member),first);
+  await terminal({op:'close',id:before[member].id});
+  await c.pump();
+  assert.equal(c.current(member),undefined);
+  await Promise.all([open(),open()]);
+  await c.until(({terminal})=>terminal.sessions[member].state==='live');
+  const after=c.list().terminal.sessions;
+  for(const {id} of c.members)if(id!==member)assert.equal(after[id].id,before[id].id);
+  assert.notEqual(after[member].id,before[member].id);
+  assert.equal(after[member].work,true);
+  assert.equal(c.current(member).opt.workDir,dir);
+  const ctx=c.current(member).opt.request({type:'context'});
+  assert.equal(ctx.roleMd,GT.roleMd(c.db,c.key,member));
+  assert.ok(ctx.roleBriefing);
+  assert.equal(ctx.roundId,undefined);
+  assert.equal(c.started.length,c.members.length+1);
+  assert.equal(c.list().jobs.length,1);
+});
+test('开工集合 · 已完成或已停止的指令在调度器重启后不会重新点名或回放',async t=>{
+  const c=teamStartup(t);
+  const {director}=c.ids;
+  const {work}=await c.set(true);
+  for(const done of [true,false]){
+    c.send('自动下一阶段',{workChallenge:work.challenge});
+    await c.until(()=>!!c.current(director));
+    const lead=c.current(director).opt.request;
+    lead({type:'context'});
+    if(done)lead({type:'finish',text:'已核对完成'});
+    else c.control('stopped');
+    await c.drain();
+    const jobs=c.list().jobs,prior=c.started.length;
+    assert.equal(jobs[0].state,done?'done':'stopped');
+    c.store.crew.close();c.start();
+    c.control('open');await c.pump();await c.pump();
+    assert.equal(c.started.length,prior);
+    assert.deepEqual(c.list().jobs.map(j=>j.id),jobs.map(j=>j.id));
+  }
 });
 test('开工集合 · 一个成员启动失败不影响其他角色，未配置或停用的成员不会启动',async t=>{
   const c=teamStartup(t);

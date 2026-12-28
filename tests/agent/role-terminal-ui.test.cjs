@@ -340,6 +340,49 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   assert.deepEqual(requests[2],{...scope,op:'close',member:lead,id});
   await noForm();
   assert.equal(inputs.join(''),'hello中文\r\x03ok');
+
+  // After a pause, the director can be queued before any session exists.
+  // Selecting an idle role in that window must not open a discussion PTY.
+  current.jobs=[{...current.jobs[0],state:'queued',interactive:true}];
+  delete current.terminal.briefing;
+  session[worker]={...session[lead],member:worker,id:randomUUID(),work:true,state:'closed'};
+  await refresh(p);await p.locator('.role-state [data-briefing]').waitFor({state:'detached'});
+  await click(p,'talk',worker);
+  await p.locator('[data-role-status]').filter({hasText:'后台准备中'}).waitFor();
+  assert.equal(await open.count(),0);
+  await noForm();
+  current.jobs=[];
+  delete session[worker];
+  current.terminal.briefing=checks;
+  for(const state of ['waiting','starting']){
+    checks[worker]={state,reason:'后台开工点名'};
+    await refresh(p);await p.locator('.role-state [data-briefing='+state+']').waitFor();
+    await click(p,'talk','team');await compose(p,'群聊草稿');
+    await click(p,'talk',worker);
+    await p.locator('.role-status-empty').filter({hasText:'后台开工点名'}).waitFor();
+    assert.equal(await open.count(),0);
+  }
+  assert.equal(requests.length,3);
+  // A worker-published PTY attaches without another click or POST.
+  session[worker]={...session[lead],member:worker,id:randomUUID(),work:true,state:'live'};
+  checks[worker]={state:'read',reason:'已获取角色说明'};
+  await refresh(p);await shell.filter({hasText:'角色终端'}).waitFor();
+  assert.equal(streams.at(-1).id,session[worker].id);
+  assert.equal(await p.locator('.role-place').innerText(),'工程目录');
+  await click(p,'talk','team');await click(p,'talk',worker);
+  await shell.filter({hasText:'角色终端'}).waitFor();
+  assert.equal(streams.at(-1).id,session[worker].id);
+  current.readiness[idle]={ready:true};
+  await refresh(p);await click(p,'talk',idle);
+  await p.locator('.role-status-empty').filter({hasText:'未选择模型'}).waitFor();
+  assert.ok(await open.isEnabled());
+  await click(p,'talk',lead);
+  await p.locator('.role-state [data-briefing=closed]').waitFor();
+  assert.equal(await open.innerText(),'重新连接');
+  assert.equal(requests.length,3,'点名、失败和用户结束过的工程终端均不由切换私聊隐式新建');
+  await open.click();
+  await shell.filter({hasText:'角色终端'}).waitFor();
+  assert.deepEqual(requests[3],{...scope,member:lead,op:'open',cols:100,rows:28});
 });
 
 test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，换房间再返回仍是原进程',

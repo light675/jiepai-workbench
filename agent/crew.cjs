@@ -119,6 +119,11 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   function control(key,next,person=''){
     if(closed||!projectFor(key))return;
     if(!person&&next!=='open')briefings.delete(key);
+    if(person&&next!=='open'){
+      const round=briefings.get(key);
+      if(round?.entries.has(person))round.entries.set(person,
+        {state:'waiting',reason:'等待成员恢复',attempted:false});
+    }
     if(next!=='open')terminals.stop(key,person);
     write(()=>{
       if(!person&&next==='stopped')db.prepare("UPDATE crew_projects SET directive='discuss',revision=revision+1 WHERE scope=?").run(key);
@@ -209,7 +214,11 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     const direct=db.prepare("SELECT substr(id,10,36) job FROM crew_receipts WHERE scope=? AND id GLOB 'work/job/*'").all(key);
     const stamps=new Set(direct.map(x=>x.job));
-    for(const job of jobs)if(stamps.has(job.id))job.direct=true;
+    for(const job of jobs)if(stamps.has(job.id)){
+      job.direct=true;
+      if(!job.historical&&['queued','waiting','running'].includes(job.state)&&interactive({scope:key,id:job.id}))
+        job.interactive=true;
+    }
     Effort.history(db,key,jobs);
     coordination.decorate(key,jobs);
     const terminal=terminals.view(key),round=briefings.get(key);
@@ -647,9 +656,23 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     ensure(req.body.op==='open'&&!req.body.id);
     const [cols,rows]=require('./role-wire.cjs').size(req.body);
     ensure(mode(key)==='open'&&memberMode(key,member)==='open'&&allowed(req,key,member),'请先配置本角色并恢复工作区。');
-    ensure(!unfinished(key).some(j=>j.member===member),'该成员已接到任务，请等待终端启动。');
-    const old=terminals.current(key,member);
-    if(['starting','live'].includes(old?.state))return list(key,req);
+    // The scheduler owns startup during a work cycle, even if an older client
+    // posts "open" while its snapshot still shows an empty conversation.
+    function workOrExisting(){
+      const p=projectFor(key),round=briefings.get(key);
+      if(['starting','live'].includes(terminals.current(key,member)?.state))return true;
+      const jobs=unfinished(key);
+      if(jobs.some(j=>j.member===member))return true;
+      if(round&&round.job.revision===p?.revision&&round.entries.has(member)){
+        const item=round.entries.get(member);
+        if(item.state==='starting')return true;
+        return prepareMember(key,round,member,item,{cols,rows});
+      }
+      return jobs.some(j=>j.revision===p?.revision&&['queued','waiting','running'].includes(j.state)&&
+        Work.active(j.directive)&&interactive(j)&&Work.jobStamp(db,key,j.id));
+    }
+    const first=workOrExisting();
+    if(first){await first;return list(key,req);}
     const team=gt(),selection=peer?Peer.remoteChoice(req,key,member,team):null;
     const auth=selection?null:await team.chatAuth(req,key,member);
     const verify=()=>{
@@ -659,7 +682,9 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         current.packet.policy===selection.packet.policy);
     };
     verify();
-    ensure(!unfinished(key).some(j=>j.member===member),'该成员已接到任务。');
+    ensure(mode(key)==='open'&&memberMode(key,member)==='open'&&allowed(req,key,member));
+    const pending=workOrExisting();
+    if(pending){await pending;return list(key,req);}
     const effort=Effort.snapshot(db,key,member,auth,selection);
     const r=terminals.open({req,key,member,auth,choice:selection,effort,verify,cols,rows,initial:true});
     r.initialized=true;
@@ -753,7 +778,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   function briefingView(key,round){
     return Object.fromEntries([...round.entries].map(([id,item])=>{
       const r=terminals.current(key,id);
-      if(!r?.work||r.workJob?.revision!==round.job.revision||item.state==='failed'&&item.previous===r.id)
+      if(!r?.work||r.workJob?.revision!==round.job.revision||item.state==='failed'&&item.previous===r.id||
+         ['waiting','starting'].includes(item.state)&&['closed','failed'].includes(r.state))
         return [id,{state:item.state,reason:item.reason}];
       if(r.state==='failed'||r.state==='closed')return [id,{state:r.state,reason:r.reason}];
       if(r.state==='starting')return [id,{state:'starting',reason:'正在启动角色终端'}];
@@ -765,17 +791,18 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   }
   function startBriefing(j){
     const key=j.scope;
-    if(j.parent||j.root!==j.message||briefings.get(key)?.job.revision===j.revision)return;
-    const {team,lead}=T.roster(db,key);
-    if(j.member!==lead||!team.enabled)return;
-    const entries=new Map(team.config.members.map(m=>[m.id,{state:'starting',reason:'正在核对角色配置',attempted:m.id===lead}]));
+    if(briefings.get(key)?.job.revision===j.revision||projectFor(key)?.revision!==j.revision)return;
+    const {team}=T.roster(db,key);
+    if(!team.enabled)return;
+    const entries=new Map(team.config.members.map(m=>[m.id,{state:'starting',reason:'正在核对角色配置',attempted:false}]));
     const round={job:j,entries};
     briefings.set(key,round);
-    for(const [id,item] of entries)if(id!==lead)prepareMember(key,round,id,item);
+    for(const [id,item] of entries)prepareMember(key,round,id,item);
   }
-  async function prepareMember(key,round,id,item){
+  async function prepareMember(key,round,id,item,size={}){
     const j=round.job;
-    const valid=()=>!closed&&round===briefings.get(key)&&projectFor(key)?.revision===j.revision&&mode(key)==='open';
+    const valid=()=>!closed&&round===briefings.get(key)&&round.entries.get(id)===item&&
+      projectFor(key)?.revision===j.revision&&mode(key)==='open';
     function wait(){
       if(memberMode(key,id)!=='open'||unfinished(key).some(x=>x.member===id)||terminals.current(key,id)?.pending){
         item.state='waiting';item.reason='等待成员恢复或完成当前任务';item.attempted=false;
@@ -785,7 +812,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     try{
       if(!valid()||wait())return;
-      item.attempted=true;
+      item.attempted=true;item.state='starting';item.reason='正在核对角色配置';
       const req=makeReq(projectFor(key));
       ensure(allowed(req,key,id),'该角色尚未配置可用模型，请核对团队与资源。');
       const workspace=Work.forJob(req,j);
@@ -795,10 +822,14 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       verify();
       if(remote)ensure(remote.s.crewTerminal,'工作端暂不支持交互终端。');
       const effort=Effort.snapshot(db,key,id,auth,remote);
-      const r=terminals.open({req,key,member:id,auth,choice:remote,verify,effort,workspace,job:j,initial:true});
-      r.initialized=true;
+      const r=terminals.open({req,key,member:id,auth,choice:remote,verify,effort,workspace,job:j,initial:true,...size});
+      r.initialized=true;item.state='connected';
     }catch(e){
       if(!valid())return;
+      if(e.waiting){
+        item.state='waiting';item.reason='等待工作端重新连接';item.attempted=false;item.retryAt=now()+3000;
+        return;
+      }
       item.state='failed';item.reason=readable(e,'启动角色终端');item.previous=terminals.current(key,id)?.id;
       item.attempted=true;
       write(()=>touch(key,id,'failed'));
@@ -819,7 +850,10 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         if(pid)write(()=>db.prepare('UPDATE crew_jobs SET pid=? WHERE id=?').run(pid,j.id));
         progress(j,h,'终端已连接 · 等待角色回报，登录或授权请求请在私聊中查看。');
       }},h);
-    if(workspace)startBriefing(j);
+    if(workspace){
+      const item=briefings.get(key)?.entries.get(member);
+      if(item){item.attempted=true;item.state='connected';}
+    }
     const evt=await running;
     check(j,h);
     write(()=>{
@@ -1100,8 +1134,10 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     terminals.pulse(at);
     for(const [key,round] of briefings){
       if(projectFor(key)?.revision!==round.job.revision){briefings.delete(key);continue;}
-      for(const [id,item] of round.entries)if(!item.attempted){
-        if(terminals.current(key,id)?.workJob?.revision===round.job.revision)item.attempted=true;
+      for(const [id,item] of round.entries)if(!item.attempted&&!(item.retryAt>at)){
+        const current=terminals.current(key,id);
+        if(current?.workJob?.revision===round.job.revision&&['starting','live'].includes(current.state))
+          item.attempted=true;
         else prepareMember(key,round,id,item);
       }
     }
@@ -1145,6 +1181,10 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
           writing.set(h.directory,interactive(j)?j.scope:null);
         }
         check(j,h);
+        // Every authorized work turn can be the first one after a restart.
+        // A child or continuation carries its own verified grant. Never
+        // replay the original kickoff or depend on an open chat window.
+        if(work&&interactive(j))startBriefing(j);
         write(()=>transition(j,'running'));
         active.set(j.id,h);
         setImmediate(()=>{if(!closed)execute(j,h).catch(()=>{});});

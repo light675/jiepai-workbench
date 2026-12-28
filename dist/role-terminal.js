@@ -22,7 +22,7 @@ window.RoleTerminal=(()=>{
     if(!view||view.id!==s?.id){
       const note=!view?.id||!s?'':s.work&&!view.work?'已从讨论切换到工程目录，原消息仍可查看。':
         s.model!==view.model?'已切换模型并新建终端，原消息仍可查看。':'';
-      view={id:s?.id,work:s?.work,model:s?.model,note,history:false};
+      view={id:s?.id,work:s?.work,model:s?.model,note,history:!!view?.history};
       map.set(key,view);
     }
     return {tty,s,person,view,key};
@@ -38,9 +38,19 @@ window.RoleTerminal=(()=>{
     if((m.crew.members?.[m.channel]||'open')!=='open')return '成员已暂停或停止，请先恢复成员。';
     const readiness=m.crew.readiness?.[m.channel];
     if(readiness?.ready===false)return readiness.message||'请先配置角色模型和工作端。';
-    if(m.crew.jobs?.some(j=>j.member===m.channel&&['running','queued','waiting','stopping','paused'].includes(j.state)))
-      return '成员已接到任务，请等待终端就绪。';
     return '';
+  }
+  // The worker owns the entire work round, including the interval between
+  // queuing the director and publishing the first roll-call snapshot.
+  function launch(m,check){
+    const jobs=m.crew?.jobs?.filter(j=>['running','queued','waiting','stopping','paused'].includes(j.state))||[];
+    const assigned=jobs.some(j=>j.member===m.channel);
+    const work=!!check||jobs.some(j=>!j.historical&&j.interactive&&j.direct);
+    // A closed PTY from before a pause is not a failure of the new round.
+    const ended=['failed','closed'].includes(check?.state);
+    const waiting=work&&!ended;
+    const blocked=block(m)||(!waiting&&assigned?'成员仍有任务在队列中，结束后可重新连接。':'');
+    return {blocked,waiting:waiting&&!blocked,work};
   }
   // A quote or task handoff is only a draft. Never inject its text into a CLI.
   function revealDraft(m){
@@ -61,13 +71,16 @@ window.RoleTerminal=(()=>{
     const connection=' data-connection="'+(m.live?'live':'poll')+'"';
     const controls=window.Crew?.controls?.(m,person.id)||'';
     if(!active){
-      const reason=block(m),error=v.error||s?.reason||check?.reason;
-      const state=v.pending?'连接中':reason?'暂不可用':v.error||s?.state==='failed'?'连接失败':s?.state==='closed'?'终端已结束':'尚未连接';
-      const note=v.pending?'正在启动 '+person.name+' 的 CLI…':reason||error||'打开后可直接与角色讨论。切换会话时，终端会继续运行。';
-      const open='<button type="button" class="ag-btn ag-primary role-open" data-ag="tty-open" data-id="'+esc(person.id)+
-        '" title="只连接此角色的 CLI，不会自动开工"'+(reason||v.pending?' disabled':'')+'>'+(v.pending?'连接中…':error?'重新连接':'打开终端')+'</button>';
+      const {blocked,waiting,work}=launch(m,check);
+      const error=v.error||check?.reason||s?.reason,phase=check?.state||s?.state;
+      const state=v.pending?'连接中':blocked?'暂不可用':waiting?'后台准备中':v.error||phase==='failed'?'连接失败':phase==='closed'?'终端已结束':'尚未连接';
+      const note=v.pending?'正在连接 '+person.name+' 的终端…':blocked||(waiting?
+        (check?.reason?check.reason+' ':'')+'工程终端就绪后会自动显示。':
+        error||'打开后可直接与角色讨论。切换会话时，终端会继续运行。');
+      const open=waiting?'':'<button type="button" class="ag-btn ag-primary role-open" data-ag="tty-open" data-id="'+esc(person.id)+
+        '" title="'+(work?'重新连接此角色的工程终端':'只连接此角色的 CLI，不会自动开工')+'"'+(blocked||v.pending?' disabled':'')+'>'+(v.pending?'连接中…':error||work?'重新连接':'打开终端')+'</button>';
       const panel='<div class="role-bar">'+tabs+'<div class="role-state"'+connection+'><span data-role-status role="status" data-tone="'+
-        (v.pending?'wait':reason||error?'error':'idle')+'">'+state+'</span>'+(check?.badge||'')+'</div>'+controls+'</div>'+
+        (v.pending||waiting?'wait':blocked||error?'error':'idle')+'">'+state+'</span>'+(check?.badge||'')+'</div>'+controls+'</div>'+
         (visible?'<section class="role-status-empty"><strong>'+esc(person.name)+' 的交互终端</strong><p>'+esc(note)+'</p>'+open+'</section>':'');
       return {visible,panel};
     }
@@ -98,7 +111,10 @@ window.RoleTerminal=(()=>{
       if(!v.history&&current?.id===id)current.term.focus();
       return;
     }
-    if(open?id!==person.id||online(s)||v.pending||block(m):!online(s)||id!==s.id)return;
+    if(open){
+      const {blocked,waiting}=launch(m,StudioUI.briefing(m,person.id));
+      if(id!==person.id||online(s)||v.pending||blocked||waiting)return;
+    }else if(!online(s)||id!==s.id)return;
     if(action==='tty-reconnect'){
       if(current?.id===id)current.connect();
       return;
@@ -135,13 +151,15 @@ window.RoleTerminal=(()=>{
     el.querySelector('[data-end]').onclick=()=>{el.close();void change();};
     el.showModal();
   }
-  // Only a deliberate selection starts a new CLI. Snapshot refresh, layout
-  // changes and a restored room can attach to a live PTY but never launch one.
+  // Private selection can launch a discussion before work. During a work
+  // round it only attaches. Retrying a failed or closed PTY is explicit.
   function select(m){
     const data=info(m);
     if(!data)return false;
     data.view.history=false;
-    return !online(data.s)&&!data.view.pending&&!block(m);
+    if(online(data.s)||data.view.pending)return false;
+    const {blocked,waiting,work}=launch(m,StudioUI.briefing(m,data.person.id));
+    return !work&&!blocked&&!waiting;
   }
   function theme(){
     const css=getComputedStyle(document.documentElement);
