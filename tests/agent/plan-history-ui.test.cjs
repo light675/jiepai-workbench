@@ -1,0 +1,55 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {lab,ready,click,closed}=require('../../qa/ui-agent.cjs');
+const {openDatabase}=require('../../agent/database.cjs'),S=require('../../agent/studio.cjs');
+
+test('改案联动 · 两轮秘书改案后，概览只计当前任务，工程交付可查原阶段及进度',async t=>{
+  let store;
+  const {tab}=await lab(t,{manualClock:true,open:opts=>store=openDatabase(opts)});
+  const data=ready(),project=data.projects[0],log='历史验收记录 <img src=x>';
+  project.role='general';
+  project.tasks.at(-1).progressLog.push({note:log,recordedAt:'2026-01-03T00:00:00.000Z'});
+  const p=await tab('overview',data);
+  await p.evaluate(async()=>ProjectStudio.attach(currentProject(),await AgentWorkflow.ensure(state.selected)));
+  const replace=(title,tasks)=>{
+    const row=store.db.prepare('SELECT scope,revision FROM studio_projects WHERE project_id=?').get(project.id);
+    S.replacePlan(store,row.scope,{id:'tty/'+randomUUID(),member:'echo',title,text:'用户确定换方案',baseRevision:row.revision,tasks});
+  };
+  const stage=phase=>p.locator('.phase-line').filter({hasText:phase}).waitFor();
+  replace('第二版',[{taskId:'a1',phase:'保留部分'},{title:'临时措施',phase:'过渡阶段'}]);
+  await p.evaluate(()=>ProjectStudio.saved());
+  await stage('过渡阶段');
+  assert.equal(await p.locator('.project-progress .totals b').first().innerText(),'1 / 2');
+  replace('第三版',[{taskId:'a1',phase:'最新阶段'},{title:'最终校验',phase:'最新阶段'}]);
+  await p.reload();
+  await stage('最新阶段');
+  assert.equal(await p.locator('.phase-line').count(),1);
+  assert.equal(await p.locator('.project-progress .journal-open b').innerText(),'0');
+  assert.deepEqual(await p.evaluate(()=>currentProject().tasks.map(t=>t.title)),['发送','最终校验']);
+
+  await p.evaluate(()=>AgentSpace.enter());
+  await p.locator('#ag-root [data-connection=live]').waitFor();
+  await click(p,'coop','releases');
+  const list=p.locator('.ps-history'),back=p.locator('[data-co=backPlans]');
+  await list.locator('summary').click();
+  assert.equal(await list.locator('[data-co=showPlan]').count(),2);
+  await list.locator('.ps-version').filter({hasText:'第三版'}).getByRole('button').click();
+  await back.waitFor();
+  assert.match(await p.locator('#ag-coop').innerText(),/过渡阶段[\s\S]+临时措施[\s\S]+已归档/);
+  await back.click();
+  await list.locator('.ps-version').filter({hasText:'第二版'}).getByRole('button').click();
+  const old=p.locator('.ps-old-task');
+  await old.filter({hasText:'断线重连'}).locator('summary').click();
+  assert.equal(await old.locator('.progress-history p').innerText(),log);
+  assert.equal(await old.locator('img').count(),0);
+  assert.match(await old.filter({hasText:'发送'}).innerText(),/已沿用 · 已完成/);
+  await p.locator('#dialog [data-action=close]').click();await closed(p);
+  await click(p,'coop','releases');
+  await p.locator('[data-co=save]').waitFor();
+  assert.equal(await list.locator('[data-co=showPlan]').count(),2);
+  assert.equal(await p.locator('[data-co=showVersion]').count(),0);
+  await p.locator('#dialog [data-action=close]').click();await closed(p);
+  await click(p,'back');await stage('最新阶段');
+  assert.equal(await p.locator('.project-progress .totals b').first().innerText(),'1 / 2');
+});

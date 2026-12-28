@@ -145,7 +145,7 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
       return {...result,roundId:r.pending?.job.id,...(result.roleBriefing?{briefingReceipt:r.briefingReceipt}:{})};
     }
     // A late ready from initialization must never finish a newly queued job.
-    if(r.pending&&['ready','finish','blocked','dispatch','task','progress','report','knowledge','release','hire','windows-test'].includes(packet.type)){
+    if(r.pending&&['ready','finish','blocked','dispatch','task','plan','progress','report','knowledge','release','hire','windows-test'].includes(packet.type)){
       ensure(r.pending.seen,'请先读取本轮 context，按最新任务回报。');
     }
     const response=Mail.exchange({req:r.req,key:r.key,member:r.member,packet,active:!!r.pending?.work,roundId:r.pending?.job.id,

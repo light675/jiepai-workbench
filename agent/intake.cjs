@@ -98,6 +98,8 @@ function finish(req,j,out,{schedule,allowed,record}){
   ensure(j.directive==='intake-plan'&&j.member===review.lead&&!review.accepted);
   const titleKey=s=>s.trim().replace(/\s+/gu,' ');
   const proposals=[],titles=new Set(JSON.parse(studio(db,key).project).tasks.map(t=>titleKey(t.title)));
+  // A new inventory is not confirmation to revive tasks retired by a later plan.
+  for(const name of require('./studio-plans.cjs').archivedTitles(db,key))titles.add(name);
   for(const a of (Array.isArray(out.proposals)?out.proposals:[]).slice(0,24)){
     if(!a||typeof a.title!=='string'||!a.title.trim())continue;
     const title=titleKey(clean(a.title,120));

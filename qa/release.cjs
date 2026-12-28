@@ -29,7 +29,7 @@ const manifest=['开始使用.md','docs/协作与版本管理.md','docs/自动�
     'remote-probes.cjs',
     'node-setup.cjs',
     'schedule.cjs','migrations/010-automation.sql',
-    'migrations/011-studio.sql','migrations/011-crew.sql','studio.cjs','studio-git.cjs','crew.cjs','crew-feedback.cjs','crew-brain.cjs','crew-check.cjs','crew-peer.cjs','global-tools.cjs','global-team.cjs','crew-effort.cjs','reasoning.cjs','crew-coordination.cjs',
+    'migrations/011-studio.sql','migrations/011-crew.sql','studio.cjs','studio-plans.cjs','studio-git.cjs','crew.cjs','crew-feedback.cjs','crew-brain.cjs','crew-check.cjs','crew-peer.cjs','global-tools.cjs','global-team.cjs','crew-effort.cjs','reasoning.cjs','crew-coordination.cjs',
     'migrations/012-project-import.sql','project-import.cjs','import-reader.cjs','intake.cjs',
     'direct-work.cjs','direct-checkout.cjs','direct-sandbox.cjs','direct-search.cjs','windows-build.cjs','crew-watch.cjs','cli-network.cjs',
     'role-actions.cjs','role-mail.cjs','role-post.cjs','role-pty.cjs','role-pty.py','role-process.cjs','role-sessions.cjs','role-wire.cjs',

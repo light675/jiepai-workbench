@@ -1547,3 +1547,20 @@ test('重启后仅核对已送达的秘书双人回帖，排队的新问题仍�
   assert.equal(recovered.state,'done');assert.equal(recovered.result,old.id);
   assert.equal(lead({type:'read',to:channel}).items.filter(m=>m.speaker===secretary).length,2);
 });
+
+test('接续工程 · 确认新方案后再盘点，旧建议不回流，新待办仍可登记',async t=>{
+  let round=0;
+  const c=setup(t,p=>p.role==='architect'?{summary:'已核对工程'}:{
+    summary:'补充待办',proposals:[{title:'旧接口复核'},...(round?[{title:'增加回归用例'}]:[])]});
+  const op=await linked(c);
+  op('analyze',{revision:1,confirmed:true});await c.drain();
+  assert.deepEqual(intakePanel(c).tasks.map(t=>t.title),['旧接口复核']);
+  const {revision}=c.db.prepare('SELECT revision FROM studio_projects WHERE scope=?').get(c.key);
+  Studio.replacePlan(c.store,c.key,{id:randomUUID(),title:'新方案',member:'echo',text:'用户决定替换',
+    baseRevision:revision,tasks:[{title:'新接口设计',phase:'设计'}]});
+  round++;
+  op('analyze',{revision:1,confirmed:true});await c.drain();
+  assert.deepEqual(intakePanel(c).tasks.map(t=>t.title),['新接口设计','增加回归用例']);
+  assert.equal(c.list().directive,'discuss');
+  assert.ok(c.list().jobs.every(j=>j.state==='done'));
+});

@@ -340,7 +340,12 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     return paused.length?'已留言，未启动重复、停用或未获准的成员：'+paused.join('、'):'已交给 '+others.map(x=>role(db,key,x).name).join('、');
   }
-  function actions(req,j,output,sources,candidate,eventId){
+  function canReplace(j){
+    const source=db.prepare('SELECT speaker,body FROM messages WHERE scope=? AND channel=? AND id=?')
+      .get(j.scope,j.channel,j.message);
+    return Brain.planTurn(j,source);
+  }
+  function actions(req,j,output,sources,candidate,eventId,planRevision){
     const key=j.scope,m=role(db,key,j.member),lead=T.roster(db,key).lead;
     const enabled=j.directive==='step'||j.directive==='continuous';
     const entries=output.actions||[];
@@ -364,7 +369,15 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       const id=eventId||j.id+'/'+n;
       const base={id,member:j.member,type:a.type,taskId:a.taskId||j.task_id};
       const director=lead===j.member&&m.kind==='director'&&m.grants.includes('coordinate');
-      if(a.type==='ask'){
+      if(a.type==='plan'){
+        const editor=m.kind==='secretary'||director&&permits(j,'task');
+        if(!editor||eventId||!planRevision||a.baseRevision!==planRevision||!canReplace(j)){
+          receipts.push('未替换计划。仅总设计师或秘书可根据用户已确定的方案同步。');continue;
+        }
+        const sync=panel().replacePlan(store,key,{id,member:j.member,...Brain.planFields(a)});
+        receipts.push('秘书已同步方案 r'+sync.revision+'，保留 '+sync.retained+' 项，新增 '+sync.added+' 项，归档 '+sync.archived+' 项');
+        logged=true;
+      }else if(a.type==='ask'){
         receipts.push(invite(req,j,a,base.taskId,'discuss'));
       }else if(a.type==='report'&&enabled){
         const text=Brain.clean(a.text,1000);
@@ -515,14 +528,14 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     return ['成员执行受阻，已停止自动推进。请先核对工程改动。'];
   }
-  function complete(req,job,out,sources,candidate){
+  function complete(req,job,out,sources,candidate,planRevision){
     const j=find(job.id);
     ensure(j?.state==='running','用户或秘书已停止此工作。');
     const key=j.scope,summary=Brain.clean(out.summary);
     if(!receipt(key,'complete/'+j.id))return;
     // Neither intake answers nor failure reviews can reach the action executor.
     const results=j.directive==='failure-review'?reviewResult(req,j,out):
-      Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed,record}):actions(req,j,out,sources,candidate);
+      Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed,record}):actions(req,j,out,sources,candidate,undefined,planRevision);
     if(Work.jobStamp(db,key,j.id))results.unshift('工程 CLI 已返回');
     const extra=results.join(' · ').slice(0,480);
     const text=extra?summary.slice(0,3990-extra.length)+'\n\n'+extra:summary;
@@ -701,6 +714,11 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         '当前无任务时只熟悉职责，等待用户。任务期间只处理已授权目标。普通问答后发送 ready，工程中用 report 报进度，做完发 finish。'+
         '总设计师验收时按 projectMd 中的任务编号向秘书报告 accepted 和验收依据，收到回执再推进下一阶段。只验收有证据的具体任务。'+
         '总设计师派工后发 ready 等待成员回报，收到后读 context 接续。连续模式下，所有约定目标达成才发 finish。遇到故障检查产物，修复、接手或改派。'};
+    if(member===roster.lead||role(db,key,member).kind==='secretary'){
+      const row=db.prepare('SELECT revision,json_array_length(project,\'$.tasks\') AS total FROM studio_projects WHERE scope=?').get(key);
+      if(row)data.plan={baseRevision:row.revision,total:row.total,
+        guidance:'用户确认更换方案后，先用 {"type":"plan-list"} 分页核全编号，再提交完整 plan 同步并核对回执。无需用户再确认或开工。仅讨论建议时不要提交。'};
+    }
     if(r.preference)data.roleMd=r.preference+'\n'+data.roleMd;
     if(r.work&&r.workJob&&r.roleRevision!==r.workJob.revision&&r.briefingDelivered!==r.workJob.revision&&data.roleMd?.trim()){
       const person=roster.team.config.members.find(m=>m.id===member);
@@ -723,6 +741,13 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     if(j)check(j,active.get(j.id));
     const tools=require('./role-actions.cjs');
     if(tools.types.includes(e.type))return tools.execute(req,j,e,permits,actions);
+    if(e.type==='plan'){
+      // A user can speak to an idle private terminal without creating a job.
+      // Scheduled turns must originate with the user, not with peer traffic.
+      ensure(!j||canReplace(j),'仅根据用户确定的方案同步，讨论建议、转述和审查不会替换计划。');
+      return panel().replacePlan(store,key,{id:'tty/'+e.id,member,
+        baseRevision:e.baseRevision,title:e.title,text:e.text,tasks:e.tasks});
+    }
     if(e.type==='task'||e.type==='progress'){
       ensure(j&&Work.forJob(req,j),'项目尚未开工。');
       if(e.type==='progress'&&e.taskId!==j.task_id){
@@ -970,7 +995,9 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       }
       const planTag='correction/'+j.id+'/';
       const repair=workspace&&db.prepare('SELECT id FROM crew_receipts WHERE scope=? AND id GLOB ?').get(key,planTag+'*')?.id.slice(planTag.length);
+      let planRevision;
       async function run(again,correction=''){
+        if(!again)planRevision=undefined;
         check(j,h);
         // A research follow-up consumes public results in a text-only turn.
         const work=again?null:workspace;
@@ -994,7 +1021,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         if(again){clearTimeout(h.timer);h.timer=null;onText('');}
         const input=Effort.instruction(effort,write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),
           sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!work,correction,correctionAllowed(req,j),
-          action=>permits(j,action),replyOnly)));
+          action=>permits(j,action),replyOnly,revision=>{planRevision=revision;})));
         h.phase=again?'汇总公开资料':'调用角色工具';
         let result,fix='';
         const attempt=new AbortController(),inspection=new AbortController();
@@ -1089,7 +1116,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       }
       check(j,h);
       h.phase='校验操作和登记结果';
-      write(()=>complete(req,j,out,sources,candidate));
+      write(()=>complete(req,j,out,sources,candidate,planRevision));
     }catch(e){failure(j,h,e);}
     finally{
       clearTimeout(h.timer);h.preview='';active.delete(j.id);

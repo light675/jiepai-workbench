@@ -206,3 +206,72 @@ test('V11 · 甲骨文主本收到秘书追加，用户编辑同一主本，样�
   assert.throws(()=>a.post('windows',{hostId,...job,passed:false}));
   assert.equal(a.get('state').project.tasks.at(-1).status,'todo');
 });
+
+for(const server of [false,true])test('改案归档与项目面板原子同步 · '+(server?'服务器':'本机'),t=>{
+  const f=fixture(t,server),{store,key,get}=f;
+  const before=get('state'),a=before.project.tasks[0],old=before.project.tasks.at(-1);
+  const packet={id:randomUUID(),member:'echo',title:'新方案',text:'根据用户决定切换至新计划',baseRevision:before.revision,tasks:[
+    {taskId:a.id,phase:'阶段一'},{title:'新需求',phase:'阶段二',text:'接受测试',dependency:a.id}
+  ]};
+  const result=S.replacePlan(store,key,packet),after=get('state');
+  assert.deepEqual(result,{revision:before.revision+1,archived:before.project.tasks.length-1,retained:1,added:1});
+  assert.equal(after.project.tasks.length,2);
+  assert.deepEqual(after.project.tasks[0],{...a,phase:'阶段一'});
+  assert.equal(after.project.tasks[1].status,'todo');
+  assert.equal(after.project.tasks[1].dependency,a.id);
+  assert.equal(after.project.tasks[1].number,old.number+1);
+  assert.ok(after.project.requirements.concat(after.project.defects).every(x=>!x.task||x.task===a.id));
+  assert.equal(after.digest,H.checksum(after.project));
+  if(server){
+    const hosted=H.revision(store.db,H.current(store.db,key));
+    assert.equal(hosted.digest,after.digest);
+    assert.deepEqual(require('../../agent/dependencies.cjs').graph(store.db,key).tasks.map(t=>t.id),after.project.tasks.map(t=>t.id));
+  }
+  S.pulse(store,Date.now());
+  assert.equal(f.changes.length,0);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM crew_jobs').get().n,0);
+  const panel=get('versions');
+  assert.equal(panel.planArchives.length,1);assert.equal(panel.versions.length,0);
+  assert.ok(panel.md.includes('新需求'));assert.ok(!panel.md.includes(old.id));
+  assert.equal(get('library').items.length,0);
+  assert.ok(require('../../agent/studio-plans.cjs').archivedTitles(store.db,key).has(old.title));
+  const archive=get('plan-archive',{id:packet.id});
+  assert.deepEqual(archive.project,before.project);
+  assert.deepEqual(archive.archivedIds,before.project.tasks.slice(1).map(t=>t.id));
+  assert.deepEqual(S.replacePlan(store,key,packet),result);
+  assert.throws(()=>S.replacePlan(store,key,{...packet,title:'重复编号'}));
+  assert.throws(()=>S.replacePlan(store,key,{...packet,id:randomUUID()}),{code:'PLAN_CHANGED'});
+  assert.throws(()=>f.record({type:'progress',taskId:old.id,status:'done',text:'旧回执'}));
+  assert.equal(get('state').revision,after.revision);
+  f.restart();assert.deepEqual(get('plan-archive',{id:packet.id}),archive);
+  assert.equal(get('state').digest,after.digest);
+});
+test('改案保护 · 冲突、误验收、空清单、在途工作、回滚和隔离',t=>{
+  const f=fixture(t),{store,key,get}=f,before=get('state'),a=before.project.tasks[0];
+  const put=tasks=>S.replacePlan(store,key,{id:randomUUID(),member:'echo',title:'改案',baseRevision:before.revision,text:'用户选定',tasks});
+  for(const list of [[],[{taskId:'不存在'}],[{taskId:a.id},{taskId:a.id}],[{taskId:a.id,status:'done'}],
+    [{taskId:a.id,parent:a.id}],[{title:'缺少阶段'}],[{phase:'第二阶段',title:'新项',dependency:'不存在'}]])
+    assert.throws(()=>put(list));
+  const task={phase:'第二阶段',title:'新项'};
+  store.db.prepare("INSERT INTO studio_windows(scope,id,host,task_id,digest,at,state) VALUES(?,?,?,?,?,?,'running')")
+    .run(key,randomUUID(),'qa',a.id,before.digest,Date.now());
+  assert.throws(()=>put([task]),{code:'PLAN_IN_USE'});
+  assert.throws(()=>store.write(()=>{put([{taskId:a.id},task]);throw Error('rollback')}),/rollback/);
+  assert.deepEqual(get('state'),before);assert.equal(get('versions').planArchives.length,0);
+  put([{taskId:a.id},task]);
+  const id=get('versions').planArchives[0].id;
+  assert.throws(()=>require('../../agent/studio-plans.cjs').read(store.db,'other',id));
+  store.db.prepare("UPDATE studio_notes SET content='{}' WHERE id=?").run(id);
+  assert.throws(()=>get('plan-archive',{id}),/校验失败/);
+});
+test('手工改阶段时保存旧方案，单纯进度不归档，秘书不复用旧编号',t=>{
+  const f=fixture(t),{store,key,get}=f,before=get('state'),p=structuredClone(before.project);
+  const max=p.tasks.at(-1).number;
+  p.tasks[0].status='todo';p.tasks[0].completedOn='';
+  let row=f.post('open',{project:p,base:before.digest});assert.equal(get('versions').planArchives.length,0);
+  p.tasks.pop();p.tasks[0].phase='改案后';
+  f.post('open',{project:p,base:row.digest});
+  assert.equal(get('versions').planArchives.length,1);
+  const {taskId}=f.record({type:'task',title:'秘书追加',phase:'改案后'});
+  assert.equal(get('state').project.tasks.find(x=>x.id===taskId).number,max+1);
+});

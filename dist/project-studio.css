@@ -15,6 +15,15 @@
 .ps-settings>summary{cursor:pointer;font-weight:600;color:var(--text)}
 .ps-settings[open]>summary{margin-bottom:12px}
 .ps-settings>button{margin:3px 6px 3px 0}
+.ps-old-task{border-bottom:1px solid var(--rule);font-size:13px;line-height:1.6}
+.ps-old-task summary{padding:9px 0;cursor:pointer}
+.ps-old-task summary:hover{color:var(--accent)}
+.ps-old-task summary small{display:block;margin-inline-start:16px;color:var(--muted);font-size:12px}
+.ps-old-task[open]{padding-bottom:8px}
+.ps-old-task> :not(summary){margin-inline-start:16px}
+.ps-history.ps-settings{margin:0}
+.ps-history .ps-version>div{min-width:0}
+.ps-history .ps-version+.ps-version{border-top:1px solid var(--line)}
 .ps-source,.ps-source>*{min-width:0;overflow-wrap:anywhere}
 .ps-source{display:grid;gap:9px;margin:0 0 3px}
 .ps-source .ps-modes{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;border-radius:8px;background:var(--inset);padding:3px}

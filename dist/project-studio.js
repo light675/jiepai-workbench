@@ -376,6 +376,37 @@ const ProjectStudio=(()=>{
     if(form)setupPicker(form,true);
     return form;
   }
+  function planHistory(c,items,expanded){
+    if(!Array.isArray(items)||!items.length)return '';
+    return '<details class="ps-settings ps-history"'+(expanded?' open':'')+'><summary>历史方案 · '+items.length+'</summary>'+
+      c.note('以下是每次换方案前的记录，已归档任务不参与当前进度统计。')+
+      items.map(a=>'<div class="ps-version"><div><strong>切换为「'+esc(a.title)+'」前</strong><small>项目 r'+esc(a.revision)+
+        ' · '+esc(new Date(a.at).toLocaleDateString('zh-CN'))+' · 归档 '+esc(a.archived)+' 项 · 沿用 '+esc(a.retained)+' 项 · 新增 '+esc(a.added)+
+        ' 项</small></div>'+c.btn('showPlan','查看',a.id)+'</div>').join('')+'</details>';
+  }
+  // History is read-only. In particular, never resolve an older task's log
+  // against the current project, even when its id was carried forward.
+  async function planSnapshot(c,id){
+    const {scope,title,show,btn,route,note,empty}=c;
+    const a=await get(scope,'plan-archive',{id});
+    const archived=new Set(a.archivedIds),phases=new Map();
+    for(const t of a.project.tasks){
+      const phase=t.phase||'未分阶段';
+      if(!phases.has(phase))phases.set(phase,[]);
+      phases.get(phase).push(t);
+    }
+    const task=t=>'<details class="ps-old-task"><summary>'+esc(recordNumber('tasks',t)+' · '+t.title)+
+      '<small>'+(archived.has(t.id)?'已归档':'已沿用')+' · '+(t.status==='done'?'已完成':'未完成')+' · '+t.progressLog.length+' 条进度</small></summary>'+
+      (t.description?'<p class="ps-copy">'+esc(t.description)+'</p>':'')+
+      (t.progressLog.length?'<ul class="progress-history">'+t.progressLog.slice().reverse().map(e=>'<li><time datetime="'+esc(e.recordedAt)+'">'+
+        esc(new Date(e.recordedAt).toLocaleString('zh-CN'))+'</time><p>'+esc(e.note)+'</p></li>').join('')+'</ul>':note('没有进度记录。'))+'</details>';
+    return show('历史方案',title('项目 r'+a.revision+' · 切换为「'+a.title+'」前',btn('backPlans','返回历史方案'))+
+      note(new Date(a.at).toLocaleString('zh-CN')+' · 此处显示归档时的任务状态和进度。')+
+      (a.reason?'<p class="ps-copy">'+esc(a.reason)+'</p>':'')+
+      ([...phases].map(([key,list])=>'<section class="ps-group"><h4>'+esc(key)+' · '+list.length+' 项</h4>'+
+        list.map(task).join('')+'</section>').join('')||empty('这版方案没有任务。')),
+      {backPlans:()=>route('releases',{history:true})});
+  }
   async function panel(c,name,keyValue){
     const {m,scope,show,route,title,btn,note,when,check,field,empty,close,raw}=c;
     if(!linked(scope))await attach(m.project,scope);
@@ -413,12 +444,16 @@ const ProjectStudio=(()=>{
           await post(scope,'save-version',{phase:fd.get('phase'),title:fd.get('versionTitle'),text:fd.get('details'),files});await route('releases');
         });
     }
+    if(keyValue?.planId)return planSnapshot(c,keyValue.planId);
+    const history=keyValue?.history===true;
+    if(history)keyValue='';
     const data=await get(scope,'versions'),phases=new Map();
     for(const v of data.versions){if(!phases.has(v.phase))phases.set(v.phase,[]);phases.get(v.phase).push(v);}
     const detail=keyValue?await get(scope,'version',{id:keyValue}):null;
     const legacy=detail?[]:(await api('/hosting/history-actions?'+query(scope))).items;
     const conflict=conflicts.has(idFor(scope));
     const actions={
+      showPlan:id=>route('releases',{planId:id}),
       projectSource:()=>route('releases','source'),
       save:()=>route('repository'),showVersion:id=>route('releases',id),backList:()=>route('releases'),
       resolveOld:id=>{if(legacy.some(item=>item.panel===id))return route(id);},
@@ -443,7 +478,7 @@ const ProjectStudio=(()=>{
       raw('PROJECT.md',detail.project)+detail.files.map(x=>raw(x.name,x.text)).join(''),actions);
     const card=v=>'<div class="ps-version"><div><strong>'+esc(v.title)+'</strong><small>v'+v.seq+' · '+esc(when(v.at))+' · '+
       (v.published?'GitHub '+esc(v.published.slice(0,8)):data.github?'待同步':'工作区版本')+'</small></div>'+btn('showVersion','查看',v.id)+'</div>';
-    return show('工程交付',(conflict?title('两边的进度均有改动',btn('reconcile','保留通用项目并备份另一份'))+raw('核对秘书记录',data.md,true):'')+
+    const form=show('工程交付',(conflict?title('两边的进度均有改动',btn('reconcile','保留通用项目并备份另一份'))+raw('核对秘书记录',data.md,true):'')+
       (legacy.length?title('历史待处理')+legacy.map(a=>btn('resolveOld',a.type+' · '+a.n,a.panel)).join(''):'')+
       title('阶段与版本',btn('projectSource','工程来源')+btn('save','保存版本','','ag-primary'))+
       ([...phases].map(([key,list])=>'<section class="ps-group"><h4>'+esc(key)+'</h4>'+list.map(card).join('')+'</section>').join('')||empty('当前暂无交付版本。保存后可按阶段查看和下载。'))+
@@ -452,7 +487,10 @@ const ProjectStudio=(()=>{
       (data.syncError?note(data.syncError):'')+btn('github',data.syncError?'重新同步':data.github?'暂停同步':'启用私有仓库')+
       (data.syncError&&data.github?btn('pauseGit','暂停同步'):'')+'</details>'+
       title('项目记录',btn('markdown','下载 PROJECT.md'))+raw('当前计划与进度',data.md)+
+      planHistory(c,data.planArchives,history)+
       '<details class="ps-settings"><summary>历史交付</summary>'+btn('stable','稳定版本')+btn('legacy','历史工程记录')+'</details>',actions);
+    if(history)form?.querySelector('.ps-history>summary')?.focus();
+    return form;
   }
   return Object.freeze({attach,saved,init,openTeam,populate,teamField,sourceField,selection,locationChanged,panel,activate,zip});
 })();

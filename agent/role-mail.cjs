@@ -8,16 +8,21 @@ const {folder,safeText}=require('./workbox.cjs');
 const {owner,requireLead}=require('./actors.cjs');
 const Chat=require('./conversations.cjs'),T=require('./teams.cjs');
 const {push}=require('./stream.cjs');
-const ProjectActions=require('./role-actions.cjs');
+const ProjectActions=require('./role-actions.cjs'),Brain=require('./crew-brain.cjs');
 const chatTypes=['send','ask','reply'];
 const writeTypes=[...chatTypes,'dispatch','report','finish','blocked','ready','task','progress'];
-const reads=['list','read','context'];
+const reads=['list','read','context','plan-list'];
 // Only data, never an executable, environment, speaker, worker or project ID.
 function validate(packet){
+  if(packet?.type==='plan'){
+    const {id,...fields}=packet;
+    if(id!==undefined)uuid(id);
+    Brain.planFields(fields);return 'plan';
+  }
   if(ProjectActions.types.includes(packet?.type))return ProjectActions.parse(packet).type;
   const type=choice(packet?.type,[...reads,...writeTypes]);
   if(type==='context')object(packet,['type']);
-  else if(type==='list')object(packet,['type','after','limit']);
+  else if(type==='list'||type==='plan-list')object(packet,['type','after','limit']);
   else if(type==='read')object(packet,['type','to','after','limit']);
   else{
     const addressed=chatTypes.includes(type)||type==='dispatch';
@@ -121,8 +126,14 @@ function exchange({req,key,member,packet,active=false,onEvent,roundId}){
   const {db}=req.store;
   const work=()=>{
     const r=resident(req,key,member);
-    if(reads.includes(type))return inbox(req,key,r,packet);
-    if(!chatTypes.includes(type)&&type!=='ready')ensure(active===true,'当前只讨论，尚未开工。');
+    if(type==='plan'||type==='plan-list'){
+      if(r.team.config.members.find(m=>m.id===member).kind!=='secretary'){
+        requireLead(db,key,r.actor);
+        ensure(require('./global-team.cjs').allows(db,key,member,'task'),'用户已关闭任务管理。');
+      }
+      if(type==='plan-list')return Brain.planIndex(db,key,packet.after,packet.limit??30);
+    }else if(reads.includes(type))return inbox(req,key,r,packet);
+    else if(!chatTypes.includes(type)&&type!=='ready')ensure(active===true,'当前只讨论，尚未开工。');
     if(packet.accepted!==undefined)requireLead(db,key,r.actor);
     if(type==='dispatch'){
       requireLead(db,key,r.actor);
@@ -139,6 +150,16 @@ function exchange({req,key,member,packet,active=false,onEvent,roundId}){
       return {id,channel,seq:Number(seq),duplicate:true,...(parts.length?{taskId:parts.join('/')}:{})};
     }
     if(db.prepare('SELECT 1 FROM messages WHERE id=?').get(id))reject(409,'DUPLICATE','该编号已用于其他消息。');
+    if(type==='plan'){
+      ensure(typeof onEvent==='function','当前项目未连接秘书。');
+      const result=onEvent({...packet,id,member});
+      ensure(result&&!result.then&&result.ok!==false,'秘书尚未核对新计划。');
+      const response={id,revision:integer(result.revision,1),archived:integer(result.archived),
+        retained:integer(result.retained),added:integer(result.added)};
+      ensure(response.retained+response.added===packet.tasks.length,'秘书回执数量与新计划不符。');
+      remember(db,key,prefix+signature+'/',response);
+      return {...response,duplicate:false};
+    }
     if(ProjectActions.types.includes(type)){
       ensure(roundId&&typeof onEvent==='function','本轮工程未连接。');
       const result=onEvent({type,id,member,roundId,action:ProjectActions.parse(packet)});
@@ -230,6 +251,8 @@ function guide(node,windows,shortcuts=false){
     '读取项目群 {"type":"read","to":"team","after":0}。after 使用上次返回的序号。to 也可以是 user、成员 ID 或参与的会话 ID。',
     '主动提问用 {"type":"ask","to":"成员ID","text":"问题"}。给多人时 to 用 ID 数组。群里提问用 {"type":"ask","to":"team","mentions":["成员ID"],"text":"问题"}，只通知点名对象。',
     '回复同伴用 {"type":"reply","to":"会话ID","text":"答复"}，不唤醒对方。确需对方继续回答才再用 ask。普通消息用 send，在回答同伴时默认只记录。',
+    '仅总设计师和项目秘书可改案。改案前运行 {"type":"plan-list"}，按返回的 after 继续读取，直到 more 为 false。各页 baseRevision 必须相同，版本变化就重读核对。',
+    Brain.planGuide+'改案无需开工，核对秘书回执的 revision、archived、retained 和 added 后再继续。',
     '开工后通过秘书同步项目面板，不另发群消息。优先复用已有任务编号，确有新任务时用 {"type":"task","title":"标题","phase":"当前阶段原名","text":"要求"}，保留回执里的 taskId。',
     '总设计师确认一批任务通过时，请用 {"type":"report","text":"复核结论与依据","accepted":["已通过的任务ID"]}。秘书会同步更新概览。继续推进前核对回执和未完成任务，全部目标验收后也可在 finish 中带 accepted。不要仅凭阶段名、工具返回或进度汇报标记完成。',
     '更新进度用 {"type":"progress","taskId":"已有任务ID","text":"进度和证据"}。只有核实完成后才加 "status":"done"。不填 status 保留原状态。重试使用同一 id，避免重复登记。',

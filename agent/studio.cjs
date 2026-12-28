@@ -10,6 +10,7 @@ const {reject,ensure,string,choice,integer,noCredentials}=require('./contracts.c
 const {safeText,pathName}=require('./workbox.cjs');
 const H=require('./hosted.cjs'),Git=require('./studio-git.cjs');
 const {push}=require('./stream.cjs');
+const Plans=require('./studio-plans.cjs');
 const fetchRow=(db,key)=>db.prepare('SELECT * FROM studio_projects WHERE scope=?').get(key);
 const by=r=>({owner:r.owner,source:r.source});
 const tx=(store,fn)=>store.db.isTransaction?fn():store.write(fn);
@@ -75,6 +76,7 @@ function saveRow(store,row,p,user,requestId){
   ensure(db.prepare('UPDATE studio_projects SET project=?,digest=?,revision=revision+1,updated=? WHERE scope=? AND revision=?')
     .run(value,digest,Date.now(),key,row.revision).changes===1,'项目已更新，请重新核对。');
   if(user){
+    Plans.manual(db,row,p);
     const delta=changes(JSON.parse(row.project),p),id=requestId||randomUUID();
     note(db,key,id,'edit',delta.taskIds.length===1?delta.taskIds[0]:'','user',delta.text);
     db.prepare('INSERT INTO studio_updates VALUES(?,?,?)').run(key,id,JSON.stringify({...delta,id}));
@@ -155,7 +157,7 @@ function record(store,key,e){
       let t=p.tasks.find(i=>i.id===taskId);
       if(!t&&kind==='task'&&!taskId){
         ensure(title,'新增任务缺少标题。');
-        const next=p.tasks.reduce((n,item)=>Math.max(n,item.number),0)+1;
+        const next=p.tasks.reduce((n,item)=>Math.max(n,item.number),Plans.highWater(db,key))+1;
         const day=today();
         t={id:randomUUID(),number:next,title,status:'todo',priority:['P1','P2','P3'].includes(e.priority)?e.priority:'P2',
           start:day,due:'',progressLog:[],phase:phase||'待安排',description:trim(text,1900),parent:'',dependency:'',milestone:false,completedOn:''};
@@ -222,9 +224,16 @@ function accept(store,key,{id,member,taskIds,text}){
     return {accepted:taskIds.length,changed};
   });
 }
+function replacePlan(store,key,e){
+  return tx(store,()=>{
+    const row=fetchRow(store.db,key);
+    ensure(row,'项目未连接秘书。');
+    return Plans.replacePlan(store,row,e,today(),saveRow,note);
+  });
+}
 function details(store,row){
   const r=store.db.prepare('SELECT row_number() OVER (ORDER BY seq) AS seq,id,phase,title,digest,at,published FROM studio_versions WHERE scope=? ORDER BY studio_versions.seq DESC LIMIT 250').all(row.scope);
-  return {...view(store,row,row.digest),syncError:row.sync_error,versions:r,history:log(store.db,row.scope),md:render(row,log(store.db,row.scope))};
+  return {...view(store,row,row.digest),syncError:row.sync_error,versions:r,planArchives:Plans.list(store.db,row.scope),history:log(store.db,row.scope),md:render(row,log(store.db,row.scope))};
 }
 function windows(store,key,f,row){
   const db=store.db,h=H.current(db,key),at=Date.now();
@@ -265,6 +274,7 @@ function route(req,pathName){
   }
   if(get&&pathName==='/studio/state')return view(store,r,f.digest);
   if(get&&pathName==='/studio/versions')return details(store,r);
+  if(get&&pathName==='/studio/plan-archive')return Plans.read(db,key,f.id);
   if(get&&pathName==='/studio/version'){
     const v=version(store,key,f.id);
     return {id:v.id,title:v.title,phase:v.phase,digest:v.digest,at:v.at,...v.data};
@@ -274,7 +284,7 @@ function route(req,pathName){
       .all(key,integer(Number(f.after||0),0));
     return {enabled:!!r.notify,period:r.period,transport:'dsh-qqbot',connected:false,items:items.map(x=>({id:x.id,...JSON.parse(x.payload)}))};
   }
-  if(get&&pathName==='/studio/library')return {items:db.prepare('SELECT id,name,digest,kind,at FROM studio_notes WHERE scope=? ORDER BY at DESC').all(key)};
+  if(get&&pathName==='/studio/library')return {items:db.prepare('SELECT id,name,digest,kind,at FROM studio_notes WHERE scope=? AND kind<>? ORDER BY at DESC').all(key,Plans.kind)};
   if(post)return tx(store,()=>{
     const row=fetchRow(db,key);
     if(pathName==='/studio/windows')return windows(store,key,f,row);
@@ -388,4 +398,4 @@ function pulse(store,now){
   }
   s.scan(now);
 }
-module.exports={create,route,record,accept,context,files,manual,pulse,flush};
+module.exports={create,route,record,accept,replacePlan,context,files,manual,pulse,flush};

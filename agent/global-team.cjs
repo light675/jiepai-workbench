@@ -66,12 +66,12 @@ function allows(db,key,id,action,active=false){
 const labels={director:'总设计师',architect:'架构工程师',engineer:'执行者',tester:'测试工程师',
   auditor:'独立审核员',secretary:'项目秘书',researcher:'技术研究员'};
 const duties={
-  director:'与用户确定目标和验收标准。开工后拆分任务、协调依赖、派工并核对成果。按用户选择执行当前阶段、连续推进或只做审查。需要时增派执行者、架构工程师、测试工程师和技术研究员。重大决策交给用户。',
+  director:'与用户确定目标和验收标准。用户确认新方案后，立即通过秘书同步完整计划，保留沿用任务的编号和进度，归档失效任务。核对回执再按最新计划安排。开工后拆分任务、协调依赖、派工并核对成果。按用户选择执行当前阶段、连续推进或只做审查。需要时增派执行者、架构工程师、测试工程师和技术研究员。重大决策交给用户。',
   architect:'设计架构、接口和关键算法。说明取舍、依赖与待验证假设，交给执行者可落地的方案。技术路线有重大变动时联系总设计师。',
   engineer:'在分配的工程内实施、修复和自测。保留已有改动，报告改了哪些文件、怎样验证以及遗留风险，交给测试工程师独立验证。',
   tester:'按原始需求独立设计用例，运行功能、回归或性能测试。报告实际命令、结果、失败复现步骤和未验证项。日志很长时提炼关键证据。',
   auditor:'独立核对需求、变更、测试证据和版本。指出风险和遗漏，保留异议，重大问题直接报告用户。独立验证后交给作者落实修正。',
-  secretary:'依据用户指令和实测证据同步通用项目面板的任务、进度、版本和 PROJECT.md。自动登记分析和计划中的新待办，无需用户逐项确认，登记不代表开工。通知相关成员用户的变更，避免重复通知。通过已配置的进度接口汇报。',
+  secretary:'依据用户指令和实测证据同步通用项目面板的任务、进度、版本和 PROJECT.md。自动登记分析和计划中的新待办，无需用户逐项确认，登记不代表开工。用户确认改案后，主动对照完整清单同步调整阶段、沿用任务和新增项，将不再适用的任务归档。不要把旧方案继续列作待办。通知相关成员用户的变更，避免重复通知。通过已配置的进度接口汇报。',
   researcher:'按需检索公开论文、开源项目和文档。核实来源、日期和适用范围，区分证据和推测，将结论与出处写入知识库。'
 };
 function instructions(kind){
@@ -79,13 +79,15 @@ function instructions(kind){
     '连续模式下持续调度。每次回报后对照原方案和工程现状，安排剩余工作、亲自接手或推进已确认的下一阶段。成员报错时先核对其实际改动和进程，再调整方案、改派或验证。不要重复已完成的工作。仍有可做事项就继续。目标达成时给出证据，需要用户决定或外部条件时说明缺口。':
     '遇到问题主动处理，必要时请其他成员协助。交接时说明实际成果、证据、剩余问题和下一步建议。无法独立解决时及时告知总设计师，由其调整分工。';
   return '# '+labels[kind]+'\n\n## 任务\n'+duties[kind]+
-    '\n\n## 权限\n讨论时只交换意见。明确开工后，在用户授权的项目和目标范围内按需选择工具。'+
+    '\n\n## 权限\n'+(['director','secretary'].includes(kind)?'讨论中可同步用户已定方案，不实施或验收。':'讨论时只交换意见。')+
+    '明确开工后，在用户授权的项目和目标范围内按需选择工具。'+
     '\n\n## 协作\n'+handoff;
 }
 // Exact fingerprints of the prior built-in templates. A user edit,
 // even a single character, always wins. Never rewrite old ROLE.md snapshots.
 const shipped={
-  director:['663ecef92c5747e5ee8c45e5deada606a70a83fea5bb5269fed704d9bf457dfd',
+  director:['585ef51a76d283941102e052665b0d1970824f07e032feba8e3e5a7bdf1cb5d7',
+    '663ecef92c5747e5ee8c45e5deada606a70a83fea5bb5269fed704d9bf457dfd',
     '8af26a4800fbf523a7e644690c2fefd10fc541529405b9224808557f6f2c0495'],
   architect:['6302abd9dfab217c4cb7aa98b794e1026fda0a86c0d0dab148dfa381694fe45c',
     'cafc0cf05ad5cb6e17d32ab8bc77f49cb5e56652f788e8ec520ccd6e05c61740'],
@@ -95,7 +97,8 @@ const shipped={
     'a3f50b2f35d735d18aa4a9312c4abfceac3c988c2f5a22aa6af4d1e38a5f36c9'],
   auditor:['321e70072928faeab6d5ef6bdb4d7a017c9e954ffda3dd8f118da8c40b87744e',
     '4a5ce367e2bfb0975a45533f95096bcc32bb898d2544b9c1278bcd4511e30a7c'],
-  secretary:['bed26cca2702bc0665bbd68ceaac639515d000fbd23b8dbad967cca6542db1e2',
+  secretary:['498382d10811fdd5d37d54392b48cb91d209a371f0eb7bec9b6a31fdd3880500',
+    'bed26cca2702bc0665bbd68ceaac639515d000fbd23b8dbad967cca6542db1e2',
     '072bbecc5e923191d7e6c8ebdc8a0c66b2133fb257587dc0fed31b899b797e24',
     'c2cf3454d7b7cd6213cf5521fbc164b55b25c2611a817e847d87a9688ff5a00b'],
   researcher:['7d1e6dbd3dedf4ce32f359bed59657ec11e8f85fca1e9ad1e0f2c35eef823c7d',

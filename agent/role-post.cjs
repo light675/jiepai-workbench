@@ -14,7 +14,7 @@ async function main(){
   }
   const packet=JSON.parse(input.trim());
   if(!packet||typeof packet!=='object'||Array.isArray(packet))throw Error();
-  if(!['context','list','read'].includes(packet.type)&&packet.id===undefined)packet.id=randomUUID();
+  if(!['context','list','read','plan-list'].includes(packet.type)&&packet.id===undefined)packet.id=randomUUID();
   const local=/^loopback:([0-9]{1,5})$/.exec(address);
   const connect=()=>net.createConnection(local?{host:'127.0.0.1',port:Number(local[1])}:address);
   const socket=connect();
