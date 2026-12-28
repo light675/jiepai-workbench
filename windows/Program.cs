@@ -15,8 +15,8 @@ using System.Web.Script.Serialization;
 [assembly: AssemblyProduct("节拍项目工作台")]
 [assembly: AssemblyCopyright("Copyright © 2026 light675")]
 [assembly: AssemblyDescription("节拍 · Windows 桌面工作台")]
-[assembly: AssemblyVersion("11.5.5.0")]
-[assembly: AssemblyFileVersion("11.5.5.0")]
+[assembly: AssemblyVersion("11.6.0.0")]
+[assembly: AssemblyFileVersion("11.6.0.0")]
 
 namespace Jiepai {
     internal sealed class Options {
@@ -95,7 +95,7 @@ namespace Jiepai {
         // Verify all files that may run before the immutable V10 inventory is checked by the service.
         internal static void CheckComponents(bool cloud){
             var self=Assembly.GetExecutingAssembly();
-            bool cloudEntry=false,node=false;
+            bool cloudEntry=false,node=false,pty=false;
             using(var s=new StreamReader(self.GetManifestResourceStream("components.sha256"),Encoding.UTF8))
             using(var hash=SHA256.Create()){
                 string line;
@@ -106,12 +106,13 @@ namespace Jiepai {
                     string full=Path.GetFullPath(file);
                     if(full.Equals(Path.Combine(Bin,"oracle","desktop-main.cjs"),StringComparison.OrdinalIgnoreCase))cloudEntry=true;
                     if(full.Equals(Path.Combine(Bin,"app","runtime","node.exe"),StringComparison.OrdinalIgnoreCase))node=true;
+                    if(full.Equals(Path.Combine(Bin,"RolePty.exe"),StringComparison.OrdinalIgnoreCase))pty=true;
                     using(var f=File.OpenRead(file))
                         if(!String.Equals(BitConverter.ToString(hash.ComputeHash(f)).Replace("-",""),line.Substring(0,64),StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException();
                 }
             }
-            if(!node || (cloud&&!cloudEntry))throw new InvalidDataException();
+            if(!node || !pty || (cloud&&!cloudEntry))throw new InvalidDataException();
         }
         internal static Assembly Resolve(object sender, ResolveEventArgs e) {
             string name=new AssemblyName(e.Name).Name;

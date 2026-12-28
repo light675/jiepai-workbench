@@ -68,8 +68,7 @@ async function freeAttempt({resource,workDir,deadline,signal,current,reconnect},
   if(!current()||Date.now()>=deadline)return {error:'CANCELLED'};
   return call();
 }
-async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onText,onActivity,current}={}){
-  const deadline=Math.min(Date.now()+timeoutMs,packet.expires??Infinity);
+function selection(tools,details,packet){
   const tool=tools.find(x=>x.id===packet.adapter);
   const check=details.get(packet.adapter);
   ensure(tool&&check);
@@ -84,6 +83,15 @@ async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onT
   // A legacy fixed adapter has no role catalog. Preserve its original provider
   // profile and require the driver to verify the exact model probed on this host.
   const resource=workDir&&!selected.roleSelected?{...selected,fixedRoleSelected:true}:selected;
+  return {resource,check,workDir,tool};
+}
+function openRole({tools,details,state,driver},packet,signal,options){
+  const {resource,check,workDir}=selection(tools,details,packet);
+  return require('./role-process.cjs').open(driver,state,{...options,resource,version:check,workDir,signal});
+}
+async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onText,onActivity,current}={}){
+  const deadline=Math.min(Date.now()+timeoutMs,packet.expires??Infinity);
+  const {resource,check,workDir,tool}=selection(tools,details,packet);
   return freeAttempt({resource,workDir,deadline,signal,
     current:()=>current?.()&&details.get(packet.adapter)===check},async()=>{
     signal.throwIfAborted();
@@ -363,4 +371,4 @@ function hub(network){
   }
   return {run,message,lost};
 }
-module.exports={freeAttempt,runText,worker,remoteChoice,hub,boundSelection,workTimeout,MAX_TIMER};
+module.exports={freeAttempt,runText,worker,remoteChoice,hub,boundSelection,workTimeout,MAX_TIMER,openRole};

@@ -151,12 +151,13 @@ const AgentViews=(()=>{
     const t=m.tasks.get(m.selected),lead=m.channel===m.lead;
     const topic=m.topics.find(x=>x.id===m.channel);
     const archived=!!topic?.archived;
+    const tty=r&&!archived&&window.RoleTerminal?.view(m);
     const work=window.Crew?.workButton?.(m);
     const hint=work?'和总设计师讨论方案，或询问执行进度…':lead?'先讨论方案。可用「开始执行」「自动下一阶段」或「请审查」开头。':
       r?'给 '+r.name+' 发消息…':'输入消息，用「点名」选择需要回复的成员。';
     const status=StudioUI.review(m)||({discuss:'讨论方案',step:'按阶段执行',continuous:'自动下一阶段',review:'等待审查'})[m.crew?.directive];
     const live=window.Crew&&m.scope&&!m.issue&&!m.health?.capabilities?.simulate;
-    const note=m.sample?'仅在样例中记录。':!m.scope?'保存项目后可开始对话。':m.issue?'连接中断，草稿保留在当前窗口。':
+    const note=tty?.note?tty.note:m.sample?'仅在样例中记录。':!m.scope?'保存项目后可开始对话。':m.issue?'连接中断，草稿保留在当前窗口。':
       !live?'消息只记入会话。':!r?'仅点名的成员会被邀请回复。':work?
         (window.Crew.resumable?.(m)?'点「继续调度」让总设计师先检查已有改动，再接手工作，不重发原请求。':
           m.crew.work.enabled?'普通消息只讨论。发出开工指令后，角色可读写工程并运行命令。':
@@ -166,9 +167,11 @@ const AgentViews=(()=>{
       '<strong title="'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'">'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'</strong>'+
       '<span class="ag-muted">'+esc(r?StudioUI.role(r):AgentDiscussion.audience(m,m.channel).length+' 位成员')+'</span>'+
       helpButton('agent-chat','会话')+'</div><div class="studio-shortcuts">'+
-      StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>'+
-      '<section class="ag-log ag-scroll" aria-label="会话内容" data-room="'+esc(m.channel)+'" data-crew="'+(window.Crew?.viewId(m)||'')+'">'+feed(m)+'</section>'+
-      '<div class="ag-compose-wrap">'+(!archived&&window.Crew?window.Crew.warning(m):'')+(t?'<div class="ag-context">'+icon('tasks')+
+      (tty?.button||'')+StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>'+
+      (tty?.panel||'')+
+      '<section class="ag-log ag-scroll"'+(tty?.visible?' hidden':'')+' aria-label="会话内容" data-room="'+esc(m.channel)+'" data-crew="'+(window.Crew?.viewId(m)||'')+'">'+feed(m)+'</section>'+
+      '<div class="ag-compose-wrap"><button type="button" class="ag-btn ag-latest" data-ag="latest" hidden>'+icon('chevron')+'回到最新</button>'+
+      (!archived&&window.Crew?window.Crew.warning(m):'')+(t?'<div class="ag-context">'+icon('tasks')+
         '<button data-ag="task" '+idAttr(t.id)+'>'+esc(recordNumber('tasks',t)+' · '+t.title)+'</button>'+tag(m,t)+
         mini('unpin','取消引用','close')+'</div>':'')+
       (archived?'<div class="studio-archived">已归档，仅供查看。'+act('coop','管理群聊','sliders','ag-quiet',idAttr('topics'))+'</div>':

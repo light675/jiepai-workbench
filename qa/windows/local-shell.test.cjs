@@ -153,6 +153,12 @@ test('桌面本地界面 · 真 WebView2 加载本地包，远端仅认证和 AP
     fs.writeFileSync(path.join(app,name),content,{flag:'wx'});
     files.push({name,size:content.length,sha256:hash(content)});
   }
+  for(const name of ['node_modules/@xterm/xterm/lib/xterm.js','node_modules/@xterm/xterm/css/xterm.css']){
+    const content=fs.readFileSync(path.join(root,name));
+    fs.mkdirSync(path.dirname(path.join(app,name)),{recursive:true});
+    fs.writeFileSync(path.join(app,name),content,{flag:'wx'});
+    files.push({name,size:content.length,sha256:hash(content)});
+  }
   const manifest=JSON.stringify({files});
   fs.writeFileSync(path.join(app,'release-manifest.json'),manifest);
   fs.writeFileSync(path.join(dir,'components.sha256'),hash(manifest)+'  app/release-manifest.json\n');

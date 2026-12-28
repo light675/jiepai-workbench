@@ -130,9 +130,10 @@ function create({db,now,projectFor,mode,memberMode,allowed,find,schedule,touch,d
     if(!h.sent&&!['OFFLINE','ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(code))return;
     // Only confirmed exits with recoverable execution / result failures.
     // Revoked permissions, invalid accounts or unknown side effects need attention.
-    if(!['BAD_ANSWER','BAD_STREAM','NO_ANSWER','TOOL_ERROR','OUTPUT_LIMIT','EXIT','OFFLINE','TIMEOUT','INVALID_OUTPUT','PIPE','ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(code)&&
+    if(!['BAD_ANSWER','BAD_STREAM','NO_ANSWER','TOOL_ERROR','TOOL_DENIED','OUTPUT_LIMIT','EXIT','OFFLINE','TIMEOUT','INVALID_OUTPUT','PIPE','ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(code)&&
        !(h.phase==='校验操作和登记结果'&&error.expose))return;
-    return next(req,j,'上次总设计师调用已结束，未得到可用调度回执：'+shorten(reason,450)+
+    const remediation=code==='TOOL_DENIED'?'保持现有授权，不再尝试受阻的工具。改用已有工程能力核实现场，必要时改派。':'';
+    return next(req,j,remediation+'上次总设计师调用已结束，未得到可用调度回执：'+shorten(reason,450)+
       '。先检查现有工作，再走不同的解决路径或修正回执。',{slow:true});
   }
   return {resumeFrom,resume,collect,decision,recover,decorate,info,live};

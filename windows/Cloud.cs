@@ -55,8 +55,12 @@ namespace Jiepai {
             var manifest=utf8.GetString(Read(app,"release-manifest.json",digest));
             var list=new JavaScriptSerializer().Deserialize<Package>(manifest).files;
             var trusted=new Dictionary<string,string>(StringComparer.Ordinal);
-            foreach(var item in list)if(item.name.StartsWith("dist/",StringComparison.Ordinal))trusted.Add(item.name,item.sha256);
-            Func<string,byte[]> asset=name=>Read(app,"dist/"+name,trusted["dist/"+name]);
+            const string xjs="node_modules/@xterm/xterm/lib/xterm.js",xcss="node_modules/@xterm/xterm/css/xterm.css";
+            foreach(var item in list)if(item.name.StartsWith("dist/",StringComparison.Ordinal)||item.name==xjs||item.name==xcss)trusted.Add(item.name,item.sha256);
+            Func<string,byte[]> asset=name=>{
+                string file=name=="xterm.js"?xjs:name=="xterm.css"?xcss:"dist/"+name;
+                return Read(app,file,trusted[file]);
+            };
             var page=new DesktopPage();
             string html=utf8.GetString(asset("index.html"));
             if(!html.Contains(Token)||!html.Contains("<head>")||!html.Contains("<script src=\"data.js\"></script>"))

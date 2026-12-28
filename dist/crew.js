@@ -33,7 +33,7 @@ window.Crew=(()=>{
   function sync(m,only){
     const view=slots.get(m),log=document.querySelector('#ag-root .ag-log');
     if(!view||view.scope!==identity(m)||!log||log.dataset.crew!==String(view.id)||log.dataset.room!==m.channel)return;
-    const nearEnd=log.scrollHeight-log.scrollTop-log.clientHeight<56;
+    const nearEnd=log.scrollHeight-log.scrollTop-log.clientHeight<=2;
     let changed=false;
     for(const el of log.querySelectorAll('[data-crew-preview]')){
       const id=el.dataset.crewPreview;

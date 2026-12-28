@@ -1,0 +1,346 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {lab,ready,click}=require('../../qa/ui-agent.cjs');
+const {isolated}=require('../../qa/global-team-lab.cjs');
+const refresh=p=>p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
+const waitFor=async condition=>{
+  for(let i=0;i<160;i++){
+    if(condition())return;
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.fail('没有收到预期的终端帧');
+};
+
+test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连和视图切换不会重复输入或关闭进程',async t=>{
+  const f=isolated(t),{tab,context}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver:f.driver});
+  const tickets=new Map(),streams=[],inputs=[],sizes=[],requests=[];
+  // Only the PTY transport is a fixture. Keep the normal team stream and
+  // xterm renderer, including composition, resizing and keyboard events.
+  await context.route('**/api/agent/stream-ticket',async route=>{
+    const body=route.request().postDataJSON();
+    if(body.terminal){
+      const ticket=randomUUID();
+      tickets.set(ticket,body.terminal);
+      return route.fulfill({json:{ticket}});
+    }
+    const response=await route.fetch(),json=await response.json();
+    delete json.snapshot;await route.fulfill({response,json});
+  });
+  await context.routeWebSocket('**/api/agent/stream',ws=>{
+    if(!tickets.size){ws.connectToServer();return;}
+    const send=p=>ws.send(JSON.stringify(p));
+    ws.onMessage(frame=>{
+      const msg=JSON.parse(frame);
+      if(msg.ticket){
+        const id=tickets.get(msg.ticket);
+        tickets.delete(msg.ticket);
+        streams.push({id,ws,send,after:msg.after});
+        send({type:'attached',id,cols:100,rows:28,reset:!msg.after});
+        send({type:'output',seq:msg.after?msg.after+1:47,data:Buffer.from(msg.after?'重新连接\r\n':'角色终端 <img src=x>\r\n').toString('base64')});
+      }else if(msg.type==='input')inputs.push(Buffer.from(msg.data,'base64').toString('utf8'));
+      else if(msg.type==='resize')sizes.push(msg);
+    });
+  });
+  const p=await tab('agent',ready());
+  await p.locator('#ag-root [data-connection=live]').waitFor();
+  const lead=await p.locator('.ag-log').getAttribute('data-room');
+  const scope=await p.evaluate(()=>AgentWorkflow.scope());
+  const current=await p.evaluate(()=>AgentClient.request('/crew?'+new URLSearchParams(AgentWorkflow.scope())));
+  current.terminal={available:false,busy:false,sessions:{}};
+  current.readiness[lead]={ready:true};current.mode='open';
+  await p.route('**/api/agent/crew?*',r=>r.fulfill({json:current}));
+  const open=p.locator('[data-ag=tty-open]'),close=p.locator('[data-ag=tty-close]');
+  const shell=p.locator('[data-role-shell]'),draft=p.locator('#ag-compose textarea');
+  const keyboard=shell.locator('textarea.xterm-helper-textarea');
+  await refresh(p);
+  assert.equal(await open.count(),0);
+  const session=current.terminal.sessions;
+  await p.route('**/api/agent/crew/terminal',async r=>{
+    const body=r.request().postDataJSON();requests.push(body);
+    if(body.op==='open')session[lead]={id:randomUUID(),member:lead,state:'live',cols:100,rows:28,work:false,model:'fixture'};
+    if(body.op==='close')session[lead].state='closed';
+    await r.fulfill({json:current});
+  });
+  current.terminal.available=true;
+  await refresh(p);await open.waitFor();
+  assert.equal(requests.length,0);
+  assert.equal(streams.length,0);
+  await draft.fill('草稿只留在输入框');
+  await open.click();
+  await shell.filter({hasText:'角色终端'}).waitFor();
+  assert.deepEqual(requests,[{...scope,member:lead,op:'open',cols:100,rows:28}]);
+  assert.equal(await shell.locator('img').count(),0);
+  assert.equal(await p.locator('.ag-log').isVisible(),false);
+  assert.equal(await draft.inputValue(),'草稿只留在输入框');
+  assert.ok(await p.locator('[data-ag=start-work]').isVisible());
+  assert.ok(await p.locator('[data-crew-effort=chat]').isVisible());
+  assert.equal(inputs.length,0);
+  await keyboard.focus();
+  await p.keyboard.type('hello');
+  await p.keyboard.insertText('中文');
+  await p.keyboard.press('Enter');
+  await waitFor(()=>inputs.join('')==='hello中文\r');
+  const first=streams[0];
+  first.send({type:'output',seq:47,data:Buffer.from('此帧不应重复').toString('base64')});
+  first.send({type:'output',seq:48,data:Buffer.from('正在编译\r\n').toString('base64')});
+  await shell.filter({hasText:'正在编译'}).waitFor();
+  assert.doesNotMatch(await shell.innerText(),/不应重复/);
+  await p.evaluate(()=>{document.documentElement.dataset.theme='dark';});
+  current.terminal.sessions[lead].work=true;
+  await refresh(p);await p.locator('.role-place').filter({hasText:'工程目录'}).waitFor();
+  assert.ok(await keyboard.evaluate(el=>el===document.activeElement));
+  await p.keyboard.press('Control+c');
+  await waitFor(()=>inputs.join('').endsWith('\x03'));
+  assert.equal(streams.length,1);
+  await draft.fill('保留输入法和草稿');
+  current.terminal.sessions[lead].work=false;
+  await refresh(p);await p.locator('.role-place').filter({hasText:'讨论目录'}).waitFor();
+  assert.ok(await draft.evaluate(el=>el===document.activeElement));
+  assert.equal(streams.length,1);
+  await click(p,'tty-history');
+  assert.ok(await p.locator('.ag-log').isVisible());
+  assert.equal(await shell.isVisible(),false);
+  await click(p,'tty-show');
+  assert.ok(await shell.isVisible());
+  assert.equal(streams.length,1);
+  const latest=shell.locator('.role-latest');
+  const block='\x1b[6n'+Array.from({length:120},(_,i)=>'output-'+i+'\r\n').join('');
+  first.send({type:'output',seq:49,data:Buffer.from(block).toString('base64')});
+  await shell.filter({hasText:'output-119'}).waitFor();
+  assert.equal(await latest.isVisible(),false);
+  await shell.hover();
+  await p.mouse.wheel(0,-650);
+  await latest.waitFor();
+  first.send({type:'output',seq:50,data:Buffer.from('保持用户上滚的位置\r\n').toString('base64')});
+  await p.waitForTimeout(80);
+  assert.doesNotMatch(await shell.innerText(),/保持用户上滚的位置/);
+  await first.ws.close();
+  await waitFor(()=>streams.length===2);
+  assert.equal(streams[1].after,50);
+  await latest.click();
+  await shell.filter({hasText:'重新连接'}).waitFor();
+  await latest.waitFor({state:'hidden'});
+  assert.equal(inputs.join(''),'hello中文\r\x03');
+  await p.setViewportSize({width:780,height:720});
+  await waitFor(()=>sizes.some(s=>s.cols<100));
+  await p.setViewportSize({width:390,height:800});
+  await waitFor(()=>sizes.some(s=>s.cols<54));
+  const narrow=await shell.boundingBox();
+  assert.ok(narrow.x>=0&&narrow.x+narrow.width<=390&&narrow.height>=120);
+  assert.ok(sizes.every(s=>s.cols>=30&&s.cols<=320&&s.rows>=8&&s.rows<=120));
+  await p.setViewportSize({width:1420,height:880});
+  await click(p,'tty-history');
+  await click(p,'talk','team');
+  await shell.waitFor({state:'detached'});
+  assert.equal(await open.count(),0);
+  assert.equal(await close.count(),0);
+  assert.equal(requests.length,1);
+  await click(p,'talk',lead);
+  await shell.filter({hasText:'角色终端'}).waitFor();
+  assert.equal(streams.at(-1).id,session[lead].id);
+  assert.equal(streams.length,3);
+  assert.equal(requests.length,1);
+  session[lead]={...session[lead],id:randomUUID(),work:true,state:'starting'};
+  await refresh(p);
+  await p.locator('.role-exit').filter({hasText:'切换到工程目录'}).waitFor();
+  await waitFor(()=>streams.length===4);
+  assert.equal(streams[3].after,0);
+  assert.equal(streams[3].id,session[lead].id);
+  assert.equal(await draft.inputValue(),'保留输入法和草稿');
+  await p.locator('[data-role-status]').filter({hasText:'正在启动'}).waitFor();
+  await keyboard.focus();await p.keyboard.type('not-ready');await p.keyboard.press('Enter');
+  assert.equal(inputs.join(''),'hello中文\r\x03');
+  const stream=streams[3];
+  stream.send({type:'status',state:'live',reason:'已连接'});
+  await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
+  await p.keyboard.type('ok');
+  await waitFor(()=>inputs.join('').endsWith('ok'));
+  stream.send({type:'attached',id:session[lead].id,cols:99,rows:25,reset:true,through:4001});
+  const queries='\x1b[6n\x1b[c\x1b[>c\x1b[?2004$p\x1b]10;?\x07\x1bP$qm\x1b\\\x1b[?1004h';
+  stream.send({type:'output',seq:4001,data:Buffer.from(queries+'正在等待用户核对工程信任\r\n').toString('base64')});
+  await shell.filter({hasText:'等待用户核对工程信任'}).waitFor();
+  assert.equal(inputs.join(''),'hello中文\r\x03ok');
+  stream.send({type:'output',seq:4002,data:Buffer.from('\x1b[?1004l\x1b[c').toString('base64')});
+  await waitFor(()=>inputs.at(-1)==='\x1b[?1;2c');
+  assert.equal(inputs.pop(),'\x1b[?1;2c');
+  const id=session[lead].id;
+  await close.click();
+  await p.locator('.role-confirm [data-keep]').click();
+  assert.equal(requests.length,1);
+  await close.click();
+  await p.locator('.role-confirm [data-end]').click();
+  await open.waitFor();
+  assert.deepEqual(requests[1],{...scope,op:'close',member:lead,id});
+  assert.equal(await draft.inputValue(),'保留输入法和草稿');
+  assert.equal(inputs.join(''),'hello中文\r\x03ok');
+});
+
+test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，换房间再返回仍是原进程',
+  {skip:!['win32','linux'].includes(process.platform),timeout:35000},async t=>{
+  // Real HTTP/WS, PTY and renderer. The executable is a disposable offline
+  // line reader, not a model or an account belonging to the desktop owner.
+  const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+  const f=isolated(t),base=require('../../qa/lab.cjs').tmp(t);
+  let modulePath=require.resolve('../../agent/role-pty.cjs');
+  if(process.platform==='win32'){
+    const bin=path.join(base,'support'),app=path.join(bin,'app','agent');
+    fs.mkdirSync(app,{recursive:true});
+    execFileSync(path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),[
+      '/nologo','/utf8output','/codepage:65001','/target:winexe','/platform:x64','/optimize+','/warnaserror+',
+      '/out:'+path.join(bin,'RolePty.exe'),path.resolve(__dirname,'../../windows/RolePty.cs')
+    ],{cwd:base,windowsHide:true,stdio:'pipe'});
+    const copy=path.join(app,'role-pty.cjs');fs.copyFileSync(modulePath,copy);modulePath=copy;
+  }
+  const {spawnTerminal}=require(modulePath),children=[];
+  const script=[
+    'if(!process.stdin.isTTY||!process.stdout.isTTY)process.exit(33);',
+    "process.stdin.setRawMode(true);process.stdin.setEncoding('utf8');",
+    "console.log('PTY online');let input='',index=0;",
+    "process.stdin.on('data',s=>{input+=s;let i;",
+    "while((i=input.indexOf('\\r'))>=0){console.log('REPLY '+(++index)+' '+input.slice(0,i));input=input.slice(i+1);}});"
+  ].join('');
+  const driver={...f.driver,terminal:options=>{
+    const {dir,cols,rows,onData,request}=options;
+    const env={TERM:'xterm-256color',LANG:'C.UTF-8',HOME:dir,TMPDIR:dir};
+    if(process.platform==='win32')Object.assign(env,{SystemRoot:process.env.SystemRoot,USERPROFILE:dir,TEMP:dir,TMP:dir});
+    const proc=spawnTerminal({exe:process.execPath,args:['-e',script],cwd:dir,env,cols,rows,onData});
+    children.push({proc,request});
+    return proc;
+  }};
+  const {tab}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver});
+  t.after(async()=>{for(const {proc} of children){proc.close();await proc.done;}});
+  const p=await tab('agent',ready());
+  await p.locator('[data-connection=live]').waitFor();
+  const lead=await p.evaluate(async()=>{
+    const api=AgentClient.request,scope=AgentWorkflow.scope(),lib=await api('/global-team');
+    const selected=lib.scans.filter(s=>s.ready&&s.channel==='codex').map(s=>s.id);
+    const data=await api('/global-team/scan',{selected,expectedRevision:lib.revision,confirmed:true});
+    const {roles,teams,defaultTeam}=data,tool=data.scans.find(s=>s.channel==='codex');
+    roles.find(r=>r.kind==='director').models=[{tool:tool.id,name:tool.catalog[0]}];
+    const saved=await api('/global-team',{config:{roles,teams,defaultTeam,chat:true},expectedRevision:data.revision});
+    const roster=await api('/teams/roster?'+new URLSearchParams(scope));
+    const team=await api('/global-team/apply',{...scope,team:defaultTeam,expectedRevision:saved.revision,expectedTeam:roster.revision});
+    return team.lead;
+  });
+  // A migrated private conversation can already contain a long transcript.
+  // Reading it must neither invoke a model nor start a PTY.
+  await p.evaluate(async lead=>{
+    for(const channel of [lead,'team']){
+      await AgentClient.request('/messages',{...AgentWorkflow.scope(),id:crypto.randomUUID(),channel,
+        text:'已有项目资料\n'.repeat(60)+(channel===lead?'私聊末条':'群聊末条'),impact:false,taskId:''});
+    }
+  },lead);
+  const bottom=async text=>{
+    await p.waitForFunction(text=>{
+      const el=document.querySelector('.ag-log');
+      return el&&!el.hidden&&el.textContent.includes(text)&&el.scrollHeight>el.clientHeight+20&&
+        Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2;
+    },text);
+  };
+  await p.reload();
+  await p.locator('[data-ag=tty-open]:enabled').waitFor();
+  await bottom('私聊末条');
+  assert.equal(children.length,0);
+  await p.locator('#ag-compose textarea').fill('仅讨论设计');
+  await p.locator('#ag-compose [type=submit]').click();
+  const shell=p.locator('[data-role-shell]');
+  await shell.filter({hasText:'PTY online'}).waitFor({timeout:10000});
+  await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
+  assert.equal(children.length,1);
+  const {request,proc}=children[0];
+  assert.equal((await request({type:'context'})).question.text,'仅讨论设计');
+  await request({type:'ready',id:randomUUID()});
+  const enter=async(text,number)=>{
+    await shell.locator('textarea.xterm-helper-textarea').focus();
+    await p.keyboard.insertText(text);
+    await p.keyboard.press('Enter');
+    await shell.filter({hasText:'REPLY '+number+' '+text}).waitFor();
+  };
+  await enter('中文',1);
+  const id=await shell.getAttribute('data-role-shell');
+  await click(p,'tty-history');await bottom('仅讨论设计');
+  await click(p,'talk','team');await shell.waitFor({state:'detached'});
+  await bottom('群聊末条');
+  assert.equal(await p.locator('[data-ag=tty-open]').count(),0);
+  await click(p,'talk',lead);
+  await shell.filter({hasText:'REPLY 1 中文'}).waitFor();
+  assert.equal(await shell.getAttribute('data-role-shell'),id);
+  await enter('same process',2);
+  await p.reload();
+  await shell.filter({hasText:'REPLY 2 same process'}).waitFor();
+  assert.equal(await shell.getAttribute('data-role-shell'),id);
+  await enter('after reload',3);
+  assert.equal(children.length,1);
+  await click(p,'tty-close');await p.locator('.role-confirm [data-end]').click();
+  await shell.waitFor({state:'detached'});
+  await proc.done;
+});
+
+test('私聊终端 · 隔离 HTTPS 主控使用同一套界面，经真实 WSS 断线后续传，群聊不接收终端内容',async t=>{
+  const {labHub}=require('../../qa/hub.cjs'),{browser}=require('../../qa/node-ui.cjs');
+  const a=await labHub(t,{env:{JIEPAI_SIMULATE:'0',JIEPAI_NOTICES:'0'}});
+  const {p}=a.hold(await browser(a.origin,a.tls.ca));
+  await p.goto(a.origin+'/');
+  await p.locator('[name=secret]').fill(a.secret);
+  await p.getByRole('button',{name:'登录'}).click();
+  await p.locator('[data-hub-location=example]').waitFor();
+  await p.locator('#sidebar [data-action=new-project]').first().click();
+  const form=p.locator('#project-form');
+  await form.locator('[name=name]').fill('隔离服务端终端');
+  await form.locator('[name=studioTeam]').selectOption({index:1});
+  await form.locator('[name=studioPrivate]').uncheck();
+  await form.locator('[type=submit]').click();
+  await p.locator('#ag-root [data-connection=live]').waitFor();
+  const lead=await p.locator('.ag-log').getAttribute('data-room');
+  assert.ok(await p.evaluate(()=>AgentClient.hub&&!!AgentHosting.here(state.selected)));
+  const peer=await p.locator('.ag-peers [data-ag=talk]').evaluateAll(
+    (entries,lead)=>entries.map(el=>el.dataset.id).find(id=>id!==lead&&id!=='team'),lead);
+  assert.ok(peer);
+  // Only replace the downstream worker. Exercise the actual authenticated
+  // hub, project, crew snapshots, scoped stream ticket and WSS upgrade.
+  const tty=a.store().crew.terminals,sessions=[],inputs=[],id=randomUUID(),peerId=randomUUID();
+  let projectKey;
+  t.mock.method(tty,'view',key=>{
+    projectKey??=key;
+    return {available:true,busy:false,sessions:key===projectKey?{
+      [lead]:{id,member:lead,state:'live',model:'fixture',work:true,cols:80,rows:24},
+      [peer]:{id:peerId,member:peer,state:'live',model:'fixture',work:false,cols:90,rows:30}
+    }:{}};
+  });
+  t.mock.method(tty,'access',(key,requested)=>{
+    assert.equal(key,projectKey);
+    assert.ok([id,peerId].includes(requested));
+  });
+  t.mock.method(tty,'attach',(ws,key,requested,after)=>{
+    assert.equal(key,projectKey);
+    assert.ok([id,peerId].includes(requested));
+    sessions.push({ws,after,id:requested});
+    ws.send(JSON.stringify({type:'attached',id:requested,cols:80,rows:24,reset:false,through:after+1}));
+    const text=requested===peerId?'同伴历史\r\n'.repeat(120)+'同伴末条':after?'断线续传成功':'服务端终端已连接';
+    ws.send(JSON.stringify({type:'output',seq:after+1,data:Buffer.from(text+'\r\n').toString('base64')}));
+    return {flush(){},command(m){if(m.type==='input')inputs.push(Buffer.from(m.data,'base64').toString());}};
+  });
+  await p.reload();
+  const shell=p.locator('[data-role-shell]');
+  await shell.filter({hasText:'服务端终端已连接'}).waitFor();
+  await shell.locator('textarea.xterm-helper-textarea').focus();
+  await p.keyboard.insertText('甲骨文');
+  await waitFor(()=>inputs.join('')==='甲骨文');
+  sessions[0].ws.terminate();
+  await shell.filter({hasText:'断线续传成功'}).waitFor();
+  assert.deepEqual(sessions.map(s=>s.after),[0,1]);
+  assert.equal(inputs.join(''),'甲骨文');
+  await click(p,'talk',peer);
+  await shell.filter({hasText:'同伴末条'}).waitFor();
+  assert.equal(await shell.getAttribute('data-role-shell'),peerId);
+  assert.doesNotMatch(await shell.innerText(),/服务端终端已连接|断线续传成功/);
+  assert.ok(await shell.locator('.role-latest').isHidden());
+  await click(p,'talk','team');
+  await shell.waitFor({state:'detached'});
+  assert.doesNotMatch(await p.locator('.ag-log').innerText(),/服务端终端已连接|断线续传成功/);
+  await click(p,'talk',lead);
+  await shell.filter({hasText:'服务端终端已连接'}).waitFor();
+  assert.deepEqual(sessions.map(s=>s.id),[id,id,peerId,id]);
+  assert.equal(inputs.join(''),'甲骨文');
+});

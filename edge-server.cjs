@@ -9,6 +9,8 @@ const port = Number(process.env.JIEPAI_PORT || 17641);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('JIEPAI_PORT 端口无效');
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/xterm.js',['xterm.js','text/javascript']],['/xterm.css',['xterm.css','text/css']],
+  ['/role-terminal.js',['role-terminal.js','text/javascript']],['/role-terminal.css',['role-terminal.css','text/css']],
   ...['style', 'tree', 'roles', 'planner','collaboration','knowledge','engineering','hosting','nodes','automation','agent','global-team','studio-ui','project-studio'].map(name => ['/' + name + '.css', [name + '.css', 'text/css']]),
   ...['data','project-access','agent-client','agent-workflow','agent-demo','agent-roster','agent-team','agent-view','agent-local','agent-stream','agent-queue','agent-discussion','agent-meet','agent-collab','agent-knowledge','agent-handover','agent-engineering','agent-approval','agent-hosting','agent-capacity','agent-supervision','agent-cycles','agent-api-shapes','agent-nodes','agent-remote-tasks','agent-terminals','agent-planner','agent-rules','agent-notifications','agent-breakdown','agent-receipt','agent-space','project-studio','global-team','crew','studio-ui',
     'tree','roles','dates','app','planner'].map(name => ['/' + name + '.js', [name + '.js', 'text/javascript']])
@@ -51,7 +53,8 @@ const server = http.createServer(async (req, res) => {
 
   const [filename, mime] = asset;
   try {
-    const raw = await readFile(join(__dirname, 'dist', filename));
+    const raw = await readFile(filename==='xterm.js'||filename==='xterm.css'?
+      join(__dirname,'node_modules/@xterm/xterm',filename==='xterm.js'?'lib':'css',filename):join(__dirname,'dist',filename));
     const body = path==='/' ? runtime.html(raw) : raw;
     res.writeHead(200, { 'Content-Type': mime + '; charset=utf-8', 'Content-Length': body.length })
       .end(req.method === 'HEAD' ? undefined : body);

@@ -192,6 +192,7 @@ function authorized(cfg){
     }
     signal.throwIfAborted();
     ensure(expires>Date.now()&&options?.current?.()!==false);
+    if(options?.terminal)return require('./crew-peer.cjs').openRole({tools,details,state,driver},packet,signal,options.terminal);
     return require('./crew-peer.cjs').runText({tools,details,state,driver},packet,signal,
       Math.min(timeout,expires-Date.now()),options);
   }

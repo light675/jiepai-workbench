@@ -26,7 +26,8 @@ test('甲骨文 · 登录前和退出后拒绝组合资源，主页面的会话�
 });
 test('甲骨文 · 资源组合保留顺序和原文，压缩包可还原，清单缺文件时停止',()=>{
   const bundle=prepare(webAssets);
-  const from=f=>fs.readFileSync(path.resolve(__dirname,'../../dist',f),'utf8');
+  const from=f=>fs.readFileSync(path.resolve(__dirname,
+    f==='xterm.js'?'../../node_modules/@xterm/xterm/lib':f==='xterm.css'?'../../node_modules/@xterm/xterm/css':'../../dist',f),'utf8');
   for(const [type,pattern] of [['js',/<script defer src="([\w-]+\.js)"><\/script>/g],['css',/<link rel="stylesheet" href="([\w-]+\.css)">/g]]){
     const rows=[...from('index.html').matchAll(pattern)].map(m=>from(m[1]));
     const text=rows.join(type==='js'?'\n;\n':'\n');

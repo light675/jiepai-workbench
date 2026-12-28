@@ -15,7 +15,7 @@ function build(out,snapshot){
   const commit=run('git',['rev-parse','HEAD']);
   assert.match(commit,/^[a-f0-9]{40}$/);
   if(!snapshot)assert.equal(run('git',['status','--porcelain','--untracked-files=all']),'');
-  const name='Jiepai-Server-11.5.5-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
+  const name='Jiepai-Server-11.6.0-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
   fs.mkdirSync(out,{mode:0o700});fs.mkdirSync(dst,{mode:0o700});fs.mkdirSync(core,{mode:0o700});
   // These three shared modules validate server data. No WebView assets or terminal client.
   const shared=['dist/data.js','dist/project-access.js','dist/agent-roster.js'];

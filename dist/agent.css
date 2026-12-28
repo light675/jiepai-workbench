@@ -106,7 +106,9 @@ button.ag-person:hover,.ag-group.ag-btn:hover{background:var(--hover)}
 .ag-app .crew-warning .ag-btn{color:var(--accent);min-height:28px;padding:3px 5px;font-weight:600}
 .ag-sender{gap:10px;flex-wrap:wrap}
 .ag-post .ag-task{border-radius:7px;border:1px solid var(--line);background:var(--panel);width:min(400px,100%);padding:11px 15px;margin-top:12px}
-.ag-compose-wrap{width:min(100%,908px);margin-inline:auto;padding:8px clamp(15px,3vw,38px) 12px;flex:none}
+.ag-compose-wrap{position:relative;width:min(100%,908px);margin-inline:auto;padding:8px clamp(15px,3vw,38px) 12px;flex:none}
+.ag-chat .ag-latest{position:absolute;z-index:2;right:clamp(15px,3vw,38px);bottom:calc(100% + 6px);background:var(--panel);color:var(--accent);border-radius:18px;box-shadow:0 2px 9px #0002}
+.ag-chat .ag-latest[hidden]{display:none}
 .ag-compose{border:1px solid var(--control);border-radius:11px;background:var(--panel);padding:10px 13px;box-shadow:0 2px 6px color-mix(in srgb,var(--shadow) 34%,transparent)}
 .ag-compose:focus-within{border-color:var(--accent)}
 .ag-compose textarea{resize:none;display:block;width:100%;font-size:14px;background:none;border:0;outline:0;box-shadow:none;padding:4px;min-height:64px;max-height:20vh;field-sizing:content}

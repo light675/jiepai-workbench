@@ -21,7 +21,7 @@ $Sdk = (Resolve-Path -LiteralPath $WebViewPackage).Path
 $Smoke = (Resolve-Path -LiteralPath $SmokeExe).Path
 $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $Compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$Version = '11.5.5'
+$Version = '11.6.0'
 $NodeHash = 'B3094D0B49F9AD602262A9921551737BB97637C05DD357A06AE98188D7290AA3'
 $LicenseHash = '4573185D56580DA2B890BA34A85A409257640F1C5632EADE4300137266194D18'
 $SdkHash = 'E36E2B9865345BE9BBE06DC733AB3E32F3C365AF2119D22C53CEEF4605439332A0EBBAB91E9DADEEABB37445D6AA1D4A9287D41E4720C078F6759B6CD5F0D1D1'
@@ -102,7 +102,7 @@ if ((Test-Path -LiteralPath $Output) -or $Output.StartsWith($Repo+'\',[StringCom
 if (!(Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw '需要 .NET Framework 编译器' }
 $Revision = Assert-SourceRevision
 $Mode = if ($Snapshot) { '--snapshot' } else { '--release' }
-$GuiInputs = @($Sources + @('host.cjs','Build.ps1','jiepai.ico','desktop.manifest','使用说明.html') | ForEach-Object { 'windows/' + $_ })
+$GuiInputs = @($Sources + @('RolePty.cs','host.cjs','Build.ps1','jiepai.ico','desktop.manifest','使用说明.html') | ForEach-Object { 'windows/' + $_ })
 $GuiInputs += @($Helpers | ForEach-Object { 'ops/oracle/' + $_ })
 foreach ($name in $GuiInputs) {
     if (!(Test-Path -LiteralPath (Join-Path $Repo $name) -PathType Leaf)) { throw ('缺少构建输入 ' + $name) }
@@ -173,7 +173,11 @@ $Runtime = Join-Path $App 'runtime/node.exe'
 Assert-FileDigest $Runtime $NodeHash
 Assert-FileDigest (Join-Path $App 'runtime/LICENSE') $LicenseHash
 Assert-FileDigest $ManifestFile $ManifestHash
-$Checks = @($Names.Values) + @('host.cjs','app/release-manifest.json','app/agent/integrity.cjs','app/runtime/node.exe','app/agent/windows-checks.cjs')
+$Pty = Join-Path $Bin 'RolePty.exe'
+& $Compiler /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /optimize+ /warnaserror+ ("/out:" + $Pty) (Join-Path $Root 'RolePty.cs')
+if ($LASTEXITCODE) { throw 'Windows 交互终端编译失败' }
+Assert-WindowsGui $Pty
+$Checks = @($Names.Values) + @('RolePty.exe','host.cjs','app/release-manifest.json','app/agent/integrity.cjs','app/runtime/node.exe','app/agent/windows-checks.cjs')
 $Checks += @(($Helpers + 'WindowsSmoke.exe') | ForEach-Object { 'oracle/' + $_ })
 $Inventory = Join-Path $Bin 'components.sha256'
 $Lines = foreach ($name in $Checks) {

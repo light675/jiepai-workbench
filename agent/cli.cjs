@@ -474,7 +474,7 @@ function cli({fixture=null}={}){
       ...(reasoning&&Object.keys(reasoning).length?{reasoning}:{}),...(codex&&/--effort\b/.test(help)?{effortFlag:true}:{}),
       ...catalogWarning?{catalogWarning}:{},verified:false,fixture:fake};
   }
-  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText,workDir}){
+  function verified({resource,version,dir,workDir}){
     const direct=workDir!==undefined;
     if(direct){
       try{
@@ -500,6 +500,17 @@ function cli({fixture=null}={}){
     const x=spec(resource,dir,direct);
     const st=fs.statSync(x.exe);
     if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])))throw failure('CHANGE');
+    return {actual,x,workDir};
+  }
+  function terminal(options){
+    ensure(!fake);
+    const {actual,x,workDir}=verified(options);
+    return require('./role-process.cjs').launch({...options,...x,actual,workDir});
+  }
+  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText,workDir}){
+    const direct=workDir!==undefined,agy=resource.channel==='agy';
+    const {actual,x,workDir:checked}=verified({resource,version,dir,workDir});
+    workDir=checked;
     const reader=observer(resource.channel,emit,actual,onText,direct);
     const proc={exe:x.exe,args:mapped(resource,argsFor(resource,direct,version)),cwd:direct?workDir:dir,env:x.env};
     const options=direct&&!fake?require('./direct-sandbox.cjs').wrap({...proc,dir}):proc;
@@ -512,7 +523,7 @@ function cli({fixture=null}={}){
       return exit;
     })};
   }
-  return {fixture:fake,probe,start,observe:observer,cancel:handle=>handle.cancel(),reconcile:pid=>!alive(pid),
+  return {fixture:fake,probe,start,...!fake?{terminal}:{},observe:observer,cancel:handle=>handle.cancel(),reconcile:pid=>!alive(pid),
     collect:require('./workbox.cjs').collect};
 }
 module.exports={cli,info,messages,failure,classify,observer,metrics,minimal,prompt,argsFor,parse};

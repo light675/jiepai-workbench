@@ -38,6 +38,7 @@ const AgentSpace=(()=>{
     if(data.roster.revision===m.teamRevision)m.messages=data.rooms.get(m.channel)||[];
   }
   function invalidate(){
+    window.RoleTerminal?.detach();
     recent.clear();
     const m=current;
     if(!m||m.sample)return;
@@ -70,6 +71,8 @@ const AgentSpace=(()=>{
     store(returnKey,{...prior,filters:Object.fromEntries(Object.entries(filters).filter(([,v])=>typeof v!=='object'))});
   }
   function detach(){
+    window.RoleTerminal?.detach();
+    logWatch?.disconnect();logWatch=null;
     clearTimeout(timer);StudioUI.unmount();current?.stream?.stop();remember();current=null;
     document.body.classList.remove('agent-open');
   }
@@ -147,17 +150,20 @@ const AgentSpace=(()=>{
     }
     return m;
   }
-  // A routine refresh can update the feed while the composer has an active
-  // selection. Keep that exact textarea (including its edit history) in place.
+  // Keep the focused editor or terminal in the document across routine
+  // snapshots. Replacing a terminal mid-composition loses the IME session.
   function refreshAroundInput(box,html,input,m){
-    if(!input?.matches('#ag-compose textarea')||box.querySelector('.ag-log')?.dataset.room!==m.channel)return false;
+    if(box.querySelector('.ag-log')?.dataset.room!==m.channel)return false;
+    const compose=input?.matches('#ag-compose textarea');
+    if(!compose)input=box.querySelector('[data-role-shell]');
+    if(!input)return false;
     const next=document.createElement('template');
     next.innerHTML=html;
-    const copy=next.content.querySelector('#ag-compose textarea');
-    if(!copy||input.value!==copy.value||input.disabled!==copy.disabled)return false;
+    const copy=next.content.querySelector(compose?'#ag-compose textarea':'[data-role-shell]');
+    if(!copy||input.value!==copy.value||input.disabled!==copy.disabled||input.dataset.roleShell!==copy.dataset.roleShell)return false;
     const path=[];
     for(let a=input,b=copy;a!==box;a=a.parentNode,b=b.parentNode){
-      if(!b||a.tagName!==b.tagName||a.className!==b.className)return false;
+      if(!b||a.tagName!==b.tagName||a.className!==b.className||a.hidden!==b.hidden)return false;
       path.push([a,b]);
     }
     for(const [a,b] of path){
@@ -168,6 +174,48 @@ const AgentSpace=(()=>{
     }
     return true;
   }
+  // A missing bookmark means follow the latest messages. Capture the actual
+  // reading position at paint time, not when a network request started.
+  let logWatch=null;
+  const atEnd=log=>log.scrollHeight-log.clientHeight-log.scrollTop<=2;
+  function bookmark(m,log){
+    if(m.toBottom||!log||log.hidden||log.dataset.room!==m.channel||!log.clientHeight||atEnd(log))return null;
+    const y=log.getBoundingClientRect().top;
+    for(const row of log.children){
+      const rect=row.getBoundingClientRect();
+      if(rect.bottom>y)return {id:row.dataset.message,offset:rect.top-y,top:log.scrollTop};
+    }
+    return {top:log.scrollTop};
+  }
+  function positionLog(m,log,mark){
+    logWatch?.disconnect();logWatch=null;
+    if(!log||log.hidden)return;
+    const button=log.parentNode.querySelector('[data-ag="latest"]');
+    let following=!mark;
+    if(mark){
+      const row=mark.id&&log.querySelector('[data-message="'+CSS.escape(mark.id)+'"]');
+      // A sliding snapshot may have dropped rows above the reader.
+      if(row)log.scrollTop+=row.getBoundingClientRect().top-log.getBoundingClientRect().top-mark.offset;
+      else log.scrollTop=mark.id?0:mark.top;
+    }
+    const update=()=>{
+      if(!log.clientHeight)return;
+      following=atEnd(log);
+      if(button)button.hidden=following;
+    };
+    const fit=()=>{
+      if(!log.isConnected||!log.clientHeight||log.hidden)return;
+      if(following)log.scrollTop=log.scrollHeight;
+      update();
+    };
+    log.onscroll=update;
+    // Refit after opening a hidden pane, resize, font loading or streaming.
+    // Never move the user back down after scrolling up to read history.
+    logWatch=new ResizeObserver(fit);
+    logWatch.observe(log);
+    if(log.lastElementChild)logWatch.observe(log.lastElementChild);
+    fit();m.toBottom=false;
+  }
   function paint(m=current,force=false,project){
     if(!m || current!==m || view!=='agent')return;
     if(m.composition && !force)return;
@@ -175,32 +223,33 @@ const AgentSpace=(()=>{
     if(!box)return;
     const html=views.render(model(m,project));
     remember(m);
-    if(!force&&!m.appended&&html===m.previousHTML)return;
+    if(!force&&!m.appended&&html===m.previousHTML){
+      if(m.toBottom)positionLog(m,box.querySelector('.ag-log'),null);
+      return;
+    }
     m.appended=false;
     m.previousHTML=html;
     const oldFocus=box.contains(document.activeElement)?document.activeElement:null;
+    const terminalFocused=!!oldFocus?.closest('[data-role-shell]');
     const selection=oldFocus?.matches('textarea')?[oldFocus.selectionStart,oldFocus.selectionEnd,oldFocus.selectionDirection]:null;
     const effort=oldFocus?.matches('select[data-ag-change]')&&oldFocus.closest('[data-crew-effort]');
-    const selector=effort?'[data-crew-effort="'+CSS.escape(effort.dataset.crewEffort)+'"] [data-ag-change="'+CSS.escape(oldFocus.dataset.agChange)+'"]':
+    const selector=terminalFocused?'':effort?'[data-crew-effort="'+CSS.escape(effort.dataset.crewEffort)+'"] [data-ag-change="'+CSS.escape(oldFocus.dataset.agChange)+'"]':
       oldFocus?.matches('textarea')?(oldFocus.name?'textarea[name="'+CSS.escape(oldFocus.name)+'"]':'[data-ag-note]'):
       oldFocus?.dataset.ag?'[data-ag="'+CSS.escape(oldFocus.dataset.ag)+'"]'+(oldFocus.dataset.id?'[data-id="'+CSS.escape(oldFocus.dataset.id)+'"]':''):'';
-    const positions=new Map([...box.querySelectorAll('.ag-scroll')].map(n=>[n.className,[n.scrollLeft,n.scrollTop]]));
-    const log=box.querySelector('.ag-log');
-    const follow=log?.dataset.room===m.channel&&log.scrollHeight-log.clientHeight-log.scrollTop<56;
+    const positions=new Map([...box.querySelectorAll('.ag-scroll:not(.ag-log)')].map(n=>[n.className,[n.scrollLeft,n.scrollTop]]));
+    const mark=bookmark(m,box.querySelector('.ag-log'));
     const opened=[...box.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent);
     if(force||!refreshAroundInput(box,html,oldFocus,m))box.innerHTML=html;
     hydrate(box);StudioUI.mount(box);
     const drawer=window.innerWidth<1060 && (m.people&&m.layout==='chat'||m.forcePanel&&m.panel!=='closed');
     for(const el of box.querySelectorAll('.ag-chat,.ag-org'))el.inert=!!drawer;
+    window.RoleTerminal?.mount(m,box,terminalFocused&&!drawer);
     for(const d of box.querySelectorAll('details'))if(opened.includes(d.querySelector('summary')?.textContent))d.open=true;
     window.Crew?.sync(m);
     for(const region of box.querySelectorAll('.ag-scroll')){
       const pos=positions.get(region.className);if(pos)region.scrollTo(...pos);
     }
-    if(m.toBottom||follow){
-      const feed=box.querySelector('.ag-log');if(feed)feed.scrollTop=feed.scrollHeight;
-      m.toBottom=false;
-    }
+    positionLog(m,box.querySelector('.ag-log'),mark);
     if(selector){
       const el=box.querySelector(selector);
       el?.focus({preventScroll:true});
@@ -243,13 +292,7 @@ const AgentSpace=(()=>{
       m.active=list.active;
       m.latest=new Map(list.latest.map(r=>[r.taskId,r]));
     }
-    if(m.messages!==messages.items){
-      if(m.messages.at(-1)?.id!==messages.items.at(-1)?.id){
-        const feed=document.querySelector('#ag-root .ag-log');
-        if(!feed||feed.scrollHeight-feed.clientHeight-feed.scrollTop<56)m.toBottom=true;
-      }
-      m.messages=messages.items;
-    }
+    m.messages=messages.items;
     if(roster!==previous?.roster||messages!==previous?.messages||topics!==previous?.topics)rememberRoom(m,roster);
     m.frame=frame;m.issue='';m.expired=false;m.loadingTeam=false;
   }
@@ -271,11 +314,11 @@ const AgentSpace=(()=>{
     const next=document.createElement('template');
     next.innerHTML=views.feed(m,added);
     hydrate(next.content);
-    const scroll=m.toBottom||log.scrollHeight-log.clientHeight-log.scrollTop<56;
+    const mark=bookmark(m,log);
     for(let i=0;i<drop;i++)nodes[i].remove();
     nodes[nodes.length-1].after(next.content);
-    if(scroll)log.scrollTop=log.scrollHeight;
-    m.toBottom=false;m.appended=true;
+    positionLog(m,log,mark);
+    m.appended=true;
     return true;
   }
   // Pre-snapshot servers and the separate hosting-inspection screen keep
@@ -296,9 +339,12 @@ const AgentSpace=(()=>{
       !m.fromHosting&&m.archiveKey!==archiveKey?api('/messages?'+query+'&archive=direct').catch(()=>null):null
     ]);
     if(archives&&valid())m.archiveKey=archiveKey;
-    while(valid()&&messages.more&&messages.items.length<500){
+    // Older servers page forwards. Keep the latest window, not the first 500.
+    while(valid()&&messages.more){
       const next=await api('/messages?'+query+'&channel='+encodeURIComponent(channel)+'&limit=100&after='+messages.after);
+      if(!next.items.length||next.after<=messages.after)break;
       messages.items.push(...next.items);messages.after=next.after;messages.more=next.more;
+      if(messages.items.length>500)messages.items.splice(0,messages.items.length-500);
     }
     return {channel,parts:{roster,topics,orders,crew,runs,messages,archives}};
   }
@@ -422,6 +468,7 @@ const AgentSpace=(()=>{
   }
   function start(sample){
     clearTimeout(timer);
+    window.RoleTerminal?.detach();
     current?.stream?.stop();
     const m=current=make(sample);
     m.fromHosting=!!pendingHosting&&pendingHosting===m.project.id;
@@ -620,9 +667,15 @@ const AgentSpace=(()=>{
   function handle(m,action,id){
     m.notice='';
     switch(action){
+      case 'tty-open':case 'tty-close':case 'tty-show':case 'tty-history':case 'tty-reconnect':
+        return window.RoleTerminal?.handle(m,action,id,{
+          valid:()=>current===m&&view==='agent'&&!pendingSync&&!m.expired&&!dialog.open&&state.selected===m.project.id,
+          draw:()=>paint(m),perform:fn=>perform(m,fn)
+        });
       case 'start-work':return openWork(m);
       case 'resume-work':return openWork(m,false,id||'');
       case 'dismiss':return paint(m);
+      case 'latest':return positionLog(m,document.querySelector('#ag-root .ag-log'),null);
       case 'back':return back();
       case 'theme':return actions.appearance();
       case 'sample':
@@ -766,7 +819,7 @@ const AgentSpace=(()=>{
     const el=e.target.closest('[data-ag]');
     if(!el || !current || !el.closest('#ag-root'))return;
     e.preventDefault();
-    if(current.busy && !['stop','back'].includes(el.dataset.ag))return;
+    if(current.busy && !['stop','back','latest'].includes(el.dataset.ag))return;
     try {handle(current,el.dataset.ag,el.dataset.id);}
     catch(err){showError(current,err);}
   });
@@ -806,6 +859,7 @@ const AgentSpace=(()=>{
   });
   document.addEventListener('keydown',e=>{
     if(!current || e.defaultPrevented || e.isComposing || dialog.open || document.querySelector('.crew-work-dialog[open]') || document.getElementById('section-help').open)return;
+    if(e.target.closest('[data-role-shell]'))return;
     const peer=e.target.closest('.ag-peers [data-ag="talk"]');
     if(peer&&['ArrowUp','ArrowDown','Home','End'].includes(e.key)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
       const items=[...peer.closest('.ag-peers').querySelectorAll('[data-ag="talk"]')];

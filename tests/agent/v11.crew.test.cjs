@@ -291,6 +291,92 @@ test('只讨论不派工，群聊需点名，相同消息不重复调用，撤�
   assert.equal(send('开始执行').scheduled,0);
   assert.equal(history.length,2);
 });
+test('角色终端 · 先讨论再开工，保留同一个工作终端，真实消息入账并在派工后继续',async t=>{
+  const c=setup(t,()=>assert.fail('不应回落到单次文本驱动'));
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const handles=[];
+  c.local.driver.terminal=async opt=>{
+    let finish;
+    const done=new Promise(r=>{finish=r;});
+    const ref={opt,wakes:0,ended:false,done,close:()=>{ref.ended=true;finish(0);},
+      wake:()=>{ref.wakes++;return true;},write:()=>true,resize:()=>true};
+    handles.push(ref);return ref;
+  };
+  const wake=async n=>{
+    for(let i=0;i<20;i++){await c.pump();if(handles.length>=n)break;}
+    assert.equal(handles.length,n,JSON.stringify(c.list().jobs));
+    return handles[n-1].opt.request;
+  };
+  c.send('可以先讨论吗？');
+  const talk=await wake(1);
+  assert.equal(handles[0].opt.workDir,undefined);
+  assert.equal(talk({type:'context'}).question.text,'可以先讨论吗？');
+  assert.throws(()=>talk({type:'dispatch',to:c.ids.engineer,text:'不能启动'}));
+  talk({type:'ready'});await c.drain();
+  c.send('接着聊');
+  await c.pump();await tick();
+  assert.equal(handles.length,1);
+  assert.throws(()=>talk({type:'ready'}),/context/);
+  assert.equal(talk({type:'context'}).question.text,'接着聊');
+  talk({type:'ready'});await c.drain();
+  const approved=await set(true);
+  c.send('自动下一阶段',{workChallenge:approved.work.challenge});
+  const lead=await wake(2);
+  assert.equal(handles[0].ended,true);
+  assert.ok(handles[1].opt.workDir);
+  assert.equal(lead({type:'context'}).work,true);
+  const action={type:'dispatch',id:randomUUID(),to:c.ids.engineer,text:'检查加法'};
+  lead(action);assert.ok(lead(action).duplicate);
+  const worker=await wake(3);
+  assert.equal(handles[1].opt.workDir,handles[2].opt.workDir);
+  assert.equal(worker({type:'context'}).question.text,'检查加法');
+  assert.throws(()=>worker({type:'dispatch',to:c.ids.auditor,text:'重复派工'}));
+  lead({type:'ready'});await c.pump();
+  worker({type:'finish',text:'验证通过'});await c.pump();await c.pump();
+  assert.equal(handles.length,3);
+  const next=lead({type:'context'});
+  assert.equal(next.delegatedResults[0].state,'done',JSON.stringify(c.list().jobs));
+  assert.match(next.delegatedResults[0].reply,/验证通过/);
+  lead({type:'finish',text:'已完成目标'});await c.drain();
+  assert.equal(c.list().jobs[0].coordination,'complete');
+  assert.equal(c.list().terminal.sessions[c.ids.director].state,'live');
+  c.send('进度如何？');await c.pump();await tick();
+  assert.equal(handles.length,3);
+  assert.equal(lead({type:'context'}).question.text,'进度如何？');
+  assert.throws(()=>lead({type:'dispatch',to:c.ids.engineer,text:'讨论不可派工'}));
+  lead({type:'ready'});await c.drain();
+  c.member(c.ids.director,'stopped');await tick();
+  assert.equal(handles[1].ended,true);
+  assert.throws(()=>lead({type:'context'}));
+});
+test('角色终端 · 仅确认已退出才接续，成员阻塞回到同一总设计师，提示授权不会按键',async t=>{
+  const c=setup(t,()=>assert.fail('不回落到旧协议'));
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const list=[];
+  c.local.driver.terminal=async opt=>{
+    let exit;
+    const done=new Promise(resolve=>{exit=resolve;});
+    const ref={opt,done,exit,close:()=>exit(0),wake:()=>true,write:()=>assert.fail('不能自动授权'),resize:()=>true};
+    list.push(ref);return ref;
+  };
+  c.send('持续调度',{workChallenge:(await set(true)).work.challenge});await c.pump();
+  list[0].opt.onData(Buffer.from('Do you trust the contents of this project?'));
+  assert.match(c.list().jobs[0].reason,/信任/);
+  list[0].exit(1);await tick();await c.pump(60000);
+  assert.equal(list.length,2);
+  const lead=list[1].opt.request;
+  assert.equal(lead({type:'context'}).mode,'continuous');
+  lead({type:'dispatch',to:c.ids.engineer,text:'核查测试条件'});
+  lead({type:'ready'});await c.pump();
+  const worker=list[2].opt.request;
+  worker({type:'context'});
+  worker({type:'blocked',text:'需要更换验证方案。'+'证据'.repeat(248)+'关键尾部'});
+  await c.pump();await c.pump();
+  const result=lead({type:'context'}).delegatedResults[0];
+  assert.equal(result.state,'failed');assert.match(result.reply,/关键尾部/);
+  list[1].exit(-1);await tick();await c.pump(60000);
+  assert.equal(c.list().jobs[0].state,'interrupted');assert.equal(list.length,3);
+});
 function workControl(c){
   const root=tmp();
   c.local.policy={inventory:()=>({spaces:true,root})};
@@ -440,6 +526,19 @@ test('持续工程 · 两名成员回报失败后总设计师核对现场、改�
   assert.equal(jobs.filter(x=>x.state==='failed'&&x.handled).length,2);
   assert.equal(c.list().resumeFrom,'');
   await c.pump(999000);assert.equal(c.history.length,32);
+});
+test('持续工程 · 旧调用工具事件未被识别时回到总设计师核实现有工程，不重放原调用',async t=>{
+  const c=setup(t,(p,n)=>{
+    if(n===1)return {error:'TOOL_DENIED'};
+    assert.match(p.coordinationNote,/保持现有授权/);
+    return {summary:'用已有工具复验完成',actions:[{type:'finish',text:'已复验'}]};
+  });
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  c.send('自动下一阶段',{workChallenge:(await set(true)).work.challenge});
+  await c.pump();assert.equal(c.list().jobs[0].coordination,'waiting');
+  await c.pump(61000);await c.drain();
+  assert.equal(c.list().jobs[0].coordination,'complete');
+  assert.equal(c.history.length,2);
 });
 test('持续工程 · 复核格式不符、普通文字、暂停恢复和人工接续均不重放成员任务',async t=>{
   const c=setup(t,(p,n)=>n===1?{error:'BAD_ANSWER'}:n===2?{summary:'已核实问题'}:n===3?

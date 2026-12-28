@@ -53,13 +53,13 @@ function buildTools(opts,cwd,env,dir){
     GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'safe.directory',GIT_CONFIG_VALUE_0:cwd
   });
 }
-function wrap({exe,args,cwd,env,dir}){
+function wrap({exe,args,cwd,env,dir,discussion=false}){
   if(process.platform!=='linux'||process.env.JIEPAI_CREW_WORK!=='1')return {exe,args,cwd,env};
   try{
     const launcher='/usr/bin/bwrap';
     fs.accessSync(launcher,fs.constants.X_OK);
     const root=process.env.JIEPAI_CREW_ROOT||'/run/jiepai-work';
-    if(!path.isAbsolute(dir)||dir===path.parse(dir).root||!cwd.startsWith(root+'/')||
+    if(!path.isAbsolute(dir)||dir===path.parse(dir).root||(discussion?cwd!==path.join(dir,'discussion'):!cwd.startsWith(root+'/'))||
       fs.realpathSync(cwd)!==cwd||fs.realpathSync(dir)!==dir)throw Error();
     const opts=['--die-with-parent','--unshare-user','--unshare-pid','--unshare-ipc','--unshare-uts',
       '--proc','/proc','--dev','/dev','--tmpfs','/tmp','--ro-bind','/usr','/usr','--symlink','usr/bin','/bin',
@@ -68,8 +68,9 @@ function wrap({exe,args,cwd,env,dir}){
       '/etc/resolv.conf','/etc/localtime','/etc/ld.so.cache','/etc/ca-certificates','/etc/os-release','/etc/mime.types',
       '/opt/jiepai/bin/node',...(path.basename(exe)==='codex'?['codex-code-mode-host','codex-exec-server'].map(f=>path.join(path.dirname(exe),f)):[]),exe])
       if(fs.existsSync(p))opts.push('--ro-bind',p,p);
-    opts.push('--bind',dir,dir,'--bind',cwd,cwd);
-    if(process.env.JIEPAI_CREW_SDK==='1')buildTools(opts,cwd,env,dir);
+    opts.push('--bind',dir,dir);
+    if(!discussion)opts.push('--bind',cwd,cwd);
+    if(!discussion&&process.env.JIEPAI_CREW_SDK==='1')buildTools(opts,cwd,env,dir);
     const home='/run/jiepai-role-home';
     if(env.HOME===home||env.CODEX_HOME===home){
       opts.push('--tmpfs',home);

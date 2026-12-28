@@ -13,7 +13,7 @@ function read(db,key,after,limit=100){
 function hostingTag(db,actor){return require('./snapshot.cjs').hostingTag(db,actor);}
 function createStream(store,{health,active}={}){
   const {WebSocketServer}=require('ws');
-  const server=new WebSocketServer({noServer:true,maxPayload:1024,perMessageDeflate:false});
+  const server=new WebSocketServer({noServer:true,maxPayload:8192,perMessageDeflate:false});
   const grants=new Map(),subscriptions=new Map();
   let closed=false;
   function snapshot(req){
@@ -26,14 +26,19 @@ function createStream(store,{health,active}={}){
   function issue(req){
     const {scope,names}=require('./records.cjs');
     const workspace=req.body.workspace===true;
-    object(req.body,workspace?['workspace']:names);
+    const terminal=req.body.terminal;
+    object(req.body,workspace?['workspace']:[...names,'terminal']);
     const owner=!req.actor.member;
     if(workspace)ensure(owner&&store.version>=8);
     const key=workspace?null:scope(req.actor,req.body);
+    if(terminal!==undefined){
+      ensure(owner&&!workspace&&typeof terminal==='string'&&store.crew?.terminals);
+      store.crew.terminals.access(key,terminal);
+    }
     if(grants.size>=256)reject(429,'STREAM_LIMIT','实时连接过多，请稍后再试。');
     const ticket=randomBytes(32).toString('hex'),expires=Date.now()+12000;
     const supported=!!(owner&&!workspace&&health&&store.crew);
-    grants.set(ticket,{key,expires,origin:req.actor.source,session:req.session,owner,workspace,supported,
+    grants.set(ticket,{key,expires,origin:req.actor.source,session:req.session,owner,workspace,supported,terminal,
       actor:{owner:req.actor.owner,source:req.actor.source},fields:{...req.body}});
     return {ticket,expires,...workspace?{hosted:1}:supported?{snapshot:1}:{}};
   }
@@ -48,6 +53,7 @@ function createStream(store,{health,active}={}){
     send(ws,{type:'snapshot-error',id,code:'SNAPSHOT_UNAVAILABLE'});
   }
   function command(ws,s,msg){
+    if(s.tty){ensure(valid(s));return s.tty.command(msg);}
     ensure(s.supported&&!s.workspace&&s.owner&&valid(s));
     const now=Date.now(),id=integer(msg.id,1);
     if(now-s.window>2000){s.window=now;s.count=0;}
@@ -76,6 +82,7 @@ function createStream(store,{health,active}={}){
   }
   function flush(ws,s,tags=new Map()){
     if(!valid(s)){ws.terminate();return;}
+    if(s.tty)return s.tty.flush();
     if(ws.readyState!==1||ws.bufferedAmount>32768)return;
     const now=Date.now();
     if((s.workspace||s.view)&&now>=s.tagAt){
@@ -105,7 +112,7 @@ function createStream(store,{health,active}={}){
     if(closed||job.scope!==key||typeof text!=='string'||text.length>4000)return;
     const frame=JSON.stringify({type:'crew-preview',id:job.id,channel:job.channel,member:job.member,preview:text});
     for(const [ws,s] of subscriptions){
-      if(!s.owner||s.workspace||s.key!==key||ws.readyState!==1||ws.bufferedAmount>32768||!valid(s))continue;
+      if(!s.owner||s.workspace||s.tty||s.key!==key||ws.readyState!==1||ws.bufferedAmount>32768||!valid(s))continue;
       try{ws.send(frame);}catch{ws.terminate();}
     }
   }
@@ -123,12 +130,17 @@ function createStream(store,{health,active}={}){
         try{
           ensure(!binary);
           const msg=JSON.parse(data),current=subscriptions.get(ws);
+          ensure(current?.tty||data.length<=1024);
           if(current)return command(ws,current,msg);
           object(msg,['ticket','after']);
           const grant=grants.get(msg.ticket);
           ensure(grant&&grant.origin===req.headers.origin&&grant.expires>Date.now()&&grant.session===session);
           grants.delete(msg.ticket);
           const sub={...grant,after:integer(msg.after,0),first:true,pong:Date.now(),window:Date.now(),count:0,tagAt:0};
+          if(grant.terminal){
+            ensure(valid(sub));
+            sub.tty=store.crew.terminals.attach(ws,grant.key,grant.terminal,sub.after);
+          }
           clearTimeout(timeout);subscriptions.set(ws,sub);flush(ws,sub);
         }catch{ws.close(1008,'Invalid ticket');}
       });

@@ -1,0 +1,56 @@
+/* A private terminal occupies the same flexible row as message history. */
+.ag-chat .role-bar,.ag-chat .role-state,.ag-chat .role-switch{display:flex;align-items:center}
+.ag-chat .role-bar{flex:none;gap:12px;min-height:41px;border-bottom:1px solid var(--line);padding:0 20px;background:var(--panel)}
+.ag-chat .role-switch{align-self:stretch;gap:12px;flex:none}
+.ag-chat .role-bar .ag-btn,.ag-chat .role-open{font-size:12px;min-height:28px;padding:4px 6px}
+.ag-chat .role-open-note{margin-right:2px}
+.ag-chat:has(.role-open){container-type:inline-size}
+@container(max-width:680px){
+  .ag-chat .role-open-note{display:none}
+}
+.ag-chat .role-switch .ag-btn{padding-inline:2px;height:100%;position:relative;border-radius:0}
+.ag-chat .role-switch button[aria-pressed=true]{color:var(--accent);font-weight:600}
+.ag-chat .role-switch button[aria-pressed=true]::after{
+ content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--accent-solid)
+}
+.ag-chat .role-state{flex:1;gap:8px;font-size:12px;color:var(--muted)}
+.ag-chat .role-state span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-chat .role-state .role-place{flex:none}
+.ag-chat [data-role-status]::before{
+ content:"";display:inline-block;border-radius:50%;background:var(--subtle);
+ width:6px;height:6px;margin:0 5px 2px 0
+}
+.ag-chat [data-role-status][data-tone=live]::before{background:var(--mint)}
+.ag-chat [data-role-status][data-tone=error]{color:var(--amber)}
+.ag-chat [data-role-status][data-tone=error]::before{background:currentColor}
+.ag-chat .role-bar [data-ag=tty-close]:hover{color:var(--rose)}
+.role-exit{flex:none;font-size:12px;padding:5px 18px;color:var(--muted);background:var(--inset);border-bottom:1px solid var(--line)}
+.role-confirm [data-end]{color:var(--rose)}
+.ag-chat .role-screen{
+ position:relative;flex:1;min-height:0;padding:10px 6px 8px 16px;overflow:hidden;
+ background:var(--panel);border-bottom:1px solid var(--line);letter-spacing:normal;
+}
+.ag-chat .role-screen:focus-within{box-shadow:inset 2px 0 var(--accent)}
+.role-screen [data-role-shell],.role-screen .role-xterm{width:100%;height:100%;min-height:0}
+.role-screen .role-xterm{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.ag-chat .role-screen .role-latest{
+ position:absolute;right:30px;bottom:14px;z-index:6;font-size:12px;
+ background:var(--panel);color:var(--accent);box-shadow:0 1px 6px var(--shadow)
+}
+.role-screen .xterm{font-variant-numeric:normal}
+.role-screen .xterm span{overflow-wrap:normal}
+.role-screen .xterm .xterm-helper-textarea{min-height:0;outline:none}
+.ag-chat .role-screen:not([hidden])~.ag-compose-wrap{padding-block:8px}
+.ag-chat .role-screen:not([hidden])~.ag-compose-wrap textarea{min-height:38px;max-height:12vh}
+.ag-chat .role-screen:not([hidden])~.ag-compose-wrap .ag-compose .ag-line{margin-top:4px}
+@media(max-width:660px){
+  .ag-chat .role-bar{gap:6px;padding-inline:9px}
+  .ag-chat .role-switch{gap:7px}
+  .ag-chat .role-state .role-place{display:none}
+  .ag-chat .role-screen{padding:6px 0 5px 7px}
+  .ag-chat .role-bar .ag-btn,.ag-chat .role-open{font-size:12px;padding-inline:3px}
+}
+@media(max-height:535px){
+  .ag-chat:has(.role-screen:not([hidden])){overflow-y:auto}
+  .ag-chat .role-screen{min-height:164px}
+}

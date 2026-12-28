@@ -7,6 +7,7 @@ const {project,owner}=require('./actors.cjs');
 const {names}=require('./records.cjs');
 const {journal}=require('./journal.cjs');
 const W=require('./node-wire.cjs');
+const {isDisplay}=require('./role-wire.cjs');
 const {hash}=require('./database.cjs');
 const lifetime=18000;
 const scoped=(db,a,id)=>db.prepare('SELECT * FROM devices WHERE id=? AND owner=? AND source=?').get(uuid(id),a.owner,a.source);
@@ -231,15 +232,17 @@ function createNetwork(store,settings){
     ws.on('message',(payload,binary)=>{
       try{
         if(Date.now()-start>5000){seq=0;start=Date.now();}
-        if(closed||binary||++seq>240||(!s&&payload.length>100000))refuse();
+        if(closed||binary||(!s&&payload.length>100000))refuse();
         const msg=JSON.parse(payload);
         if(!s){
+          if(++seq>240)refuse();
           const outcome=auth(hello,msg,ws);
           clearTimeout(timer);
           if(outcome.pending){ws.send(JSON.stringify({type:'pending',id:outcome.id}));ws.close(1000);return;}
           s=outcome;
           // Optional protocol extension, only used after device authentication.
           s.crewStream=req.headers['x-jiepai-crew-stream']==='1';
+          s.crewTerminal=req.headers['x-jiepai-role-terminal']==='1';
           s.crewWork=req.headers['x-jiepai-crew-work']==='1';
           s.crewEffort=req.headers['x-jiepai-crew-effort']==='1';
           s.crewWatch=s.crewWork&&req.headers['x-jiepai-crew-watch']==='1';
@@ -248,9 +251,13 @@ function createNetwork(store,settings){
         }
         if(msg.session!==s.session||msg.epoch!==s.epoch)refuse();
         assertCurrent(s);
+        // Only bounded display frames of an authenticated, open terminal
+        // bypass the control-message counter. A busy TUI must not evict the
+        // whole worker, including its other roles and heartbeat.
+        if(!isDisplay(s,msg,payload.length)&&++seq>240)refuse();
         if(msg.type==='heartbeat')heartbeat(s,msg);
         else if(msg.type==='adapter-result')store.remoteProbes.message(s,msg);
-        else if(msg.type==='crew-result'&&store.crew?.message(s,msg))return;
+        else if((msg.type==='crew-result'||msg.type==='role-reply')&&store.crew?.message(s,msg))return;
         else if(store.remoteJobs?.message(s,msg))return;
         else if(store.terminals?.message(s,msg))return;
         else refuse();

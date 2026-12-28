@@ -34,7 +34,9 @@ function prepare(list){
   const read=name=>{
     const entry=list.get('/'+name);
     if(!entry||entry[0]!==name||!/^[\w-]+\.(?:js|css)$/.test(name))throw Error('Not a public script or style');
-    return fs.readFileSync(path.join(root,name),'utf8');
+    const asset=name==='xterm.js'||name==='xterm.css'?
+      path.join(__dirname,'../node_modules/@xterm/xterm',name==='xterm.js'?'lib':'css',name):path.join(root,name);
+    return fs.readFileSync(asset,'utf8');
   };
   const assets=new Map();
   function add(route,type,source){
