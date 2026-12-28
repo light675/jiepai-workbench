@@ -16,7 +16,7 @@ function argsFor(model,direct=false){
   const settings=JSON.stringify({
     agentMode:direct?'accept-edits':'',toolPermission:direct?'proceed-in-sandbox':'strict',
     allowNonWorkspaceAccess:false,useG1Credits:false,enableTerminalSandbox:true,
-    permissions:{allow:[],ask:[],deny:[
+    permissions:{allow:direct?['command(*)']:[],ask:[],deny:[
       ...(direct?[]:['read_file(*)','write_file(*)','command(*)']),
       'unsandboxed(*)','read_url(*)','execute_url(*)','mcp(*)']}
   });

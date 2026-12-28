@@ -10,15 +10,20 @@ using System.Windows.Forms;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Web.Script.Serialization;
+using Microsoft.Win32;
 
 [assembly: AssemblyTitle("节拍")]
 [assembly: AssemblyProduct("节拍项目工作台")]
 [assembly: AssemblyCopyright("Copyright © 2026 light675")]
 [assembly: AssemblyDescription("节拍 · Windows 桌面工作台")]
-[assembly: AssemblyVersion("11.6.2.0")]
-[assembly: AssemblyFileVersion("11.6.2.0")]
+[assembly: AssemblyVersion("11.6.3.0")]
+[assembly: AssemblyFileVersion("11.6.3.0")]
 
 namespace Jiepai {
+    internal sealed class DataRootException : IOException {
+        internal DataRootException(Exception cause) : base(
+            "节拍数据目录不可用。请检查本机磁盘、目录权限及 .jiepai-root 标记。为保护已有数据，本次未启动，也未切换到其他目录。",cause){}
+    }
     internal sealed class Options {
         public bool Demo, Legacy, Cloud, Overview=true;
         public readonly string Profile;
@@ -29,7 +34,12 @@ namespace Jiepai {
         public int Port { get { return Cloud ? 17646 : (Legacy ? 17642 : 17644) + (Demo ? 1 : 0); } }
         public string Origin { get { return Cloud ? CloudOrigin : "http://127.0.0.1:" + Port; } }
         public string Address { get { return Origin + "/#" + (Overview ? "overview" : "agent"); } }
-        public string Data { get { return Path.Combine(Home, "Jiepai", "Desktop", Cloud ? "Oracle-"+Program.ShortId(Profile.ToUpperInvariant()) : Demo ? "Demo" : "Main"); } }
+        public string Data { get { return Path.Combine(DataRoot??Path.Combine(Home,"Jiepai"),"Desktop",
+            Cloud ? "Oracle-"+Program.ShortId(Profile.ToUpperInvariant()) : Demo ? "Demo" : "Main"); } }
+        // The paired window can create the other workspace later. Both must
+        // use the same disk even if the registry is edited while we are open.
+        static readonly Lazy<string> selectedRoot=new Lazy<string>(ReadDataRoot);
+        public readonly string DataRoot;
         public static string Home {
             get {
                 string p=Environment.GetEnvironmentVariable("LOCALAPPDATA");
@@ -37,6 +47,37 @@ namespace Jiepai {
                 if (!Path.IsPathRooted(p) || p.StartsWith(@"\\") || p.Length<4 || p[1]!=':') throw new IOException();
                 return Path.GetFullPath(p);
             }
+        }
+        static string ReadDataRoot(){
+            string id=Program.ShortId(Home.ToUpperInvariant()),name="DataRoot-"+id;
+            using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Jiepai\Desktop",false)){
+                if(key==null||!Array.Exists(key.GetValueNames(),n=>String.Equals(n,name,StringComparison.OrdinalIgnoreCase)))return null;
+                if(key.GetValueKind(name)!=RegistryValueKind.String)throw new InvalidDataException();
+                return ValidateDataRoot(key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string,id);
+            }
+        }
+        internal static string ValidateDataRoot(string raw,string id){
+            if(String.IsNullOrEmpty(raw)||raw.Length<4||raw[1]!=':'||(raw[2]!='\\'&&raw[2]!='/')||
+                !((raw[0]>='A'&&raw[0]<='Z')||(raw[0]>='a'&&raw[0]<='z')))throw new InvalidDataException();
+            foreach(string part in raw.Substring(3).Split('\\','/')){
+                if(part.EndsWith(".",StringComparison.Ordinal)||part.EndsWith(" ",StringComparison.Ordinal)||
+                   part.IndexOfAny(Path.GetInvalidFileNameChars())>=0)throw new InvalidDataException();
+            }
+            string path=Path.GetFullPath(raw).TrimEnd('\\','/');
+            if(path.Length<4)throw new InvalidDataException();
+            var drive=new DriveInfo(Path.GetPathRoot(path));
+            if(drive.DriveType!=DriveType.Fixed&&drive.DriveType!=DriveType.Removable&&drive.DriveType!=DriveType.Ram)
+                throw new InvalidDataException();
+            for(var dir=new DirectoryInfo(path);dir!=null;dir=dir.Parent){
+                if(!dir.Exists||(dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
+            }
+            var marker=new FileInfo(Path.Combine(path,".jiepai-root"));
+            if(!marker.Exists||(marker.Attributes&FileAttributes.ReparsePoint)!=0||marker.Length<24||marker.Length>29)
+                throw new InvalidDataException();
+            string content=File.ReadAllText(marker.FullName,new UTF8Encoding(false,true)).TrimEnd('\r','\n');
+            if(content!=id||!File.Exists(Path.Combine(path,@"Desktop\Main\Service\runtime.sqlite")))
+                throw new InvalidDataException();
+            return path;
         }
         public Options(string[] args) {
             var seen=new HashSet<string>();
@@ -65,12 +106,16 @@ namespace Jiepai {
             }
             if((Demo||Cloud)&&Grants.Count!=0 || Profile!=null&&(Demo||Legacy) ||
                seen.Contains("--agent")&&seen.Contains("--project"))throw new ArgumentException();
+            try{DataRoot=selectedRoot.Value;}
+            catch(Exception ex){throw new DataRootException(ex);}
         }
         public string Message(){
             // Both initial local entry and later switches use the same private profile.
             string personal=!Cloud && Profile!=null && !Grants.Contains("--execution")
                 ? Path.Combine(Profile,"local","execution.json") : null;
-            return new JavaScriptSerializer().Serialize(new {mode=Mode,grants=Grants.ToArray(),personal=personal});
+            var request=new Dictionary<string,object>{{"mode",Mode},{"grants",Grants.ToArray()},{"personal",personal}};
+            if(DataRoot!=null)request["dataRoot"]=DataRoot;
+            return new JavaScriptSerializer().Serialize(request);
         }
     }
     internal static class Program {
@@ -135,7 +180,10 @@ namespace Jiepai {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Options o;
-                try{o=new Options(args);}catch(ArgumentException){
+                try{o=new Options(args);}catch(DataRootException ex){
+                    Error(ex.Message);
+                    return 1;
+                }catch(ArgumentException){
                     Error("启动参数不正确。可以直接双击节拍，演练模式不能载入执行、工程或通知许可。");
                     return 2;
                 }

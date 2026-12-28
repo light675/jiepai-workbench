@@ -41,14 +41,16 @@ window.RoleTerminal=(()=>{
     const data=info(m);
     if(!data)return;
     const {s,view:v,person}=data;
+    const check=StudioUI.briefing(m,person.id);
     if(!online(s)){
-      const reason=s?.reason||(s?.state==='closed'?'终端已结束':'');
+      const reason=check?.reason||s?.reason||(!check&&s?.state==='closed'?'终端已结束':'');
       const title=!canOpen(m)?m.crew.readiness?.[m.channel]?.message||'请核对项目状态和角色设置':
         '只启动 '+person.name+' 的 CLI。连接终端不代表已登录，请自行核对登录、工程信任与权限提示。切换会话不会退出。';
       const button='<small class="role-open-note" title="'+esc(title)+'">登录与授权由你确认</small>'+
         '<button class="ag-btn ag-quiet role-open" type="button" data-ag="tty-open" data-id="'+esc(person.id)+
         '" title="'+esc(title)+'"'+(canOpen(m)?'':' disabled')+'>打开终端</button>';
-      return {button,panel:reason?'<div role="status" class="role-exit">'+esc(reason)+'</div>':''};
+      return {button,panel:reason||check?'<div role="status" class="role-exit">'+(check?.badge||'')+
+        (check&&reason?' · ':'')+esc(reason)+'</div>':''};
     }
     const visible=!v.history,id=' data-id="'+esc(s.id)+'"',attr=' type="button" class="ag-btn ag-quiet"'+id;
     const name=s.work?'工程目录':'讨论目录',hint=StudioUI.terminalHint(m,person.id);
@@ -59,7 +61,7 @@ window.RoleTerminal=(()=>{
       (visible&&m.retry?.[person.id]?'<small>待核对</small>':
         visible&&(m.drafts?.[person.id]?.trim()||m.linked?.[person.id])?'<small>草稿</small>':'')+'</button></div>'+
       '<div class="role-state"'+(visible?' data-connection="'+(m.live?'live':'poll')+'"':'')+'><span class="role-place" title="'+esc(s.model||name)+'">'+name+'</span>'+
-      '<span data-role-status role="status">连接中</span></div>'+
+      '<span data-role-status role="status">连接中</span>'+(check?.badge||'')+'</div>'+
       (visible?window.Crew?.controls?.(m,person.id)||'':'')+
       '<button'+attr+' data-ag="tty-reconnect" hidden>重连</button>'+
       '<button'+attr+' data-ag="tty-close" aria-haspopup="dialog">结束终端</button></div>'+

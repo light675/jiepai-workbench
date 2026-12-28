@@ -302,10 +302,11 @@ test('角色终端 · 先讨论再开工，保留同一个工作终端，真实�
       wake:()=>{ref.wakes++;return true;},write:()=>true,resize:()=>true};
     handles.push(ref);return ref;
   };
-  const wake=async n=>{
-    for(let i=0;i<20;i++){await c.pump();if(handles.length>=n)break;}
+  const allHandles=1+Object.keys(c.ids).length; // original discussion plus all work terminals
+  const wake=async (n,id=c.ids.director)=>{
+    for(let i=0;i<20;i++){await c.pump();if(handles.length>=n&&c.store.crew.terminals.current(c.key,id)?.pending)break;}
     assert.equal(handles.length,n,JSON.stringify(c.list().jobs));
-    return handles[n-1].opt.request;
+    return c.store.crew.terminals.current(c.key,id).child.opt.request;
   };
   c.send('可以先讨论吗？');
   const talk=await wake(1);
@@ -321,19 +322,20 @@ test('角色终端 · 先讨论再开工，保留同一个工作终端，真实�
   talk({type:'ready'});await c.drain();
   const approved=await set(true);
   c.send('自动下一阶段',{workChallenge:approved.work.challenge});
-  const lead=await wake(2);
+  const lead=await wake(allHandles);
+  const leadHandle=c.store.crew.terminals.current(c.key,c.ids.director).child;
   assert.equal(handles[0].ended,true);
-  assert.ok(handles[1].opt.workDir);
+  assert.ok(leadHandle.opt.workDir);
   assert.equal(lead({type:'context'}).work,true);
   const action={type:'dispatch',id:randomUUID(),to:c.ids.engineer,text:'检查加法'};
   lead(action);assert.ok(lead(action).duplicate);
-  const worker=await wake(3);
-  assert.equal(handles[1].opt.workDir,handles[2].opt.workDir);
+  const worker=await wake(allHandles,c.ids.engineer);
+  assert.equal(leadHandle.opt.workDir,c.store.crew.terminals.current(c.key,c.ids.engineer).child.opt.workDir);
   assert.equal(worker({type:'context'}).question.text,'检查加法');
   assert.throws(()=>worker({type:'dispatch',to:c.ids.auditor,text:'重复派工'}));
   lead({type:'ready'});await c.pump();
   worker({type:'finish',text:'验证通过'});await c.pump();await c.pump();
-  assert.equal(handles.length,3);
+  assert.equal(handles.length,allHandles);
   const next=lead({type:'context'});
   assert.equal(next.delegatedResults[0].state,'done',JSON.stringify(c.list().jobs));
   assert.match(next.delegatedResults[0].reply,/验证通过/);
@@ -355,24 +357,24 @@ test('角色终端 · 先讨论再开工，保留同一个工作终端，真实�
   assert.equal(c.list().jobs[0].coordination,'complete');
   assert.equal(c.list().terminal.sessions[c.ids.director].state,'live');
   c.send('进度如何？');await c.pump();await tick();
-  assert.equal(handles.length,3);
+  assert.equal(handles.length,allHandles);
   assert.equal(lead({type:'context'}).question.text,'进度如何？');
   assert.throws(()=>lead({type:'dispatch',to:c.ids.engineer,text:'讨论不可派工'}));
   lead({type:'ready'});await c.drain();
   c.member(c.ids.director,'stopped');await tick();
-  assert.equal(handles[1].ended,true);
+  assert.equal(leadHandle.ended,true);
   assert.throws(()=>lead({type:'context'}));
 });
 test('角色终端 · Git 目录信任提示跨帧到达，巡查和方向键不冲掉待核对状态，读取任务后才报进展',async t=>{
   const c=setup(t,()=>assert.fail('等待本人核对时不调用巡查模型'));
   const {set,root}=workControl(c);t.after(()=>clean(root));
-  const typed=[];let opts;
+  const typed=[];
   c.local.driver.terminal=async opt=>{
-    opts=opt;
     let exit;const done=new Promise(resolve=>{exit=resolve;});
-    return {done,close:()=>exit(0),wake:()=>true,write:b=>{typed.push(b.toString());return true;},resize:()=>true};
+    return {opt,done,close:()=>exit(0),wake:()=>true,write:b=>{typed.push(b.toString());return true;},resize:()=>true};
   };
   c.send('持续调度',{workChallenge:(await set(true)).work.challenge});await c.pump();
+  const opts=c.store.crew.terminals.current(c.key,c.ids.director).child.opt;
   const session=()=>c.list().terminal.sessions[c.ids.director];
   const state=()=>c.list().jobs[0];
   const started=state().started;
@@ -407,22 +409,167 @@ test('角色终端 · 仅确认已退出才接续，成员阻塞回到同一总�
     list.push(ref);return ref;
   };
   c.send('持续调度',{workChallenge:(await set(true)).work.challenge});await c.pump();
-  list[0].opt.onData(Buffer.from('Do you trust the contents of this project?'));
+  const handle=id=>c.store.crew.terminals.current(c.key,id).child;
+  const first=handle(c.ids.director);
+  first.opt.onData(Buffer.from('Do you trust the contents of this project?'));
   assert.match(c.list().jobs[0].reason,/信任/);
-  list[0].exit(1);await tick();await c.pump(60000);
-  assert.equal(list.length,2);
-  const lead=list[1].opt.request;
+  first.exit(1);await tick();await c.pump(60000);
+  assert.equal(list.length,Object.keys(c.ids).length+1);
+  const second=handle(c.ids.director);
+  assert.notEqual(first,second);
+  const lead=second.opt.request;
   assert.equal(lead({type:'context'}).mode,'continuous');
   lead({type:'dispatch',to:c.ids.engineer,text:'核查测试条件'});
   lead({type:'ready'});await c.pump();
-  const worker=list[2].opt.request;
+  const worker=handle(c.ids.engineer).opt.request;
   worker({type:'context'});
   worker({type:'blocked',text:'需要更换验证方案。'+'证据'.repeat(248)+'关键尾部'});
   await c.pump();await c.pump();
   const result=lead({type:'context'}).delegatedResults[0];
   assert.equal(result.state,'failed');assert.match(result.reply,/关键尾部/);
-  list[1].exit(-1);await tick();await c.pump(60000);
-  assert.equal(c.list().jobs[0].state,'interrupted');assert.equal(list.length,3);
+  second.exit(-1);await tick();await c.pump(60000);
+  assert.equal(c.list().jobs[0].state,'interrupted');assert.equal(list.length,Object.keys(c.ids).length+1);
+});
+// Use the normal project, grants, scheduler, role files and mailbox. Only the
+// model provider and PTYs are fixtures, with a different resource for each role.
+function teamStartup(t){
+  const unavailable=new Set(),failed=new Set(),started=[];
+  const model=m=>'test/'+m.kind;
+  const globalTeam={...GT,
+    chatAllowed:(_req,_key,id)=>!unavailable.has(id),
+    async chatAuth(req,key,id){
+      const m=Teams.roster(req.store.db,key).team.config.members.find(x=>x.id===id);
+      assert.ok(m&&!unavailable.has(id));
+      return {m,textOnly:true,cfg:{expiresAt:Date.now()+60000,policyHash:hash('test-policy')},
+        tool:'tool-'+m.kind,check:{version:'test'},node:{id:'local'},
+        resource:{channel:'opencode',model:model(m),roleSelected:true,timeoutSec:30}};
+    },
+    recheckChat:(_req,_key,auth)=>!unavailable.has(auth.m.id)&&auth.resource.model===model(auth.m)};
+  const c=setup(t,()=>({summary:'未授权的候选方案'}),{globalTeam});
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const members=Teams.roster(c.db,c.key).team.config.members;
+  c.local.driver.terminal=async opt=>{
+    const member=members.find(m=>model(m)===opt.resource.model)?.id;
+    assert.ok(member);
+    if(failed.has(member))throw Error('隔离终端启动失败');
+    let finish;
+    const done=new Promise(resolve=>{finish=resolve;});
+    const child={member,opt,done,ended:false,wakes:0,close(){this.ended=true;finish(0);},
+      wake(){this.wakes++;return true;},write:()=>assert.fail('不得代替用户确认'),resize:()=>true};
+    started.push(child);
+    return child;
+  };
+  const current=id=>started.find(x=>x.member===id&&!x.ended);
+  const until=async predicate=>{
+    for(let i=0;i<25;i++){
+      await c.pump();
+      if(predicate(c.list()))return;
+    }
+    assert.fail(JSON.stringify({terminal:c.list().terminal,jobs:c.list().jobs}));
+  };
+  return {...c,set,members,unavailable,failed,started,current,until};
+}
+test('开工集合 · 创建、候选方案、仅授权和普通私聊都不预启动其他成员',async t=>{
+  const c=teamStartup(t);
+  await c.pump();
+  assert.equal(c.started.length,0);
+  assert.equal(c.send('开始执行').scheduled,1);
+  await c.drain();
+  assert.equal(c.started.length,0);
+  assert.equal(c.history.length,1);
+  const {work}=await c.set(true);
+  assert.ok(work.enabled);
+  await c.pump();
+  assert.equal(c.started.length,0);
+  assert.throws(()=>c.send('开始执行',{workChallenge:'过期授权'}));
+  assert.equal(c.started.length,0);
+  for(const [channel,text] of [[c.ids.director,'开始执行吗？'],[c.ids.engineer,'开始执行']]){
+    const before=c.started.length;
+    assert.equal(c.send(text,{channel}).directive,'discuss');
+    await c.until(()=>!!c.current(channel));
+    const {opt}=c.current(channel);
+    assert.equal(opt.workDir,undefined);
+    assert.equal(opt.request({type:'context'}).question.text,text);
+    opt.request({type:'ready'});
+    await c.drain();
+    assert.equal(c.started.length,before+1);
+  }
+});
+for(const command of ['开始执行','自动下一阶段'])test('开工集合 · '+command+' 后全员分别读取职责，真实派工复用原终端',async t=>{
+  const c=teamStartup(t);
+  const args={id:randomUUID(),workChallenge:(await c.set(true)).work.challenge};
+  const {director,engineer}=c.ids,others=c.members.filter(m=>m.id!==director);
+  assert.ok(others.length>=2);
+  assert.equal(c.send(command,args).scheduled,1);
+  assert.equal(c.send(command,args).duplicate,true);
+  await c.until(({terminal})=>c.members.every(m=>terminal.sessions[m.id]?.state==='live'));
+  assert.equal(c.started.length,c.members.length);
+  assert.equal(c.history.length,0);
+  const lead=c.current(director).opt;
+  const leadContext=lead.request({type:'context'});
+  assert.ok(leadContext.roleBriefing.name);
+  assert.equal(leadContext.roleBriefing.role,'总设计师');
+  assert.equal(leadContext.question.text,command);
+  assert.equal(leadContext.work,true);
+  assert.equal(leadContext.roleMd,GT.roleMd(c.db,c.key,director));
+  const before=c.list().terminal;
+  for(const {id} of others){
+    const {opt}=c.current(id);
+    assert.equal(before.briefing[id].state,'connected');
+    assert.equal(typeof before.briefing[id].reason,'string');
+    assert.ok(opt.initial);
+    const ctx=opt.request({type:'context'});
+    assert.equal(ctx.roleBriefing.name,c.members.find(m=>m.id===id).name);
+    assert.ok(ctx.roleBriefing.role);
+    assert.equal(ctx.memberId,id);
+    assert.equal(ctx.roleMd,GT.roleMd(c.db,c.key,id));
+    assert.ok(ctx.roleMd.length);
+    assert.equal(ctx.question,undefined);
+    assert.equal(ctx.roundId,undefined);
+    assert.equal(c.list().terminal.briefing[id].state,'read');
+    opt.request({type:'ready'});
+  }
+  await c.pump();
+  const jobs=c.list().jobs;
+  assert.deepEqual(jobs.map(x=>[x.member,x.state]),[[director,'running']]);
+  const tasks=()=>JSON.parse(c.db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(c.key).project).tasks;
+  assert.equal(tasks().length,0);
+  const received={type:'dispatch',id:randomUUID(),to:engineer,text:'复核工程构建脚本'};
+  const terminal=c.current(engineer),priorWakes=terminal.wakes;
+  lead.request(received);
+  assert.equal(lead.request(received).duplicate,true);
+  await c.until(({jobs})=>jobs.some(j=>j.member===engineer&&j.state==='running'));
+  const worker=c.current(engineer).opt;
+  assert.equal(c.started.length,c.members.length);
+  assert.equal(c.list().terminal.sessions[engineer].id,before.sessions[engineer].id);
+  assert.equal(worker.workDir,lead.workDir);
+  assert.throws(()=>worker.request({type:'ready'}),/context/);
+  // Give the buffered mailbox reply time to settle before the PTY wake-up.
+  for(let i=0;i<100&&terminal.wakes===priorWakes;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(terminal.wakes,priorWakes+1);
+  const job=worker.request({type:'context'});
+  assert.equal(job.question.text,received.text);
+  assert.equal(job.work,true);
+  assert.equal(c.list().jobs.filter(j=>j.member===engineer).length,1);
+  assert.equal(tasks().length,1);
+  assert.equal(tasks()[0].status,'todo');
+});
+test('开工集合 · 一个成员启动失败不影响其他角色，未配置或停用的成员不会启动',async t=>{
+  const c=teamStartup(t);
+  const {director,engineer,tester,auditor,researcher}=c.ids;
+  const workChallenge=(await c.set(true)).work.challenge;
+  c.failed.add(tester);
+  c.unavailable.add(auditor);
+  c.member(researcher,'stopped');
+  c.send('开始执行',{workChallenge});
+  await c.until(({terminal})=>terminal.briefing?.[tester]?.state==='failed'&&terminal.sessions[engineer]?.state==='live');
+  const {briefing}=c.list().terminal;
+  assert.ok(briefing[tester].reason);
+  assert.equal(c.current(auditor),undefined);
+  assert.equal(c.current(researcher),undefined);
+  assert.equal(c.current(engineer).opt.request({type:'context'}).memberId,engineer);
+  assert.equal(c.list().terminal.briefing[engineer].state,'read');
+  assert.deepEqual(c.list().jobs.map(j=>[j.member,j.state]),[[director,'running']]);
 });
 function workControl(c){
   const root=tmp();

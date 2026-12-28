@@ -20,7 +20,7 @@ async function setup(t,server=false){
     let finish;
     const done=new Promise(r=>{finish=r;});
     sessions.push(opt.request);
-    return {done,close:()=>finish(0),write:()=>true,wake:()=>true,resize:()=>true};
+    return {request:opt.request,done,close:()=>finish(0),write:()=>true,wake:()=>true,resize:()=>true};
   }
   const local={driver:{fixture:true,terminal},policy:{inventory:()=>({spaces:true,root})}};
   const req={actor,store,method:'POST',body,flags,local};
@@ -55,17 +55,19 @@ async function setup(t,server=false){
   const approved=await crew.route(fields({enabled:true,confirmed:true,challenge:state().work.challenge}),'/crew/work');
   let at=Date.now();
   const pump=async()=>{crew.pulse(at+=500);await tick();await tick();};
-  const wake=async n=>{
+  const wake=async (id,n=sessions.length+1)=>{
     for(let i=0;i<10&&sessions.length<n;i++)await pump();
     assert.equal(sessions.length,n,JSON.stringify(state().jobs));
-    return sessions[n-1];
+    const r=crew.terminals.current(key,id);
+    assert.ok(r?.pending);
+    return r.child.request;
   };
   const begin=async(text='开始执行',taskId='a')=>{
     const n=sessions.length;
     const result=crew.route(fields({id:randomUUID(),channel:ids.director,taskId,impact:false,text,
       ...(text==='开始执行'?{workChallenge:approved.work.challenge}:{})}),'/crew/messages');
     assert.equal(result.scheduled,1,result.notice);
-    return wake(n+1);
+    return wake(ids.director,n+(text==='开始执行'?T.roster(db,key).ids.length:1));
   };
   return {db,store,key,deny,ids,pump,wake,begin,hostId,fields};
 }
@@ -96,7 +98,7 @@ test('角色终端 · 仅开工后启用工程工具，校验工具权限、成�
   assert.notEqual(lead({...hire,slot:2}).memberId,added.memberId);
   assert.equal(T.roster(db,key).ids.length,count+2);
   lead({type:'dispatch',to:added.memberId,taskId:'a',text:'核对需求'});
-  const worker=await wake(3);
+  const worker=await wake(added.memberId);
   const work=worker({type:'context'});
   assert.equal(work.memberId,added.memberId);
   assert.equal(work.director,ids.director);

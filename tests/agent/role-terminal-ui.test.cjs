@@ -96,7 +96,10 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   await p.route('**/api/agent/crew/terminal',async r=>{
     const body=r.request().postDataJSON();requests.push(body);
     if(body.op==='open')session[lead]={id:randomUUID(),member:lead,state:'live',cols:100,rows:28,work:false,model:'fixture'};
-    if(body.op==='close')session[lead].state='closed';
+    if(body.op==='close'){
+      session[lead].state='closed';
+      current.terminal.briefing[lead]={state:'closed',reason:'会话结束'};
+    }
     await r.fulfill({json:current});
   });
   current.terminal.available=true;
@@ -111,6 +114,7 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   assert.equal(await shell.locator('img').count(),0);
   assert.equal(await p.locator('.ag-log').isVisible(),false);
   await terminalOnly(p,lead,['[data-ag=start-work]','[data-intake]']);
+  assert.equal(await p.locator('[data-briefing]').count(),0);
   assert.equal(await p.locator('[data-ag=start-work]').innerText(),'开始执行');
   assert.equal(inputs.length,0);
   await keyboard.focus();
@@ -195,8 +199,14 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   assert.equal(streams.length,3);
   assert.equal(requests.length,1);
   session[lead]={...session[lead],id:randomUUID(),work:true,state:'starting'};
+  const checks=current.terminal.briefing={
+    [lead]:{state:'starting',reason:'准备工程终端'},
+    [worker]:{state:'waiting',reason:'正在执行已有任务'},
+    [idle]:{state:'connected',reason:'等待 CLI 读取角色说明'}
+  };
   await refresh(p);
   await p.locator('.role-exit').filter({hasText:'切换到工程目录'}).waitFor();
+  assert.equal(await p.locator('.role-state [data-briefing]').innerText(),'启动终端中');
   await waitFor(()=>streams.length===4);
   assert.equal(streams[3].after,0);
   assert.equal(streams[3].id,session[lead].id);
@@ -223,6 +233,7 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   current.jobs=[lead,worker].map(member=>({id:randomUUID(),member,state:'running',startedAt:Date.now(),
     direct:true,reason:'总设计师已检查 · 继续执行',taskId:'b',channel:'team',model:'fixture'}));
   session[lead].state='live';
+  checks[lead]={state:'connected',reason:'等待 CLI 读取角色说明'};
   session[idle]={...session[lead],id:randomUUID(),member:idle,hint:'CLI 提示登录，请在角色私聊里查看。'};
   session[lead].hint='CLI 正在询问是否信任目录，请在角色私聊里核对。';
   await refresh(p);
@@ -230,13 +241,14 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   await terminalOnly(p,lead,['[data-ag=start-work]','[data-crew=paused]','[data-crew=stopped]']);
   assert.equal(await p.locator('[data-ag=start-work]').innerText(),'工程授权');
   assert.equal(await p.locator('[data-role-status]').innerText(),'待你核对');
+  assert.equal(await p.locator('.role-state [data-briefing]').innerText(),'待读取职责');
   assert.equal(streams.length,4);
   assert.equal(inputs.join(''),'hello中文\r\x03ok');
   for(const [width,height,seq] of [[1366,768,4003],[390,800,4004]]){
     const before=sizes.length;
     await p.setViewportSize({width,height});
     await waitFor(()=>sizes.length>before);
-    await terminalOnly(p,lead,['[data-ag=start-work]','[data-intake]','[data-crew=paused]','[data-crew=stopped]']);
+    await terminalOnly(p,lead,['[data-ag=start-work]','[data-intake]','[data-crew=paused]','[data-crew=stopped]','[data-briefing]']);
     await lastRow(shell,stream,seq);
   }
   await p.setViewportSize({width:1420,height:880});
@@ -245,24 +257,36 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   const count=tone=>p.locator('.studio-metrics [data-tone='+tone+'] b').innerText();
   assert.equal(await card(lead).getAttribute('data-tone'),'wait');
   assert.equal(await card(worker).getAttribute('data-tone'),'busy');
+  assert.equal(await card(lead).locator('[data-briefing]').innerText(),'待读取职责');
+  assert.equal(await card(lead).locator('.studio-status').innerText(),'待你核对');
+  assert.equal(await card(worker).locator('[data-briefing]').innerText(),'等待自检');
+  assert.equal(await card(worker).locator('.studio-status').innerText(),'进行中');
+  assert.match(await card(worker).locator('.studio-job').innerText(),/继续执行/);
   assert.equal(await count('busy'),'1');
   assert.equal(await count('wait'),'2');
   assert.doesNotMatch(await card(lead).innerText(),/继续执行/);
   assert.match(await card(idle).innerText(),/提示登录/);
   session[idle].state='closed';
+  checks[idle]={state:'failed',reason:'未选择模型 <img src=x>'};
   session[lead].hint='CLI 正在请求授权，请在角色私聊里核对具体操作。';
   await refresh(p);
   await card(lead).locator('button.studio-prompt').filter({hasText:'请求授权'}).waitFor();
   assert.equal(await count('wait'),'1');
+  assert.equal(await card(idle).locator('[data-briefing]').innerText(),'自检失败');
+  assert.match(await card(idle).innerText(),/未选择模型 <img src=x>/);
+  assert.equal(await card(idle).locator('img').count(),0);
   await card(lead).locator('button.studio-prompt').click();
   await shell.filter({hasText:'角色终端'}).waitFor();
   assert.equal(await shell.getAttribute('data-role-shell'),id);
   assert.match(await p.locator('.role-attention').innerText(),/请求授权/);
   assert.equal(inputs.join(''),'hello中文\r\x03ok');
   session[lead].hint='';
+  checks[lead]={state:'read',reason:'已获取角色说明'};
   await refresh(p);await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
+  assert.equal(await p.locator('.role-state [data-briefing]').innerText(),'已读取职责');
   assert.equal(await p.locator('.role-attention').count(),0);
   await click(p,'layout','org');
+  assert.equal(await card(lead).locator('[data-briefing]').innerText(),'已读取职责');
   assert.equal(await count('busy'),'2');
   assert.equal(await count('wait'),'0');
   await click(p,'layout','chat');
@@ -273,6 +297,7 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   await close.click();
   await p.locator('.role-confirm [data-end]').click();
   await open.waitFor();
+  assert.equal(await p.locator('.role-exit [data-briefing]').innerText(),'终端已关闭');
   assert.deepEqual(requests[1],{...scope,op:'close',member:lead,id});
   await compose(p,'保留输入法和草稿');
   assert.equal(inputs.join(''),'hello中文\r\x03ok');

@@ -14,14 +14,24 @@ const modes={
   'edge-demo':{port:17643,demo:true,edge:true}
 };
 
-function config(mode,grants,appData,engine){
+function config(mode,grants,appData,engine,dataRoot){
   if(typeof mode!=='string'||!Object.hasOwn(modes,mode)||!Array.isArray(grants)||grants.length%2||grants.length>6)throw Error('BAD_OPTIONS');
   const spec=modes[mode];
   const args=['--web','--port',String(spec.port)];
   if(spec.demo)args.push('--demo');
-  if(!spec.edge){
-    const dir=path.join(appData,'Jiepai','Desktop',spec.demo?'Demo':'Main','Service');
-    args.push('--data-dir',dir);
+  // A desktop override is already the Jiepai directory. It must not alter
+  // LOCALAPPDATA inherited by the CLI discovery and account providers.
+  if(dataRoot!=null){
+    const win=process.platform==='win32';
+    if(typeof dataRoot!=='string'||!path.isAbsolute(dataRoot)||/^[\\/]{2}|[\x00-\x1f]/.test(dataRoot)||
+       win&&(!/^[a-z]:[\\/]/i.test(dataRoot)||/[<>:"|?*]/.test(dataRoot.slice(2)))||
+       dataRoot.split(/[\\/]/).some(part=>part==='.'||part==='..'||win&&/[. ]$/.test(part))||
+       path.resolve(dataRoot)===path.dirname(path.resolve(dataRoot)))throw Error('BAD_OPTIONS');
+  }
+  if(!spec.edge||dataRoot!=null){
+    const root=dataRoot??path.join(appData,'Jiepai');
+    args.push('--data-dir',spec.edge?path.join(root,(spec.demo?'Demo-':'Agent-')+spec.port):
+      path.join(root,'Desktop',spec.demo?'Demo':'Main','Service'));
   }
   for(let i=0;i<grants.length;i+=2){
     if(!['--execution','--engineering','--oracle'].includes(grants[i])||typeof grants[i+1]!=='string')throw Error('BAD_OPTIONS');
@@ -100,7 +110,7 @@ function presence(server,port,notify){
 // The checker reads the entire engine tree before the service or its database is opened.
 function verifyEngine(app){
   const proof=require(path.join(app,'agent/integrity.cjs')).check(app);
-  if(proof.version!=='11.6.2'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
+  if(proof.version!=='11.6.3'||proof.system!=='win32-x64'||!Number.isSafeInteger(proof.files)||proof.files<1||
      typeof proof.commit!=='string'||!(/^[a-f0-9]{40}$/.test(proof.commit))||/^0+$/.test(proof.commit))throw Error('PACKAGE');
   return proof;
 }
@@ -156,7 +166,17 @@ function main(){
     try{
       const args=JSON.parse(line);
       const engine=lib('agent/desktop.cjs');
-      cfg=config(args.mode,args.grants,process.env.LOCALAPPDATA||os.homedir(),engine);
+      cfg=config(args.mode,args.grants,process.env.LOCALAPPDATA||os.homedir(),engine,args.dataRoot);
+      // The shell verified the user-bound marker. If the disk disappeared or
+      // the root was redirected in the meantime, do not create a new store.
+      if(args.dataRoot!=null){
+        const marker=path.join(args.dataRoot,'.jiepai-root');
+        const st=fs.lstatSync(marker);
+        const id=crypto.createHash('sha256').update((process.env.LOCALAPPDATA||os.homedir()).toUpperCase()).digest('hex').slice(0,24).toUpperCase();
+        if(!st.isFile()||st.size<24||st.size>29||path.relative(fs.realpathSync.native(args.dataRoot),args.dataRoot)||
+           fs.readFileSync(marker,'utf8').trim()!==id)
+          throw Error('BAD_OPTIONS');
+      }
       options=cfg.options;
       env=engine.environment(options);
       if(args.mode==='app'&&!options.execution&&typeof args.personal==='string'&&path.isAbsolute(args.personal)&&

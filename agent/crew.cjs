@@ -40,6 +40,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   const write=fn=>db.isTransaction?fn():store.write(fn);
   const now=()=>Date.now(),active=new Map(),wake=new Map();
   const peer=store.network?Peer.hub(store.network):null;
+  const briefings=new Map();
   let closed=false,lastPulse=0,lastReport=0;
   const find=id=>db.prepare('SELECT * FROM crew_jobs WHERE id=?').get(id);
   const projectFor=key=>db.prepare('SELECT * FROM crew_projects WHERE scope=?').get(key);
@@ -117,6 +118,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   }
   function control(key,next,person=''){
     if(closed||!projectFor(key))return;
+    if(!person&&next!=='open')briefings.delete(key);
     if(next!=='open')terminals.stop(key,person);
     write(()=>{
       if(!person&&next==='stopped')db.prepare("UPDATE crew_projects SET directive='discuss',revision=revision+1 WHERE scope=?").run(key);
@@ -210,7 +212,9 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     for(const job of jobs)if(stamps.has(job.id))job.direct=true;
     Effort.history(db,key,jobs);
     coordination.decorate(key,jobs);
-    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs,terminal:terminals.view(key),resumeFrom:coordination.resumeFrom(req,key),...readiness(req,key),work:Work.view(req,key),...Intake.snapshot(store,key)};
+    const terminal=terminals.view(key),round=briefings.get(key);
+    if(round&&round.job.revision===p?.revision)terminal.briefing=briefingView(key,round);
+    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs,terminal,resumeFrom:coordination.resumeFrom(req,key),...readiness(req,key),work:Work.view(req,key),...Intake.snapshot(store,key)};
   }
   function route(req,part){
     req={...req,local:req.local||local};
@@ -233,7 +237,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     if(req.method==='POST'&&store.version>=12&&part==='/crew/work'){
       if(req.body.enabled)ensure(!flags.simulate&&(!!peer||flags.real),'当前工作区未启用真实执行。');
-      return Work.change(req,key).then(()=>{terminals.stop(key);return list(key,req);});
+      return Work.change(req,key).then(()=>{briefings.delete(key);terminals.stop(key);return list(key,req);});
     }
     if(req.method==='POST'&&store.version>=12&&part==='/crew/analyze'){
       write(()=>Intake.start(req,key,{room,allowed,mode,memberMode,schedule,unfinished,enabled:!flags.simulate&&(!!peer||flags.real)}));
@@ -670,6 +674,14 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         '当前无任务时只熟悉职责，等待用户。任务期间只处理已授权目标。普通问答后发送 ready，工程中用 report 报进度，做完发 finish。'+
         '总设计师验收时按 projectMd 中的任务编号向秘书报告 accepted 和验收依据，收到回执再推进下一阶段。只验收有证据的具体任务。'+
         '总设计师派工后发 ready 等待成员回报，收到后读 context 接续。连续模式下，所有约定目标达成才发 finish。遇到故障检查产物，修复、接手或改派。'};
+    if(r.work&&r.workJob&&r.roleRevision!==r.workJob.revision&&data.roleMd?.trim()){
+      const person=roster.team.config.members.find(m=>m.id===member);
+      data.roleBriefing={name:person.name,role:person.role||require('../dist/agent-roster.js').roles[person.kind]?.[0]||person.kind,
+        message:'开工点名。请读取自己的 roleMd，在终端用一行说明姓名、角色与职责。'+
+          (j?'随后处理下方本轮任务。':'尚未给你派工。发送 ready 后留在终端待命，勿自行开始任务或发送群消息。')};
+      r.roleRevision=r.workJob.revision;
+      write(()=>touch(key,member,'live'));
+    }
     if(!j)return data;
     check(j,active.get(j.id));
     if(r.pending.work&&Work.forJob(req,j))data.projectTools=require('./role-actions.cjs').available(store,j,permits);
@@ -735,6 +747,60 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     if(assign)return {taskId};
   }
+  // A roll call is a set of live sessions, not a batch of engineering jobs.
+  // No synthetic task, chat entry or completion is stored for it.
+  function briefingView(key,round){
+    return Object.fromEntries([...round.entries].map(([id,item])=>{
+      const r=terminals.current(key,id);
+      if(!r?.work||r.workJob?.revision!==round.job.revision||item.state==='failed'&&item.previous===r.id)
+        return [id,{state:item.state,reason:item.reason}];
+      if(r.state==='failed'||r.state==='closed')return [id,{state:r.state,reason:r.reason}];
+      if(r.state==='starting')return [id,{state:'starting',reason:'正在启动角色终端'}];
+      return [id,r.roleRevision===round.job.revision?{state:'read',reason:'角色终端已读取本次开工的职责文档'}:
+        {state:'connected',reason:r.hint||'终端已连接，等待读取职责'}];
+    }));
+  }
+  function startBriefing(j){
+    const key=j.scope;
+    if(j.parent||j.root!==j.message||briefings.get(key)?.job.revision===j.revision)return;
+    const {team,lead}=T.roster(db,key);
+    if(j.member!==lead||!team.enabled)return;
+    const entries=new Map(team.config.members.map(m=>[m.id,{state:'starting',reason:'正在核对角色配置',attempted:m.id===lead}]));
+    const round={job:j,entries};
+    briefings.set(key,round);
+    for(const [id,item] of entries)if(id!==lead)prepareMember(key,round,id,item);
+  }
+  async function prepareMember(key,round,id,item){
+    const j=round.job;
+    const valid=()=>!closed&&round===briefings.get(key)&&projectFor(key)?.revision===j.revision&&mode(key)==='open';
+    function wait(){
+      if(memberMode(key,id)!=='open'||unfinished(key).some(x=>x.member===id)||terminals.current(key,id)?.pending){
+        item.state='waiting';item.reason='等待成员恢复或完成当前任务';item.attempted=false;
+        return true;
+      }
+      return false;
+    }
+    try{
+      if(!valid()||wait())return;
+      item.attempted=true;
+      const req=makeReq(projectFor(key));
+      ensure(allowed(req,key,id),'该角色尚未配置可用模型，请核对团队与资源。');
+      const workspace=Work.forJob(req,j);
+      ensure(workspace,'请重新核对工程授权。');
+      const {auth,remote,verify}=await connection(req,j,id,workspace);
+      if(!valid()||wait())return;
+      verify();
+      if(remote)ensure(remote.s.crewTerminal,'工作端暂不支持交互终端。');
+      const effort=Effort.snapshot(db,key,id,auth,remote);
+      const r=terminals.open({req,key,member:id,auth,choice:remote,verify,effort,workspace,job:j,initial:true});
+      r.initialized=true;
+    }catch(e){
+      if(!valid())return;
+      item.state='failed';item.reason=readable(e,'启动角色终端');item.previous=terminals.current(key,id)?.id;
+      item.attempted=true;
+      write(()=>touch(key,id,'failed'));
+    }
+  }
   async function terminalTurn(j,h,req,workspace,remote,auth,effort){
     const key=j.scope,member=j.member;
     h.phase='连接角色终端';
@@ -743,13 +809,15 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       h.watch=Watch.watch({role:role(db,key,member).kind,at:now(),now,signal,canFix:false,
         inspect:input=>inspect(j,h,req,input,signal),update:text=>progress(j,h,text)});
     }
-    const evt=await terminals.run({job:j,req,key,member,workspace,choice:remote,auth,effort,verify:h.verify,
+    const running=terminals.run({job:j,req,key,member,workspace,choice:remote,auth,effort,verify:h.verify,
       notice:text=>progress(j,h,text),
       started:pid=>{
         if(closed||active.get(j.id)!==h)return;
         if(pid)write(()=>db.prepare('UPDATE crew_jobs SET pid=? WHERE id=?').run(pid,j.id));
         progress(j,h,'终端已连接 · 等待角色回报，登录或授权请求请在私聊中查看。');
       }},h);
+    if(workspace)startBriefing(j);
+    const evt=await running;
     check(j,h);
     write(()=>{
       const cur=find(j.id);
@@ -768,6 +836,34 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     });
     h.watch=null;
   }
+  async function connection(req,j,member,workspace){
+    const key=j.scope,team=gt();
+    let verify;
+    const remote=peer?Peer.remoteChoice(req,key,member,team):null;
+    const auth=remote?null:await team.chatAuth(req,key,member);
+    if(remote){
+      verify=()=>{
+        const current=Peer.remoteChoice(req,key,member,team);
+        ensure(current.s===remote.s&&current.model===remote.model&&current.packet.policy===remote.packet.policy&&
+          current.packet.adapter===remote.packet.adapter&&stable(current.member)===stable(remote.member),
+          '角色、工具或远程连接已变更，请重新发送。');
+      };
+    }else{
+      verify=()=>{
+        ensure(auth.textOnly&&auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth),'模型或文本对话权限已变更。');
+      };
+    }
+    if(workspace){
+      const prior=verify;
+      verify=()=>{
+        prior();
+        const fresh=Work.forJob(req,j);
+        ensure(fresh&&fresh.identity===workspace.identity&&fresh.challenge===workspace.challenge,'工程或授权已变化，已停止执行。');
+      };
+      ensure(remote?!!workspace.work:!workspace.work,'当前角色与工程不在同一工作端。');
+    }
+    return {remote,auth,verify};
+  }
   async function execute(j,h){
     const privateDirs=[];
     try{
@@ -777,29 +873,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       const dispatch=coordination.info(key,j.id);
       if(dispatch?.kind==='dispatch')j.coordinationNote=dispatch.note;
       const workspace=Work.forJob(req,j);
-      const remote=peer?Peer.remoteChoice(req,key,j.member,team):null;
-      const auth=remote?null:await team.chatAuth(req,key,j.member);
-      if(remote){
-        h.verify=()=>{
-          const current=Peer.remoteChoice(req,key,j.member,team);
-          ensure(current.s===remote.s&&current.model===remote.model&&current.packet.policy===remote.packet.policy&&
-            current.packet.adapter===remote.packet.adapter&&stable(current.member)===stable(remote.member),
-            '角色、工具或远程连接已变更，请重新发送。');
-        };
-      }else{
-        h.verify=()=>{
-          ensure(auth.textOnly&&auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth),'模型或文本对话权限已变更。');
-        };
-      }
-      if(workspace){
-        const verify=h.verify;
-        h.verify=()=>{
-          verify();
-          const fresh=Work.forJob(req,j);
-          ensure(fresh&&fresh.identity===workspace.identity&&fresh.challenge===workspace.challenge,'工程或授权已变化，已停止执行。');
-        };
-        ensure(remote?!!workspace.work:!workspace.work,'当前角色与工程不在同一工作端。');
-      }
+      const {remote,auth,verify}=await connection(req,j,j.member,workspace);
+      h.verify=verify;
       check(j,h);
       const effort=Effort.snapshot(db,key,j.member,auth,remote);
       write(()=>{
@@ -978,6 +1053,13 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   }
   function advance(at){
     terminals.pulse(at);
+    for(const [key,round] of briefings){
+      if(projectFor(key)?.revision!==round.job.revision){briefings.delete(key);continue;}
+      for(const [id,item] of round.entries)if(!item.attempted){
+        if(terminals.current(key,id)?.workJob?.revision===round.job.revision)item.attempted=true;
+        else prepareMember(key,round,id,item);
+      }
+    }
     if(at-lastReport>=10000){
       lastReport=at;
       for(const p of db.prepare('SELECT * FROM crew_projects WHERE next_report<=? ORDER BY next_report LIMIT 16').all(at)){
@@ -1031,6 +1113,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   }
   function close(){
     closed=true;
+    briefings.clear();
     terminals.close();
     for(const h of active.values()){clearTimeout(h.timer);h.controller.abort();}
     active.clear();wake.clear();

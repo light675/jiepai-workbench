@@ -291,6 +291,7 @@ window.Crew=(()=>{
       el.innerHTML='<h2 id="crew-work-title">'+(w.enabled?'开始执行':'授权工程访问')+'</h2>'+
         '<div class="crew-work-target"><div>'+kind+' · '+esc(w.name||m.project.name)+'</div>'+
           (w.enabled||w.granted?'<button type="button" class="button" data-revoke>撤销授权</button>':'')+'</div>'+
+        '<p>开工会启动团队终端并读取各自职责，可能产生模型费用。团队将信任此目录并自动执行命令，可能修改或删除文件。</p>'+
         (w.enabled?'<p>总设计师收到指令后，团队可使用各自的 CLI 读写工程、执行命令和运行测试。普通讨论和分析仍为只读。</p>'+
           '<fieldset><legend>执行范围</legend><label><input type="radio" name="range" value="step" checked> 当前阶段</label>'+
           '<label><input type="radio" name="range" value="continuous"> 连续执行，自动进入下一阶段</label></fieldset>'+

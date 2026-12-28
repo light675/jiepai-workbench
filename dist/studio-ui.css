@@ -106,6 +106,11 @@ dialog.intake-dialog{width:min(520px,94vw);max-height:88vh;padding:22px;backgrou
 .studio-monitor [data-tone=wait],.studio-dot[data-tone=wait],.studio-monitor [data-tone=blocked],.studio-dot[data-tone=blocked]{--signal:var(--amber)}
 .studio-monitor [data-tone=error],.studio-dot[data-tone=error]{--signal:var(--rose)}
 .studio-status{font-size:12px;gap:5px;color:var(--signal,var(--muted))}
+.studio-presence{flex:none;display:grid;justify-items:end;gap:3px}
+.studio-presence [data-briefing],.ag-chat [data-briefing]{font-size:12px;color:var(--muted);white-space:nowrap}
+.studio-presence [data-briefing=read],.ag-chat [data-briefing=read]{color:var(--mint)}
+.studio-presence [data-briefing=failed],.ag-chat [data-briefing=failed]{color:var(--rose)}
+.studio-presence [data-briefing=waiting],.ag-chat [data-briefing=waiting]{color:var(--amber)}
 .studio-status i,.studio-metrics i,.studio-dot{width:7px;height:7px;border-radius:50%;background:var(--signal,var(--control-hover));flex:none}
 .studio-owner .ag-person{gap:8px;flex:1}
 .studio-owner .ag-avatar{flex:none;width:33px;height:33px;font-size:14px}

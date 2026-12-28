@@ -15,7 +15,8 @@ async function main(){
   const packet=JSON.parse(input.trim());
   if(!packet||typeof packet!=='object'||Array.isArray(packet))throw Error();
   if(!['context','list','read'].includes(packet.type)&&packet.id===undefined)packet.id=randomUUID();
-  const socket=net.createConnection(address);
+  const local=/^loopback:([0-9]{1,5})$/.exec(address);
+  const socket=net.createConnection(local?{host:'127.0.0.1',port:Number(local[1])}:address);
   socket.setEncoding('utf8');
   let output='';
   // Windows named pipes do not implement socket half-close.

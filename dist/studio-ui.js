@@ -54,6 +54,18 @@ const StudioUI=(()=>{
     if(!tty?.available||m.sample||m.expired||m.fromHosting||m.issue||!s?.id||s.member!==member)return '';
     return (s.state==='live'||s.state==='starting')&&typeof s.hint==='string'?s.hint.trim():'';
   }
+  // Only the worker can confirm a role read its instructions. Keep this
+  // independent from task progress and from the browser's WebSocket status.
+  const briefLabels={starting:'启动终端中',connected:'待读取职责',read:'已读取职责',
+    failed:'自检失败',waiting:'等待自检',closed:'终端已关闭'};
+  function briefing(m,member){
+    const b=m.crew?.terminal?.briefing?.[member];
+    if(!b||m.sample||m.expired||m.fromHosting||m.issue||typeof b.state!=='string'||!Object.hasOwn(briefLabels,b.state))return;
+    const label=briefLabels[b.state],reason=typeof b.reason==='string'?b.reason.trim():'';
+    const title='开工自检 · '+label+(reason&&reason!==label?' · '+reason:'');
+    const badge='<span data-briefing="'+b.state+'" title="'+esc(title)+'">'+label+'</span>';
+    return {state:b.state,badge,reason};
+  }
   const attr=id=>'data-id="'+esc(id)+'"';
   const stamp=x=>Number(x.finishedAt||x.updatedAt||x.startedAt||x.createdAt||x.at||0);
   function jobs(m){
@@ -177,15 +189,18 @@ const StudioUI=(()=>{
   function personCard(m,line){
     const {act,mini,avatar}=AgentViews;
     const {person:p,current:j,label,tone,live,hint}=line;
+    const check=briefing(m,p.id);
+    const prompt=hint||(!j&&!line.handoff&&check&&['failed','waiting'].includes(check.state)&&check.reason);
     const address=where(p,j)||(!m.sample?'未选择模型':'隔离样例');
     const parent=m.roster.find(x=>x.id===p.parent);
     return '<article class="ag-node studio-node" data-tone="'+tone+'" draggable="'+(m.custom&&p.id!==m.lead)+'" data-chosen="'+
       (m.panel==='member'&&m.member===p.id)+'" data-member="'+esc(p.id)+'">'+
       '<div class="studio-owner"><button type="button" class="ag-person" data-ag="member" '+attr(p.id)+' title="查看'+esc(p.name)+'的资料">'+
         avatar(p)+'<span><strong>'+esc(p.name)+'</strong><small>'+esc(role(p))+'</small></span></button>'+
-      '<span class="studio-status"><i></i>'+esc(label)+(!hint&&live>1?' ×'+live:'')+'</span></div>'+
-      (hint?'<button type="button" class="studio-job studio-prompt" data-ag="talk" '+attr(p.id)+' title="'+esc(hint)+
-        '"><span>'+esc(hint)+'</span></button>':j?formatRow(m,j):line.owned.some(historical)?
+      '<div class="studio-presence"><span class="studio-status"><i></i>'+esc(label)+(!hint&&live>1?' ×'+live:'')+'</span>'+
+      (check?.badge||'')+'</div></div>'+
+      (prompt?'<button type="button" class="studio-job studio-prompt" data-ag="talk" '+attr(p.id)+' title="'+esc(prompt)+
+        '"><span>'+esc(prompt)+'</span></button>':j?formatRow(m,j):line.owned.some(historical)?
         '<button type="button" class="studio-job studio-idle" data-ag="member" '+attr(p.id)+'>'+
         (line.handoff?esc(line.handoff)+' · 查看记录':'本轮暂无任务 · 查看历史')+'</button>':
         '<span class="studio-job studio-idle">'+esc(p.temporary?'项目临时成员':p.id===m.lead?'等待你的指令':parent?'向 '+parent.name+' 汇报':'暂无活动任务')+'</span>')+
@@ -277,5 +292,5 @@ const StudioUI=(()=>{
     for(const card of tree.querySelectorAll('[data-member]'))observer.observe(card);
     draw(tree);
   }
-  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor,handoffLabel,effortLabel,modelRecord,terminalHint});
+  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor,handoffLabel,effortLabel,modelRecord,terminalHint,briefing});
 })();

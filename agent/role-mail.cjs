@@ -223,6 +223,7 @@ function guide(node,windows,shortcuts=false){
     '## 节拍消息',
     '私聊直接显示当前终端。先运行以下命令读取角色职责、项目和当前任务，按最新用户指令工作。没有任务时待命，不要开始工程。',
     contextCommand,
+    '如果 context 带有 roleBriefing，先在本终端用一行说明你的姓名、角色和职责。只有角色文档、没有本轮任务时，发 ready 后待命。不要替别人报告完成。',
     '同伴通信请照下面列出会话的命令替换 JSON。Windows 使用 PowerShell。私聊默认直接在终端答复用户，不要为同一答复重复调用 send。',
     ...(shortcuts?['若快捷命令不可用，请将下面的 list 换成 context 或 ready。']:[]),
     run('{"type":"list"}'),
@@ -239,7 +240,7 @@ function guide(node,windows,shortcuts=false){
   ].join('\n');
   return {instructions,contextCommand,readyCommand};
 }
-async function openMailbox({dir,request,shortcuts=false}){
+async function openMailbox({dir,request,shortcuts=false,loopback=false}){
   dir=folder(dir);
   ensure(typeof request==='function');
   const windows=process.platform==='win32',nonce=randomBytes(32);
@@ -299,6 +300,10 @@ async function openMailbox({dir,request,shortcuts=false}){
       fd=fs.openSync(dir,fs.constants.O_DIRECTORY|fs.constants.O_RDONLY);
       endpoint='/proc/self/fd/'+fd+'/'+address;
     }
+    // A restricted Windows token can read the helper but cannot open a
+    // named pipe owned by the parent token. Bind an ephemeral IPv4 loopback
+    // port for that role only. The per-session capability is still required.
+    if(loopback)endpoint={host:'127.0.0.1',port:0,exclusive:true};
     write(helper,source);
     const node=process.execPath;
     if(shortcuts)for(const type of ['context','ready']){
@@ -313,11 +318,12 @@ async function openMailbox({dir,request,shortcuts=false}){
       server.listen(endpoint,()=>{server.removeListener('error',reject);resolve();});
     });
     server.on('error',close);
-    if(!windows)fs.chmodSync(endpoint,0o600);
+    if(!windows&&!loopback)fs.chmodSync(endpoint,0o600);
     server.unref();
+    const target=loopback?'loopback:'+server.address().port:address;
     return {
       command,...guide(node,windows,shortcuts),close,
-      env:{JIEPAI_MAIL_ADDR:address,JIEPAI_MAIL_NONCE:nonce.toString('hex'),JIEPAI_MAIL_NODE:node,JIEPAI_MAIL_HELPER:helper}
+      env:{JIEPAI_MAIL_ADDR:target,JIEPAI_MAIL_NONCE:nonce.toString('hex'),JIEPAI_MAIL_NODE:node,JIEPAI_MAIL_HELPER:helper}
     };
   }catch(e){close();throw e;}
 }

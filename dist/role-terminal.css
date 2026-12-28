@@ -15,6 +15,9 @@
 }
 .ag-chat .role-state{flex:1;gap:8px;font-size:12px;color:var(--muted)}
 .ag-chat .role-state span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-chat .role-bar:has([data-briefing]){flex-wrap:wrap;row-gap:3px}
+.ag-chat .role-state:has([data-briefing]){flex-basis:auto}
+.ag-chat .role-state [data-briefing]{border-left:1px solid var(--line);padding-left:8px}
 .ag-chat .role-state .role-place{flex:none}
 .ag-chat [data-role-status]::before{
  content:"";display:inline-block;border-radius:50%;background:var(--subtle);

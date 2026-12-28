@@ -103,24 +103,26 @@ async function interactive(t){
     sessions.push(request);
     let exit;
     const done=new Promise(r=>{exit=r;});
-    return {done,close:()=>exit(0),wake:()=>true,write:()=>true,resize:()=>true};
+    return {request,done,close:()=>exit(0),wake:()=>true,write:()=>true,resize:()=>true};
   };
   const fields=extra=>({...req,body:{...req.body,...extra}});
   const state=()=>crew.route({...req,method:'GET',url:new URL('http://localhost/crew?'+new URLSearchParams(req.body))},'/crew');
   const approved=await crew.route(fields({enabled:true,confirmed:true,challenge:state().work.challenge}),'/crew/work');
   let at=Date.now();
   const pulse=async()=>{crew.pulse(at+=400);await tick();await tick();};
-  const wake=async count=>{
-    for(let i=0;i<15&&sessions.length<count;i++)await pulse();
+  const wake=async (id,count=sessions.length)=>{
+    const session=()=>crew.terminals.current(c.key,id);
+    for(let i=0;i<15&&(!session()?.pending||sessions.length<count);i++)await pulse();
     assert.equal(sessions.length,count,JSON.stringify(state().jobs));
-    const call=sessions[count-1];call({type:'context'});return call;
+    assert.ok(session()?.pending);
+    const call=session().child.request;call({type:'context'});return call;
   };
   const start=async(taskId='a')=>{
     const count=sessions.length;
     const result=crew.route(fields({id:randomUUID(),channel:ids.director,text:'开始执行',impact:false,
       taskId,workChallenge:approved.work.challenge}),'/crew/messages');
     assert.equal(result.scheduled,1,result.notice);
-    return wake(count+1);
+    return wake(ids.director,count+Object.keys(ids).length);
   };
   return {...c,start,pulse,wake};
 }
@@ -154,7 +156,7 @@ test('交互验收 · 本轮任务纳入批量 report 后在下一轮 finish 重
 test('交互验收 · 成员不能代签或修改另一任务的完成状态',async t=>{
   const {start,ids,wake,task}=await interactive(t),lead=await start();
   lead({type:'dispatch',taskId:'a',to:ids.engineer,text:'复核指定任务'});
-  const worker=await wake(2);
+  const worker=await wake(ids.engineer);
   assert.throws(()=>worker({type:'report',text:'代签',accepted:['a','b']}));
   worker({type:'progress',taskId:'a',text:'本项检查记录'});
   assert.equal(task('a').progressLog.at(-1).note,'本项检查记录');

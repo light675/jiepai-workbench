@@ -231,6 +231,26 @@ function invoke(dir,mail,packet,custom={}){
     p.once('close',code=>resolve({code,out,err}));
   });
 }
+test('角色消息 · 本机回环信箱隔离角色，关闭后不再接收',async t=>{
+  let seen=0;
+  const dir=tmp(t),mail=await openMailbox({dir,loopback:true,request:()=>({seen:++seen})});
+  const port=Number(mail.env.JIEPAI_MAIL_ADDR.split(':')[1]);
+  try{
+    assert.ok(port>0);
+    const result=await invoke(dir,mail,{type:'context'});
+    assert.equal(result.code,0,result.err);
+    assert.equal(JSON.parse(result.out).seen,1);
+    const rejected=await invoke(dir,mail,{type:'context'},{env:{JIEPAI_MAIL_NONCE:'f'.repeat(64)}});
+    assert.notEqual(rejected.code,0);assert.equal(seen,1);
+    assert.ok(!(rejected.out+rejected.err).includes(mail.env.JIEPAI_MAIL_NONCE));
+  }finally{mail.close();}
+  const net=require('node:net');
+  await new Promise((resolve,reject)=>{
+    const socket=net.createConnection({host:'127.0.0.1',port});
+    socket.once('connect',()=>{socket.destroy();reject(Error('信箱仍在监听'));});
+    socket.once('error',resolve);
+  });
+});
 test('角色消息 · 独立终端运行实际 JSON 命令，含空格路径，身份隔离、无密钥回显、断线清理',async t=>{
   const {use,ids:{director,engineer},events}=fixture(t);
   const dir=tmp(t),project=tmp(t),a=path.join(dir,'角色 A'),b=path.join(dir,'角色 B');

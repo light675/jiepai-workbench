@@ -7,21 +7,37 @@ const {openMailbox}=require('./role-mail.cjs');
 const {spawnTerminal}=require('./role-pty.cjs');
 const {wrap}=require('./direct-sandbox.cjs');
 const wakeup='节拍有新的消息或任务。请再次读取节拍 context，处理最新指令并回报。';
-function argsFor(resource,model,work,prompt){
+// cwd comes from the checked project grant (or this process's empty mailbox
+// scratch directory). Never use a path supplied by a chat message or agent.
+function trustedFolder(cwd){
+  ensure(typeof cwd==='string'&&path.isAbsolute(cwd)&&!/^\\\\|[\x00-\x1f\x7f]/.test(cwd));
+  const real=fs.realpathSync.native(cwd);
+  ensure(path.relative(real,cwd)===''&&real!==path.parse(real).root&&fs.lstatSync(real).isDirectory());
+  return real;
+}
+function argsFor(resource,model,work,prompt,cwd){
   if(resource.channel==='codex'){
     // For discussion the workspace is a fresh, empty scratch directory. The
     // model needs to launch the mailbox helper there, never in the project.
     const opts=['--no-daemon','--model',model,'--sandbox','workspace-write',
-      '--ask-for-approval','on-request','--no-alt-screen',
+      '--ask-for-approval',work?'never':'on-request','--no-alt-screen',
       '-c','check_for_update_on_startup=false'];
     if(process.platform==='win32')opts.push('-c','windows.sandbox=unelevated');
     if(work&&(process.platform==='win32'||process.env.JIEPAI_CREW_NETWORK==='1'))opts.push('-c','sandbox_workspace_write.network_access=true');
     if(resource.effort&&resource.effort!=='default')opts.push('-c','model_reasoning_effort='+JSON.stringify(resource.effort));
+    if(cwd)opts.push('-c','projects={'+JSON.stringify(trustedFolder(cwd))+'={trust_level="trusted"}}');
     if(prompt)opts.push('--',prompt);
     return opts;
   }
   if(resource.channel==='agy'){
     const args=['--no-server','--sandbox','--model',model,'--mode',work?'auto':'plan'];
+    if(cwd){
+      const allow=work?['command(*)']:['command(jiepai-context)','command(jiepai-ready)'];
+      // Apply to this role process only, without sending keystrokes or
+      // approving unrelated tools in the user's normal CLI profile.
+      const settings={trustedWorkspaces:[trustedFolder(cwd)],permissions:{allow},toolPermission:'proceed-in-sandbox'};
+      args.push('--settings',JSON.stringify(settings));
+    }
     if(prompt)args.push('--prompt-interactive',prompt);
     return args;
   }
@@ -48,7 +64,9 @@ async function open(driver,base,options){
   }catch(e){temp.remove();throw e;}
 }
 async function launch({exe,actual,resource,workDir,dir,env,cols,rows,onData,request,initial,signal}){
-  const mail=await openMailbox({dir,request,shortcuts:resource.channel==='agy'||resource.channel==='opencode'&&!workDir});
+  const mail=await openMailbox({dir,request,
+    loopback:process.platform==='win32'&&resource.channel==='codex'&&!!workDir,
+    shortcuts:resource.channel==='agy'||resource.channel==='opencode'&&!workDir});
   try{
     signal?.throwIfAborted();
     const work=!!workDir, cwd=workDir||path.join(dir,'discussion');
@@ -74,7 +92,7 @@ async function launch({exe,actual,resource,workDir,dir,env,cols,rows,onData,requ
       delete env.OPENCODE_CONFIG_CONTENT;
     }
     const prompt=initial?mail.instructions:'';
-    const args=argsFor(resource,actual,work,prompt);
+    const args=argsFor(resource,actual,work,prompt,cwd);
     const spec=wrap({exe,args,cwd,env,dir,discussion:!work});
     let child,tail='',injection=false;
     const output=data=>{
