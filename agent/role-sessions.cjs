@@ -10,7 +10,8 @@ const {hash}=require('./database.cjs');
 const {stripVTControlCharacters}=require('node:util');
 // These hints only change the status line. Never answer a CLI dialog.
 function promptHint(text){
-  if(/Do you trust the contents of this project|Yes, I trust this folder|do you trust (?:the files in )?this (?:directory|folder)|是否信任此(?:目录|文件夹)/i.test(text))return 'CLI 正在询问是否信任目录，请在角色私聊里核对。';
+  text=text.replace(/\s+/g,' ');
+  if(/Do you trust the contents of this project|Yes, I trust this folder|do you trust (?:the files in )?this (?:directory|folder)|是否信任此(?:目录|文件夹)|Your trust decision will be saved|1\.\s*Trust and continue/i.test(text))return 'CLI 正在询问是否信任目录，请在角色私聊里核对。';
   if(/Permission required|Yes, run command|needs you · Antigravity|Allow once\s+Always allow|Would you like to run the following command/i.test(text))return 'CLI 正在请求授权，请在角色私聊里核对具体操作。';
   if(/sign in to (?:chatgpt|antigravity)|please (?:log|sign) in to continue|登录后继续/i.test(text))return 'CLI 提示登录，请在角色私聊里查看。';
   return '';
@@ -24,7 +25,7 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
     const list={};
     for(const r of sessions.values())if(r.key===key){
       const {id,member,state,work,reason,model,cols,rows}=r;
-      list[member]={id,member,state,work,reason,model,cols,rows};
+      list[member]={id,member,state,work,reason,model,cols,rows,hint:running(r)&&r.hint||''};
     }
     const capable=remote?[...store.network.clients.values()].some(s=>s.crewTerminal):local?.driver?.terminal;
     return {available:!!(enabled&&capable),busy:Object.values(list).some(x=>x.state==='starting'),sessions:list};
@@ -58,12 +59,20 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
       try{validate(r);}catch{end(r,'工作区、角色或授权发生变化，终端已关闭。',true);}
     }
   }
+  function setHint(r,hint){
+    if((r.hint||'')===hint)return;
+    r.hint=hint;
+    if(hint)r.pending?.notice?.(hint);
+    changed(r.key,r.member,r.state);
+  }
   function output(r,data){
     if(!running(r))return;
-    const clean=stripVTControlCharacters(data.subarray(-4096).toString('utf8'));
-    const hint=promptHint((r.tail||'')+clean);
-    r.tail=clean.slice(-100);
-    if(hint&&!r.hint){r.hint=hint;r.pending?.notice?.(hint);}
+    // ConPTY may split an escape sequence or a multibyte character across
+    // frames. Keep a small overlap, never pass screen text to the public view.
+    const bytes=r.tail?Buffer.concat([r.tail,data]):data;
+    const hint=promptHint(stripVTControlCharacters(bytes.toString('utf8')));
+    r.tail=Buffer.from(bytes.subarray(-384));
+    if(hint)setHint(r,hint);
     if(!r.hint)r.pending?.activity?.();
     // A bounded reattach window is not a limit on the lifetime of a role.
     // Drain every byte even when no UI is connected or the network is slow.
@@ -98,8 +107,12 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
         object(m,['type','cols','rows']);const [cols,rows]=Wire.size(m);
         if(cols!==r.cols||rows!==r.rows){r.child.resize(cols,rows);r.cols=cols;r.rows=rows;}
       }else{
-        object(m,['type','data']);ensure(m.type==='input');ensure(r.child.write(Wire.bytes(m.data)));
-        if(r.hint){r.hint='';r.tail='';r.pending?.notice?.('已收到终端输入，等待角色继续。');}
+        object(m,['type','data']);ensure(m.type==='input');
+        const input=Wire.bytes(m.data);ensure(r.child.write(input));
+        // Cursor keys and terminal device responses never answer a dialog.
+        if(r.hint&&(input.includes(13)||input.includes(10))){
+          r.tail=null;setHint(r,'');r.pending?.notice?.('已收到终端输入，等待角色继续。');
+        }
       }
     }};
   }
@@ -108,8 +121,11 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
     if(packet.type==='context'){
       object(packet,['type']);
       const result=context(r);r.lastRead=Date.now();
-      r.hint='';r.tail='';
-      if(r.pending)r.pending.seen=true;
+      r.tail=null;setHint(r,'');
+      if(r.pending&&!r.pending.seen){
+        r.pending.seen=true;
+        r.pending.notice?.('角色已读取本轮任务，等待回报。');
+      }
       return {...result,roundId:r.pending?.job.id};
     }
     // A late ready from initialization must never finish a newly queued job.

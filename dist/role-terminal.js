@@ -45,7 +45,7 @@ window.RoleTerminal=(()=>{
       return {button,panel:reason?'<div role="status" class="role-exit">'+esc(reason)+'</div>':''};
     }
     const visible=!v.history,id=' data-id="'+esc(s.id)+'"',attr=' type="button" class="ag-btn ag-quiet"'+id;
-    const name=s.work?'工程目录':'讨论目录';
+    const name=s.work?'工程目录':'讨论目录',hint=StudioUI.terminalHint(m,person.id);
     const panel='<div class="role-bar" data-role-session="'+esc(s.id)+'">'+
       '<div class="role-switch" role="group" aria-label="私聊视图">'+
       '<button'+attr+' data-ag="tty-show" aria-pressed="'+visible+'">终端</button>'+
@@ -54,7 +54,8 @@ window.RoleTerminal=(()=>{
       '<span data-role-status role="status">连接中</span></div>'+
       '<button'+attr+' data-ag="tty-reconnect" hidden>重连</button>'+
       '<button'+attr+' data-ag="tty-close" aria-haspopup="dialog">结束终端</button></div>'+
-      (v.note?'<div role="status" class="role-exit">'+esc(v.note)+'</div>':'')+
+      (hint?'<div role="status" class="role-attention">'+esc(hint)+'</div>':
+        v.note?'<div role="status" class="role-exit">'+esc(v.note)+'</div>':'')+
       '<section class="role-screen" aria-label="'+esc(person.name)+' 的交互终端"'+(visible?'':' hidden')+'>'+
       '<div data-role-shell="'+esc(s.id)+'"></div></section>';
     return {visible,panel,note:visible?'终端连接不代表已登录。请自行核对登录、工程信任和权限提示。切换会话不会退出。':''};
@@ -156,6 +157,7 @@ window.RoleTerminal=(()=>{
     const t=current;
     if(t.host.parentNode!==shell)shell.appendChild(t.host);
     if(s.state==='live')t.state='live';
+    t.hint=StudioUI.terminalHint(m,person.id);
     t.status=status;
     t.paint();
     if(fresh)t.connect();
@@ -176,8 +178,9 @@ window.RoleTerminal=(()=>{
     const connected=()=>valid()&&t.state==='live'&&t.attached&&t.socket?.readyState===WebSocket.OPEN;
     t.paint=()=>{
       term.options.disableStdin=!connected();
-      const text=t.attached&&t.tone==='live'?(t.state==='starting'?'正在启动':'已连接'):t.message;
-      t.status.textContent=text;t.status.title=text;t.status.dataset.tone=t.tone;
+      const live=t.attached&&t.tone==='live',prompt=live&&t.hint;
+      const text=prompt?'待你核对':live?(t.state==='starting'?'正在启动':'已连接'):t.message;
+      t.status.textContent=text;t.status.title=prompt||text;t.status.dataset.tone=prompt?'wait':t.tone;
       t.status.closest('.role-bar').querySelector('[data-ag=tty-reconnect]').hidden=t.tone!=='error';
     };
     function show(msg,tone){

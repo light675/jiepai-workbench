@@ -165,6 +165,48 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   await waitFor(()=>inputs.at(-1)==='\x1b[?1;2c');
   assert.equal(inputs.pop(),'\x1b[?1;2c');
   const id=session[lead].id;
+  // A connected PTY can be blocked by a prompt even without a queued job.
+  // A later progress check must not mask it or mark another worker as waiting.
+  const [worker,idle]=await p.locator('.ag-peers .ag-person[data-ag=talk]').evaluateAll(
+    (els,lead)=>els.map(el=>el.dataset.id).filter(id=>id!==lead),lead);
+  assert.ok(worker&&idle);
+  current.jobs=[lead,worker].map(member=>({id:randomUUID(),member,state:'running',startedAt:Date.now(),
+    direct:true,reason:'总设计师已检查 · 继续执行',taskId:'b',channel:'team',model:'fixture'}));
+  session[lead].state='live';
+  session[idle]={...session[lead],id:randomUUID(),member:idle,hint:'CLI 提示登录，请在角色私聊里查看。'};
+  session[lead].hint='CLI 正在询问是否信任目录，请在角色私聊里核对。';
+  await refresh(p);
+  await p.locator('.role-attention').filter({hasText:'是否信任目录'}).waitFor();
+  assert.equal(await p.locator('[data-role-status]').innerText(),'待你核对');
+  assert.equal(streams.length,4);
+  assert.equal(inputs.join(''),'hello中文\r\x03ok');
+  await click(p,'layout','org');
+  const card=who=>p.locator('.studio-node[data-member="'+who+'"]');
+  const count=tone=>p.locator('.studio-metrics [data-tone='+tone+'] b').innerText();
+  assert.equal(await card(lead).getAttribute('data-tone'),'wait');
+  assert.equal(await card(worker).getAttribute('data-tone'),'busy');
+  assert.equal(await count('busy'),'1');
+  assert.equal(await count('wait'),'2');
+  assert.doesNotMatch(await card(lead).innerText(),/继续执行/);
+  assert.match(await card(idle).innerText(),/提示登录/);
+  session[idle].state='closed';
+  session[lead].hint='CLI 正在请求授权，请在角色私聊里核对具体操作。';
+  await refresh(p);
+  await card(lead).locator('button.studio-prompt').filter({hasText:'请求授权'}).waitFor();
+  assert.equal(await count('wait'),'1');
+  await card(lead).locator('button.studio-prompt').click();
+  await shell.filter({hasText:'角色终端'}).waitFor();
+  assert.equal(await shell.getAttribute('data-role-shell'),id);
+  assert.match(await p.locator('.role-attention').innerText(),/请求授权/);
+  assert.equal(inputs.join(''),'hello中文\r\x03ok');
+  session[lead].hint='';
+  await refresh(p);await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
+  assert.equal(await p.locator('.role-attention').count(),0);
+  await click(p,'layout','org');
+  assert.equal(await count('busy'),'2');
+  assert.equal(await count('wait'),'0');
+  await click(p,'layout','chat');
+  await shell.filter({hasText:'角色终端'}).waitFor();
   await close.click();
   await p.locator('.role-confirm [data-keep]').click();
   assert.equal(requests.length,1);
@@ -196,7 +238,7 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
   const script=[
     'if(!process.stdin.isTTY||!process.stdout.isTTY)process.exit(33);',
     "process.stdin.setRawMode(true);process.stdin.setEncoding('utf8');",
-    "console.log('PTY online');let input='',index=0;",
+    "console.log('PTY online');console.log('Do you trust the contents of this project?');let input='',index=0;",
     "process.stdin.on('data',s=>{input+=s;let i;",
     "while((i=input.indexOf('\\r'))>=0){console.log('REPLY '+(++index)+' '+input.slice(0,i));input=input.slice(i+1);}});"
   ].join('');
@@ -246,10 +288,13 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
   await p.locator('#ag-compose [type=submit]').click();
   const shell=p.locator('[data-role-shell]');
   await shell.filter({hasText:'PTY online'}).waitFor({timeout:10000});
-  await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
+  await p.locator('[data-role-status]').filter({hasText:'待你核对'}).waitFor();
+  assert.match(await p.locator('.role-attention').innerText(),/信任目录/);
+  assert.doesNotMatch(await shell.innerText(),/REPLY/);
   assert.equal(children.length,1);
   const {request,proc}=children[0];
   assert.equal((await request({type:'context'})).question.text,'仅讨论设计');
+  await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
   await request({type:'ready',id:randomUUID()});
   const enter=async(text,number)=>{
     await shell.locator('textarea.xterm-helper-textarea').focus();

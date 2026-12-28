@@ -187,12 +187,13 @@ window.Crew=(()=>{
       const receipt=notices.get(message.id);
       const note=receipt?'<small class="crew-receipt" data-queued="'+receipt.queued+'">'+esc(receipt.note)+'</small>':'';
       return note+(jobs.get(message.id)||[]).map(j=>{
-        const label=((j.coordination||j.directive==='failure-review')&&StudioUI.labelFor(j)[0])||
+        const prompt=j.state==='running'&&StudioUI.terminalHint(m,j.member);
+        const label=prompt?'待你核对':((j.coordination||j.directive==='failure-review')&&StudioUI.labelFor(j)[0])||
           (j.direct&&({running:'CLI 执行中',failed:'执行失败',interrupted:'执行中断',done:'本轮结束'})[j.state])||
           {queued:'排队中',waiting:'等待工作端',running:'回复中',stopping:'停止中',paused:'已暂停',
           stopped:'已停止',failed:'回复失败',interrupted:'回复中断',done:'已回复'}[j.state]||'状态未知';
         const name=m.roster.find(x=>x.id===j.member)?.name||'已归档成员';
-        const reason=j.reason&&j.reason!==label?' · '+j.reason:'';
+        const reason=prompt?' · '+prompt:j.reason&&j.reason!==label?' · '+j.reason:'';
         const past=StudioUI.historical(j);
         const caution=!past&&j.direct&&['failed','interrupted'].includes(j.state)?' · 未自动重试，请先核对工程改动。':'';
         const status=[past?'历史':'',label,StudioUI.handoffLabel(m,j)].filter(Boolean).join(' · ');
@@ -243,7 +244,7 @@ window.Crew=(()=>{
     const resume=id?'<button type="button" class="ag-btn" data-ag="resume-work" data-id="'+esc(id)+
       '" title="总设计师先核对已有工程改动，再继续调度，不重复执行旧请求。"'+
       (pending?' disabled':'')+'>'+(pending?'提交中…':'继续调度')+'</button>':'';
-    const label=m.issue?'连接中断':(w.enabled&&StudioUI.review(m,!!state))||
+    const label=m.issue?'连接中断':StudioUI.terminalHint(m,m.lead)?'待你核对':(w.enabled&&StudioUI.review(m,!!state))||
       {running:'CLI 执行中',stopping:'停止中',waiting:'等待工作端',queued:'开工排队中',paused:'已暂停'}[state]||
       (w.enabled?'工程已授权':w.granted?'授权已失效':w.available?'未授权写入':'工程不可用');
     return '<span class="crew-work"><small>'+esc(label)+'</small>'+resume+

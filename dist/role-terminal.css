@@ -21,6 +21,12 @@
  width:6px;height:6px;margin:0 5px 2px 0
 }
 .ag-chat [data-role-status][data-tone=live]::before{background:var(--mint)}
+.ag-chat [data-role-status][data-tone=wait]::before{background:var(--amber)}
+.role-attention{
+ flex:none;padding:6px 18px;font-size:13px;line-height:1.5;color:var(--text);
+ background:color-mix(in srgb,var(--amber) 10%,var(--panel));border-left:3px solid var(--amber)
+}
+.studio-node .studio-job.studio-prompt>span{white-space:normal;line-height:1.45;text-align:left}
 .ag-chat [data-role-status][data-tone=error]{color:var(--amber)}
 .ag-chat [data-role-status][data-tone=error]::before{background:currentColor}
 .ag-chat .role-bar [data-ag=tty-close]:hover{color:var(--rose)}

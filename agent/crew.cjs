@@ -574,8 +574,13 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
   }
   // Never use transition() to refresh a running reason. It resets started.
+  function pendingHint(j){
+    const r=terminals.current(j.scope,j.member);
+    return r?.pending?.job.id===j.id&&r.hint;
+  }
   function progress(j,h,reason){
     if(closed||active.get(j.id)!==h||h.controller.signal.aborted)return;
+    reason=pendingHint(j)||reason;
     write(()=>{
       if(db.prepare("UPDATE crew_jobs SET reason=? WHERE id=? AND state='running' AND reason<>?").run(reason,j.id,reason).changes)
         touch(j.scope,j.id,'running');
@@ -988,7 +993,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       if(h.controller.signal.aborted)continue;
       try{
         check(j,h);
-        h.watch?.pulse(at).catch(()=>{});
+        if(!pendingHint(j))h.watch?.pulse(at).catch(()=>{});
       }catch(e){write(()=>stopJob(j,h.target||'failed',readable(e)));}
     }
     if(active.size>=8)return;

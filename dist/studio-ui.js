@@ -47,6 +47,13 @@ const StudioUI=(()=>{
     return latest?.coordination||latest?.directive==='failure-review'?labelFor(latest)[0]:'';
   }
   const rank={running:0,stopping:1,pausing:1,paused:2,queued:3,waiting:4};
+  // A connected PTY can still be waiting for a person, including when
+  // opened manually without a job. Never infer a prompt from past reasons.
+  function terminalHint(m,member){
+    const tty=m.crew?.terminal,s=tty?.sessions?.[member];
+    if(!tty?.available||m.sample||m.expired||m.fromHosting||m.issue||!s?.id||s.member!==member)return '';
+    return (s.state==='live'||s.state==='starting')&&typeof s.hint==='string'?s.hint.trim():'';
+  }
   const attr=id=>'data-id="'+esc(id)+'"';
   const stamp=x=>Number(x.finishedAt||x.updatedAt||x.startedAt||x.createdAt||x.at||0);
   function jobs(m){
@@ -66,8 +73,9 @@ const StudioUI=(()=>{
     const current=handoff?null:last,memberMode=m.crew?.members?.[person.id];
     const live=owned.filter(j=>active.has(j.state)).length;
     const status=m.issue?'offline':!live&&memberMode&&memberMode!=='open'?memberMode:!current?'idle':'';
-    const [label,tone]=status?(states[status]||states.offline):labelFor(current);
-    return {person,current,owned,live,label,tone,handoff};
+    const hint=terminalHint(m,person.id);
+    const [label,tone]=hint?['待你核对','wait']:status?(states[status]||states.offline):labelFor(current);
+    return {person,current,owned,live,label,tone,handoff,hint};
   }
   function team(m){
     const rows=jobs(m);
@@ -139,15 +147,16 @@ const StudioUI=(()=>{
     if(!entries.length)return '';
     const rows=entries.slice(0,member?6:120).map(j=>{
       const name=m.roster.find(r=>r.id===j.member)?.name||'已归档成员';
-      const label=labelFor(j)[0];
+      const hint=j.state==='running'&&terminalHint(m,j.member);
+      const label=hint?'待你核对':labelFor(j)[0];
       const time=Number(j.endedAt||j.startedAt||j.at);
       const at=time?new Date(time).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
-      const text=summary(m,j)?.replace(marked,'')||label;
+      const text=hint||summary(m,j)?.replace(marked,'')||label;
       const status=[historical(j)?'历史':'',label,handoffLabel(m,j)].filter(Boolean).join(' · ');
       const canOpenTask=j.taskId&&m.tasks.has(j.taskId);
-      const action=canOpenTask?'task':j.channel?'talk':'';
+      const action=hint?'talk':canOpenTask?'task':j.channel?'talk':'';
       const body='<small>'+esc([at,member?'':name,status].filter(Boolean).join(' · '))+modelRecord(j)+'</small><span>'+esc(text)+'</span>';
-      return action?'<button type="button" class="studio-event" data-ag="'+action+'" '+attr(canOpenTask?j.taskId:j.channel)+'>'+body+'</button>':
+      return action?'<button type="button" class="studio-event" data-ag="'+action+'" '+attr(hint?j.member:canOpenTask?j.taskId:j.channel)+'>'+body+'</button>':
         '<div class="studio-event">'+body+'</div>';
     }).join('');
     return !member&&m.records?.length?'<details class="studio-events"><summary>近期角色记录</summary>'+rows+'</details>':
@@ -167,15 +176,16 @@ const StudioUI=(()=>{
   }
   function personCard(m,line){
     const {act,mini,avatar}=AgentViews;
-    const {person:p,current:j,label,tone,live}=line;
+    const {person:p,current:j,label,tone,live,hint}=line;
     const address=where(p,j)||(!m.sample?'未选择模型':'隔离样例');
     const parent=m.roster.find(x=>x.id===p.parent);
     return '<article class="ag-node studio-node" data-tone="'+tone+'" draggable="'+(m.custom&&p.id!==m.lead)+'" data-chosen="'+
       (m.panel==='member'&&m.member===p.id)+'" data-member="'+esc(p.id)+'">'+
       '<div class="studio-owner"><button type="button" class="ag-person" data-ag="member" '+attr(p.id)+' title="查看'+esc(p.name)+'的资料">'+
         avatar(p)+'<span><strong>'+esc(p.name)+'</strong><small>'+esc(role(p))+'</small></span></button>'+
-        '<span class="studio-status"><i></i>'+esc(label)+(live>1?' ×'+live:'')+'</span></div>'+
-      (j?formatRow(m,j):line.owned.some(historical)?
+      '<span class="studio-status"><i></i>'+esc(label)+(!hint&&live>1?' ×'+live:'')+'</span></div>'+
+      (hint?'<button type="button" class="studio-job studio-prompt" data-ag="talk" '+attr(p.id)+' title="'+esc(hint)+
+        '"><span>'+esc(hint)+'</span></button>':j?formatRow(m,j):line.owned.some(historical)?
         '<button type="button" class="studio-job studio-idle" data-ag="member" '+attr(p.id)+'>'+
         (line.handoff?esc(line.handoff)+' · 查看记录':'本轮暂无任务 · 查看历史')+'</button>':
         '<span class="studio-job studio-idle">'+esc(p.temporary?'项目临时成员':p.id===m.lead?'等待你的指令':parent?'向 '+parent.name+' 汇报':'暂无活动任务')+'</span>')+
@@ -267,5 +277,5 @@ const StudioUI=(()=>{
     for(const card of tree.querySelectorAll('[data-member]'))observer.observe(card);
     draw(tree);
   }
-  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor,handoffLabel,effortLabel,modelRecord});
+  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor,handoffLabel,effortLabel,modelRecord,terminalHint});
 })();

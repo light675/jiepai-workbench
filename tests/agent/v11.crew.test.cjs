@@ -363,6 +363,39 @@ test('角色终端 · 先讨论再开工，保留同一个工作终端，真实�
   assert.equal(handles[1].ended,true);
   assert.throws(()=>lead({type:'context'}));
 });
+test('角色终端 · Git 目录信任提示跨帧到达，巡查和方向键不冲掉待核对状态，读取任务后才报进展',async t=>{
+  const c=setup(t,()=>assert.fail('等待本人核对时不调用巡查模型'));
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const typed=[];let opts;
+  c.local.driver.terminal=async opt=>{
+    opts=opt;
+    let exit;const done=new Promise(resolve=>{exit=resolve;});
+    return {done,close:()=>exit(0),wake:()=>true,write:b=>{typed.push(b.toString());return true;},resize:()=>true};
+  };
+  c.send('持续调度',{workChallenge:(await set(true)).work.challenge});await c.pump();
+  const session=()=>c.list().terminal.sessions[c.ids.director];
+  const state=()=>c.list().jobs[0];
+  const started=state().started;
+  opts.onData(Buffer.from('private-path › 1. Tru\x1b['));
+  opts.onData(Buffer.from('0mst and    con'));
+  opts.onData(Buffer.from('tinue\r\n2. Back'));
+  assert.match(session().hint,/信任/);
+  assert.doesNotMatch(JSON.stringify(session()),/private-path/);
+  const ws={readyState:1,bufferedAmount:0,send(){},once(){}};
+  const view=c.store.crew.terminals.attach(ws,c.key,session().id,0);
+  const input=s=>view.command({type:'input',data:Buffer.from(s).toString('base64')});
+  input('\x1b[A');input('\x1b[1;1R');
+  await c.pump(601000);
+  assert.equal(state().started,started);assert.equal(state().reason,session().hint);
+  assert.match(session().hint,/信任/);assert.deepEqual(typed,['\x1b[A','\x1b[1;1R']);
+  assert.equal(c.history.length,0);
+  input('\r');assert.equal(session().hint,'');assert.match(state().reason,/收到终端输入/);
+  opts.onData(Buffer.from('Your trust decision will be saved.'));
+  assert.match(session().hint,/信任/);
+  opts.request({type:'context'});assert.equal(session().hint,'');
+  assert.match(state().reason,/已读取本轮任务/);
+  assert.equal(state().started,started);
+});
 test('角色终端 · 仅确认已退出才接续，成员阻塞回到同一总设计师，提示授权不会按键',async t=>{
   const c=setup(t,()=>assert.fail('不回落到旧协议'));
   const {set,root}=workControl(c);t.after(()=>clean(root));
