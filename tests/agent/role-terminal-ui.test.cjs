@@ -281,8 +281,13 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   assert.match(await p.locator('.role-attention').innerText(),/请求授权/);
   assert.equal(inputs.join(''),'hello中文\r\x03ok');
   session[lead].hint='';
+  checks[lead]={state:'sent',reason:'已提供角色说明，等待终端回报'};
+  await refresh(p);
+  await p.locator('.role-state [data-briefing=sent]').waitFor();
+  assert.equal(await p.locator('.role-state [data-briefing]').innerText(),'等待回执');
   checks[lead]={state:'read',reason:'已获取角色说明'};
   await refresh(p);await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
+  await p.locator('.role-state [data-briefing=read]').waitFor();
   assert.equal(await p.locator('.role-state [data-briefing]').innerText(),'已读取职责');
   assert.equal(await p.locator('.role-attention').count(),0);
   await click(p,'layout','org');

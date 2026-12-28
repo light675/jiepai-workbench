@@ -679,8 +679,6 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       data.roleBriefing={name:person.name,role:person.role||require('../dist/agent-roster.js').roles[person.kind]?.[0]||person.kind,
         message:'开工点名。请读取自己的 roleMd，在终端用一行说明姓名、角色与职责。'+
           (j?'随后处理下方本轮任务。':'尚未给你派工。发送 ready 后留在终端待命，勿自行开始任务或发送群消息。')};
-      r.roleRevision=r.workJob.revision;
-      write(()=>touch(key,member,'live'));
     }
     if(!j)return data;
     check(j,active.get(j.id));
@@ -756,7 +754,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         return [id,{state:item.state,reason:item.reason}];
       if(r.state==='failed'||r.state==='closed')return [id,{state:r.state,reason:r.reason}];
       if(r.state==='starting')return [id,{state:'starting',reason:'正在启动角色终端'}];
-      return [id,r.roleRevision===round.job.revision?{state:'read',reason:'角色终端已读取本次开工的职责文档'}:
+      return [id,r.roleRevision===round.job.revision?{state:'read',reason:'角色终端已获取职责文档并回报'}:
+        r.briefingSent===round.job.revision?{state:'sent',reason:r.hint||'已提供角色说明，等待终端回报'}:
         {state:'connected',reason:r.hint||'终端已连接，等待读取职责'}];
     }));
   }

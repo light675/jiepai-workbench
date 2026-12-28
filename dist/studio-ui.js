@@ -56,7 +56,7 @@ const StudioUI=(()=>{
   }
   // Only the worker can confirm a role read its instructions. Keep this
   // independent from task progress and from the browser's WebSocket status.
-  const briefLabels={starting:'启动终端中',connected:'待读取职责',read:'已读取职责',
+  const briefLabels={starting:'启动终端中',connected:'待读取职责',sent:'等待回执',read:'已读取职责',
     failed:'自检失败',waiting:'等待自检',closed:'终端已关闭'};
   function briefing(m,member){
     const b=m.crew?.terminal?.briefing?.[member];

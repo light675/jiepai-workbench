@@ -432,7 +432,7 @@ test('角色终端 · 仅确认已退出才接续，成员阻塞回到同一总�
 });
 // Use the normal project, grants, scheduler, role files and mailbox. Only the
 // model provider and PTYs are fixtures, with a different resource for each role.
-function teamStartup(t){
+function teamStartup(t,studio=Studio){
   const unavailable=new Set(),failed=new Set(),started=[];
   const model=m=>'test/'+m.kind;
   const globalTeam={...GT,
@@ -445,7 +445,7 @@ function teamStartup(t){
         resource:{channel:'opencode',model:model(m),roleSelected:true,timeoutSec:30}};
     },
     recheckChat:(_req,_key,auth)=>!unavailable.has(auth.m.id)&&auth.resource.model===model(auth.m)};
-  const c=setup(t,()=>({summary:'未授权的候选方案'}),{globalTeam});
+  const c=setup(t,()=>({summary:'未授权的候选方案'}),{globalTeam,studio});
   const {set,root}=workControl(c);t.after(()=>clean(root));
   const members=Teams.roster(c.db,c.key).team.config.members;
   c.local.driver.terminal=async opt=>{
@@ -495,6 +495,31 @@ test('开工集合 · 创建、候选方案、仅授权和普通私聊都不预�
     assert.equal(c.started.length,before+1);
   }
 });
+test('开工集合 · 上下文异常、回包丢失、无效回报不会误报职责已读，重取仍有点名',async t=>{
+  let fail=false;
+  const c=teamStartup(t,{...Studio,context(...args){
+    if(fail)throw Error('上下文不可用');
+    return Studio.context(...args);
+  }});
+  const id=c.ids.director;
+  c.send('开始执行',{workChallenge:(await c.set(true)).work.challenge});
+  await c.until(({terminal})=>terminal.sessions[id]?.state==='live');
+  const call=c.current(id).opt.request;
+  const status=()=>c.list().terminal.briefing[id].state;
+  fail=true;
+  assert.throws(()=>call({type:'context'}),/上下文不可用/);
+  fail=false;
+  assert.equal(status(),'connected');
+  const first=call({type:'context'});
+  assert.ok(first.roleBriefing);
+  assert.equal(status(),'sent');
+  assert.throws(()=>call({type:'dispatch',to:'',text:''}));
+  assert.equal(status(),'sent');
+  assert.deepEqual(call({type:'context'}).roleBriefing,first.roleBriefing);
+  call({type:'report',text:'已读取开工职责'});
+  assert.equal(status(),'read');
+  assert.equal(call({type:'context'}).roleBriefing,undefined);
+});
 for(const command of ['开始执行','自动下一阶段'])test('开工集合 · '+command+' 后全员分别读取职责，真实派工复用原终端',async t=>{
   const c=teamStartup(t);
   const args={id:randomUUID(),workChallenge:(await c.set(true)).work.challenge};
@@ -526,8 +551,9 @@ for(const command of ['开始执行','自动下一阶段'])test('开工集合 ·
     assert.ok(ctx.roleMd.length);
     assert.equal(ctx.question,undefined);
     assert.equal(ctx.roundId,undefined);
-    assert.equal(c.list().terminal.briefing[id].state,'read');
+    assert.equal(c.list().terminal.briefing[id].state,'sent');
     opt.request({type:'ready'});
+    assert.equal(c.list().terminal.briefing[id].state,'read');
   }
   await c.pump();
   const jobs=c.list().jobs;
@@ -568,6 +594,8 @@ test('开工集合 · 一个成员启动失败不影响其他角色，未配置�
   assert.equal(c.current(auditor),undefined);
   assert.equal(c.current(researcher),undefined);
   assert.equal(c.current(engineer).opt.request({type:'context'}).memberId,engineer);
+  assert.equal(c.list().terminal.briefing[engineer].state,'sent');
+  c.current(engineer).opt.request({type:'ready'});
   assert.equal(c.list().terminal.briefing[engineer].state,'read');
   assert.deepEqual(c.list().jobs.map(j=>[j.member,j.state]),[[director,'running']]);
 });

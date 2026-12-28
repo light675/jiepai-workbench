@@ -121,6 +121,12 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
     if(packet.type==='context'){
       object(packet,['type']);
       const result=context(r);r.lastRead=Date.now();
+      // Keep returning the briefing until this session actually replies.
+      // A failed context build or a lost reply is not an acknowledgement.
+      if(result.roleBriefing&&r.workJob&&r.briefingSent!==r.workJob.revision){
+        r.briefingSent=r.workJob.revision;
+        changed(r.key,r.member,r.state);
+      }
       r.tail=null;setHint(r,'');
       if(r.pending&&!r.pending.seen){
         r.pending.seen=true;
@@ -132,7 +138,7 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
     if(r.pending&&['ready','finish','blocked','dispatch','task','progress','report','knowledge','release','hire','windows-test'].includes(packet.type)){
       ensure(r.pending.seen,'请先读取本轮 context，按最新任务回报。');
     }
-    return Mail.exchange({req:r.req,key:r.key,member:r.member,packet,active:!!r.pending?.work,roundId:r.pending?.job.id,
+    const response=Mail.exchange({req:r.req,key:r.key,member:r.member,packet,active:!!r.pending?.work,roundId:r.pending?.job.id,
       onEvent:e=>{
         const result=onEvent(r,e);
         const current=r.pending;
@@ -144,6 +150,12 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
         }
         return result;
       }});
+    if(r.briefingSent!==undefined&&r.briefingSent===r.workJob?.revision&&r.roleRevision!==r.briefingSent&&
+       response?.duplicate===false&&packet.type!=='list'&&packet.type!=='read'){
+      r.roleRevision=r.briefingSent;
+      changed(r.key,r.member,r.state);
+    }
+    return response;
   }
   function open({req,key,member,workspace,choice,auth,effort,verify,cols=100,rows=28,initial=false,job}){
     ensure(enabled&&!closed);
