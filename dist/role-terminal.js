@@ -31,6 +31,12 @@ window.RoleTerminal=(()=>{
     return !m.issue&&!m.loadingTeam&&m.crew.mode==='open'&&m.control==='open'&&
       m.crew.readiness?.[m.channel]?.ready!==false;
   }
+  // Explicit task handoffs and quotes are message drafts. Never inject
+  // their text into a connected terminal or hide it behind the terminal.
+  function revealDraft(m){
+    const data=info(m);
+    if(data?.view&&online(data.s)){data.view.history=true;m.toBottom=true;}
+  }
   function view(m){
     const data=info(m);
     if(!data)return;
@@ -49,16 +55,19 @@ window.RoleTerminal=(()=>{
     const panel='<div class="role-bar" data-role-session="'+esc(s.id)+'">'+
       '<div class="role-switch" role="group" aria-label="私聊视图">'+
       '<button'+attr+' data-ag="tty-show" aria-pressed="'+visible+'">终端</button>'+
-      '<button'+attr+' data-ag="tty-history" aria-pressed="'+!visible+'">消息记录</button></div>'+
-      '<div class="role-state"><span class="role-place" title="'+esc(s.model||name)+'">'+name+'</span>'+
+      '<button'+attr+' data-ag="tty-history" aria-pressed="'+!visible+'" title="查看历史消息、草稿和附件">消息记录'+
+      (visible&&m.retry?.[person.id]?'<small>待核对</small>':
+        visible&&(m.drafts?.[person.id]?.trim()||m.linked?.[person.id])?'<small>草稿</small>':'')+'</button></div>'+
+      '<div class="role-state"'+(visible?' data-connection="'+(m.live?'live':'poll')+'"':'')+'><span class="role-place" title="'+esc(s.model||name)+'">'+name+'</span>'+
       '<span data-role-status role="status">连接中</span></div>'+
+      (visible?window.Crew?.controls?.(m,person.id)||'':'')+
       '<button'+attr+' data-ag="tty-reconnect" hidden>重连</button>'+
       '<button'+attr+' data-ag="tty-close" aria-haspopup="dialog">结束终端</button></div>'+
       (hint?'<div role="status" class="role-attention">'+esc(hint)+'</div>':
         v.note?'<div role="status" class="role-exit">'+esc(v.note)+'</div>':'')+
       '<section class="role-screen" aria-label="'+esc(person.name)+' 的交互终端"'+(visible?'':' hidden')+'>'+
       '<div data-role-shell="'+esc(s.id)+'"></div></section>';
-    return {visible,panel,note:visible?'终端连接不代表已登录。请自行核对登录、工程信任和权限提示。切换会话不会退出。':''};
+    return {visible,panel};
   }
   function handle(m,action,id,{valid,draw,perform}){
     const data=info(m);
@@ -284,5 +293,5 @@ window.RoleTerminal=(()=>{
     };
   }
   window.addEventListener('pagehide',detach);
-  return Object.freeze({view,handle,mount,detach});
+  return Object.freeze({view,handle,mount,detach,revealDraft});
 })();

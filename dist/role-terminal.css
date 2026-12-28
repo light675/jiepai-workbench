@@ -46,9 +46,34 @@
 .role-screen .xterm{font-variant-numeric:normal}
 .role-screen .xterm span{overflow-wrap:normal}
 .role-screen .xterm .xterm-helper-textarea{min-height:0;outline:none}
-.ag-chat .role-screen:not([hidden])~.ag-compose-wrap{padding-block:8px}
-.ag-chat .role-screen:not([hidden])~.ag-compose-wrap textarea{min-height:38px;max-height:12vh}
-.ag-chat .role-screen:not([hidden])~.ag-compose-wrap .ag-compose .ag-line{margin-top:4px}
+.ag-chat.is-terminal{container-type:inline-size}
+.is-terminal>.ag-subhead{flex-wrap:wrap;gap:5px 16px;padding-block:6px}
+.is-terminal>.ag-subhead>div:first-child{max-width:100%}
+.is-terminal>.ag-subhead .crew-effort{flex:1 1 218px;min-width:0}
+.is-terminal .crew-effort [data-effort-model]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(29cqw,320px)}
+.is-terminal>.ag-subhead .studio-shortcuts{margin-left:auto;flex-wrap:wrap;max-width:100%}
+.is-terminal .crew-work{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-right:7px}
+.is-terminal .crew-work small{font-size:12px;color:var(--muted)}
+.is-terminal .crew-work .ag-btn{color:var(--accent);background:var(--tint);border:1px solid var(--line);font-size:12px;min-height:30px;padding:4px 10px}
+.is-terminal .crew-work [data-ag=resume-work]{background:var(--accent-solid);color:var(--on-accent)}
+.is-terminal>.role-bar{flex-wrap:wrap;gap:2px 12px;padding-block:4px}
+.is-terminal .role-switch button[aria-pressed=true]::after{bottom:-5px}
+.is-terminal .role-switch small{font-size:11px;margin-left:4px;color:var(--accent)}
+.is-terminal .role-state{flex:1 0 auto}
+.is-terminal [data-intake]{color:var(--accent)}
+.is-terminal>.ag-context,.is-terminal>.crew-warning{margin:5px 14px;flex:none}
+@container(max-width:900px){
+ .is-terminal>.ag-subhead .crew-work small{display:none}
+ .is-terminal .role-state .role-place{display:none}
+}
+@container(max-width:690px){
+ .is-terminal>.ag-subhead{gap:4px 8px}
+ .is-terminal>.ag-subhead .crew-effort{order:1;flex:1 0 100%}
+ .is-terminal .crew-effort [data-effort-model]{max-width:50cqw}
+ .is-terminal>.role-bar{gap:2px 7px}
+ .is-terminal .crew-work{gap:4px;margin-right:3px}
+ .is-terminal .crew-work .ag-btn{padding-inline:5px}
+}
 @media(max-width:660px){
   .ag-chat .role-bar{gap:6px;padding-inline:9px}
   .ag-chat .role-switch{gap:7px}

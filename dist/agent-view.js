@@ -163,17 +163,23 @@ const AgentViews=(()=>{
           m.crew.work.enabled?'普通消息只讨论。发出开工指令后，角色可读写工程并运行命令。':
           m.crew.work.granted?'工程授权已失效，点「开始执行」核对并撤销旧授权。':'普通讨论和分析只读。点「开始执行」授权团队读写工程和运行命令。'):
         lead?'讨论方案时不会自动开工。':'按角色已选模型和授权回复。';
-    return '<div class="ag-chat"><header class="ag-line ag-subhead"><div>'+mini('members','切换会话','menu')+
+    const context=(!archived&&window.Crew?window.Crew.warning(m):'')+(t?'<div class="ag-context">'+icon('tasks')+
+      '<button data-ag="task" '+idAttr(t.id)+'>'+esc(recordNumber('tasks',t)+' · '+t.title)+'</button>'+tag(m,t)+
+      mini('unpin','取消引用','close')+'</div>':'');
+    const header='<header class="ag-line ag-subhead"><div>'+mini('members','切换会话','menu')+
       '<strong title="'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'">'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'</strong>'+
       '<span class="ag-muted">'+esc(r?StudioUI.role(r):AgentDiscussion.audience(m,m.channel).length+' 位成员')+'</span>'+
-      helpButton('agent-chat','会话')+'</div><div class="studio-shortcuts">'+
-      (tty?.button||'')+StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>'+
-      (tty?.panel||'')+
-      '<section class="ag-log ag-scroll"'+(tty?.visible?' hidden':'')+' aria-label="会话内容" data-room="'+esc(m.channel)+'" data-crew="'+(window.Crew?.viewId(m)||'')+'">'+feed(m)+'</section>'+
+      helpButton('agent-chat','会话')+'</div>'+
+      (tty?.visible?(window.Crew?.effort?.(m)||''):'')+
+      '<div class="studio-shortcuts">'+(tty?.visible&&work?work:'')+
+      (tty?.button||'')+StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>';
+    const log='<section class="ag-log ag-scroll"'+(tty?.visible?' hidden':'')+' aria-label="会话内容" data-room="'+esc(m.channel)+'" data-crew="'+(window.Crew?.viewId(m)||'')+'">'+feed(m)+'</section>';
+    // A live terminal has its own input. Keep the independent message draft
+    // in the channel, and only mount its composer on the message-history tab.
+    if(tty?.visible)return '<div class="ag-chat is-terminal">'+header+context+tty.panel+log+'</div>';
+    return '<div class="ag-chat">'+header+(tty?.panel||'')+log+
       '<div class="ag-compose-wrap"><button type="button" class="ag-btn ag-latest" data-ag="latest" hidden>'+icon('chevron')+'回到最新</button>'+
-      (!archived&&window.Crew?window.Crew.warning(m):'')+(t?'<div class="ag-context">'+icon('tasks')+
-        '<button data-ag="task" '+idAttr(t.id)+'>'+esc(recordNumber('tasks',t)+' · '+t.title)+'</button>'+tag(m,t)+
-        mini('unpin','取消引用','close')+'</div>':'')+
+      context+
       (archived?'<div class="studio-archived">已归档，仅供查看。'+act('coop','管理群聊','sliders','ag-quiet',idAttr('topics'))+'</div>':
       '<form class="ag-compose" id="ag-compose"><div class="studio-tools">'+AgentDiscussion.extras(m)+
       (r&&!m.sample&&window.Crew&&m.scope?window.Crew.controls(m,r.id):'')+

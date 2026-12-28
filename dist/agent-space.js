@@ -511,6 +511,7 @@ const AgentSpace=(()=>{
       m.drafts[m.lead]=(discuss?'先讨论：请核对任务':'开始执行：请处理任务')+'「'+task.title+'」。';
       if(discuss)m.notice=preview.blocks.join('。')||'当前已停派，可先讨论这项任务。';
     }
+    window.RoleTerminal?.revealDraft(m);
     paint(m,true);document.querySelector('#ag-compose textarea')?.focus();pull(m);
   }
   function landing(){
@@ -726,6 +727,7 @@ const AgentSpace=(()=>{
         return openPanel(action==='coop'?id:action,action==='coop'?'':id);
       case 'quote':
         if(m.sample)return;
+        window.RoleTerminal?.revealDraft(m);
         m.linked[m.channel]={...m.linked[m.channel],ref:id};paint(m,true);
         document.querySelector('#ag-compose textarea')?.focus();return;
       case 'clear-links':delete m.linked[m.channel];return paint(m,true);
