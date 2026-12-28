@@ -127,7 +127,7 @@ const codexOptions=direct=>['exec','--ignore-user-config','--ignore-rules','--sa
   ...['shell_tool','shell_snapshot','apps','plugins','hooks','memories','multi_agent','multi_agent_v2'].flatMap(k=>[k==='shell_tool'&&direct?'--enable':'--disable',k])];
 function argsFor(x,direct=false,check){
   const model=Reasoning.effectiveModel(x,check);
-  if(x.channel==='agy')return Agy.argsFor(model,direct,x.effort);
+  if(x.channel==='agy')return Agy.argsFor(model,direct);
   if(x.channel==='codex'){
     const options=x.effort===undefined||x.effort==='default'?[]:check.effortFlag===true?
       ['--effort',x.effort]:['-c','model_reasoning_effort='+JSON.stringify(x.effort)];

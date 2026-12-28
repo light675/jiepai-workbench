@@ -39,14 +39,15 @@ test('Codex · 从账号的模型清单读取档位，内置参数优先，旧 C
   const result=await driver.start(job).done;
   assert.equal(result.error,undefined);assert.equal(result.output.summary,'ok');assert.equal(launched,1);
 });
-test('agy · 只允许已列出的同系列档位，用家族名和 --effort 发起，严格核对 init 回执',async t=>{
+test('agy · 只允许已列出的同系列档位，发送完整型号，严格核对 init 回执',async t=>{
   const r={...codex,channel:'agy'},session='qa',catalog=['gemini-4-neon-low','gemini-4-neon-high','gemini-4-neon-xhigh','other-medium'];
   const help=Agy.features.join(' ')+'\n  --effort Reasoning effort (none|low|medium|high|xhigh|max)';
   const driver=CLI.cli({fixture:(_,args)=>{
     if(args[0]==='--version')return echo('1.6.4');
     if(args[0]==='--help')return echo(help);
     if(args[0]==='models')return echo(catalog.map(s=>s+'\tModel').join('\n'));
-    assert.deepEqual(args.slice(3,7),['--model','gemini-4-neon','--effort','low']);
+    assert.deepEqual(args.slice(3,5),['--model','gemini-4-neon-low']);
+    assert.ok(!args.includes('--effort'));
     assert.equal(JSON.parse(args[args.indexOf('--settings')+1]).useG1Credits,false);
     return echo([{event:'init',conversation_id:session,init:{model:catalog[0],permission_mode:'strict'}},
       {event:'result',result:{status:'SUCCESS',conversation_id:session,num_turns:1,response:'{"summary":"OK"}'}}]
@@ -59,6 +60,8 @@ test('agy · 只允许已列出的同系列档位，用家族名和 --effort 发
   assert.equal(R.levels(resource,version).defaultLevel,'high');
   assert.deepEqual(R.levels(resource,version).levels,['low','high','xhigh']);
   assert.equal(R.effectiveModel(resource,version),catalog[0]);
+  assert.throws(()=>Roles.confirm(resource,'gemini-4-neon'),{reason:'MODEL_MISMATCH'});
+  assert.equal(CLI.argsFor(resource,true,version)[4],catalog[0]);
   assert.throws(()=>R.effectiveModel(resource,{...version,catalog:catalog.slice(1)}),{reason:'EFFORT'});
   assert.throws(()=>Roles.confirm(resource,catalog[1]),{reason:'MODEL_MISMATCH'});
   assert.throws(()=>R.validate(resource,'medium',version),{reason:'EFFORT'});

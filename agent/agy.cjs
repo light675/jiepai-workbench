@@ -8,16 +8,9 @@ const {noCredentials}=require('./contracts.cts');
 const {hash}=require('./database.cjs');
 const {stripVTControlCharacters}=require('node:util');
 const features=['--model','--input-format','--output-format','--settings','--no-server','--disable-slash-commands','--sandbox','stream-json'];
-function argsFor(model,direct=false,effort='default'){
-  // agy expects a family ID with --effort. The init receipt carries the full
-  // account-specific model ID and is compared against that exact target.
-  const options=[];
-  if(effort!=='default'){
-    if(!['none','low','medium','high','xhigh','max'].includes(effort)||!model.endsWith('-'+effort))
-      throw Object.assign(Error('agy 推理档位不匹配。'),{reason:'EFFORT'});
-    model=model.slice(0,-effort.length-1);
-    options.push('--effort',effort);
-  }
+function argsFor(model,direct=false){
+  // Send the exact verified ID, including its level. In stream-json mode,
+  // --model FAMILY --effort LEVEL only echoes FAMILY in the init receipt.
   // The sandbox already mounts the current project. A wildcard read/write
   // allow rule would also expose unrelated directories on the host.
   const settings=JSON.stringify({
@@ -27,7 +20,7 @@ function argsFor(model,direct=false,effort='default'){
       ...(direct?[]:['read_file(*)','write_file(*)','command(*)']),
       'unsandboxed(*)','read_url(*)','execute_url(*)','mcp(*)']}
   });
-  return ['--no-server','--disable-slash-commands','--sandbox','--model',model,...options,
+  return ['--no-server','--disable-slash-commands','--sandbox','--model',model,
     '--input-format','stream-json','--output-format','stream-json','--settings',settings];
 }
 function stdin(input){
