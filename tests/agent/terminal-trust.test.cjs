@@ -62,3 +62,27 @@ test('角色终端 · OpenCode 保持原独立会话参数',t=>{
   assert.deepEqual(argsFor({channel:'opencode'},model,false,'',cwd),base);
   assert.deepEqual(argsFor({channel:'opencode'},model,true,other,cwd),[...base,'--prompt',other]);
 });
+
+test('已授权工程初次启动只确认匹配的本目录，终端输入和旧菜单不能重复触发',t=>{
+  const {cwd,other}=fixture(t);
+  const sent=[],start=(ch='codex',root=cwd,signal)=>require('../../agent/role-process.cjs')
+    .startupTrust(ch,root,b=>sent.push(b.toString()),signal);
+  const menu=(folder,choice='› 1. Yes, I trust this folder   2. No, quit')=>
+    Buffer.from('\x1b[?25lDo you trust the contents of this project?\r\n'+folder+'\n'+choice+'\nPress enter to continue');
+  start().read(menu(other));
+  start('codex',null).read(menu(cwd));
+  start('opencode').read(menu(cwd));
+  start().read(menu(cwd,'1. Yes, I trust this folder   › 2. No, quit'));
+  start().read(Buffer.from('Yes, I trust this folder'));
+  start().read(Buffer.concat([Buffer.from('login'),menu(cwd)]));
+  const stopped=start();stopped.stop();stopped.read(menu(cwd));
+  const ac=new AbortController(),aborted=start('codex',cwd,ac.signal);
+  ac.abort();aborted.read(menu(cwd));
+  assert.deepEqual(sent,[]);
+  const normal=start(),input=menu(cwd);
+  for(const byte of input)normal.read(Buffer.from([byte]));
+  normal.read(input);
+  assert.deepEqual(sent,['\r']);
+  start('agy').read(menu(cwd,'> 1. Trust and continue  2. Cancel'));
+  assert.deepEqual(sent,['\r','\r']);
+});

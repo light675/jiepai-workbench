@@ -30,7 +30,7 @@ window.RoleTerminal=(()=>{
   function block(m){
     if(m.expired||m.issue)return '工作区连接已断开，请重新连接。';
     if(m.loadingTeam||!m.health)return '正在读取团队和终端状态…';
-    if(!m.health.ready)return m.health.reason||'工作区还未就绪，请重新连接。';
+    if(!m.health.ready)return '工作区服务尚未就绪，请检查上方状态提示。';
     if(!m.scope)return '保存项目后可以使用角色终端。';
     if(m.cooperation?.global==='stopped')return '全局派发已停止，请先恢复工作区。';
     if(!m.crew?.terminal?.available)return '工作端暂未提供交互终端，请检查服务和连接。';

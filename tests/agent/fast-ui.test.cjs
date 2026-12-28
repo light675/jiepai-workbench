@@ -96,12 +96,17 @@ test('快照 · 切换私聊和群聊即时呈现缓存，过期订阅包不串�
   assert.equal(immediate[1],'单独保留的草稿');
   await p.waitForFunction(id=>probe.snapshots.at(-1)?.channel===id,director);
   await click(p,'back');
+  // Until the first snapshot confirms rehearsal mode the private room must
+  // render the terminal view, with a draft indicator but no message editor.
   const restored=await p.evaluate(async()=>{
     AgentSpace.enter();await Promise.resolve();
-    return [document.querySelector('.ag-log')?.innerText,document.querySelector('#ag-compose textarea')?.value];
+    return {history:document.querySelector('.ag-log')?.textContent,
+      badge:document.querySelector('[data-ag=tty-history] small')?.textContent,
+      compose:!!document.querySelector('#ag-compose')};
   });
-  assert.match(restored[0],/总设计师会话/);assert.equal(restored[1],immediate[1]);
+  assert.match(restored.history,/总设计师会话/);assert.equal(restored.badge,'草稿');assert.equal(restored.compose,false);
   await live(p);assert.equal(await p.locator('.ag-post').count(),1);
+  assert.equal(await editor(p).inputValue(),immediate[1]);
 });
 test('快照 · 首次 WS 断线用 HTTP 单包回退，恢复后重订阅，保活只转发标签',async t=>{
   const {p,reads}=await workspace(t,true);
@@ -140,21 +145,26 @@ test('快照 · 同一工作区两项目消息与草稿不串线，失效后不�
     const cached=await p.evaluate(async()=>{
       const start=probe.snapshots.length;
       AgentSpace.enter();await Promise.resolve();
-      return [document.querySelector('.ag-log')?.innerText,document.querySelector('#ag-compose textarea')?.value,start];
+      return {history:document.querySelector('.ag-log')?.textContent,
+        badge:document.querySelector('[data-ag=tty-history] small')?.textContent,
+        compose:!!document.querySelector('#ag-compose'),start};
     });
+    assert.equal(cached.compose,false,'连接确认前私聊不显示发送框');
     await live(p);
     await p.waitForFunction(({id,start})=>state.selected===id&&view==='agent'&&probe.live.at(-1)===true&&
-      probe.socket.readyState===WebSocket.OPEN&&probe.snapshots.slice(start).some(s=>s.reset&&s.parts.roster),{id,start:cached[2]});
+      probe.socket.readyState===WebSocket.OPEN&&probe.snapshots.slice(start).some(s=>s.reset&&s.parts.roster),{id,start:cached.start});
     assert.equal(tickets.at(-1),id);
-    return cached;
+    return {...cached,draft:await editor(p).inputValue()};
   };
   await send(p,'第一项专有记录');await p.locator('.ag-post').filter({hasText:'第一项专有记录'}).waitFor();
   await editor(p).fill('第一项草稿');
-  const other=await switchTo('second');assert.doesNotMatch(other[0],/第一项专有记录/);assert.equal(other[1],'');
+  const other=await switchTo('second');assert.doesNotMatch(other.history,/第一项专有记录/);
+  assert.equal(other.badge,undefined);assert.equal(other.draft,'');
   await live(p);assert.equal(await p.locator('.ag-post').count(),0);
   await send(p,'第二项专有记录');await p.locator('.ag-post').filter({hasText:'第二项专有记录'}).waitFor();
-  const back=await switchTo('p');assert.match(back[0],/第一项专有记录/);
-  assert.doesNotMatch(back[0],/第二项专有记录/);assert.equal(back[1],'第一项草稿');
+  const back=await switchTo('p');assert.match(back.history,/第一项专有记录/);
+  assert.doesNotMatch(back.history,/第二项专有记录/);
+  assert.equal(back.badge,'草稿');assert.equal(back.draft,'第一项草稿');
   await live(p);await p.evaluate(()=>window.dispatchEvent(new Event('jiepai-session-expired')));
   await p.locator('[data-ag=refresh]').waitFor();
   assert.equal(await p.locator('.ag-post').count(),0);

@@ -1388,3 +1388,30 @@ test('四档推理偏好 · 终端收到所选强度，远端不附加虚构的�
   const jobs=await c.drain();
   assert.equal(jobs[0].effort,'pref-ultra');
 });
+
+test('重启后仅核对已送达的秘书双人回帖，排队的新问题仍交模型处理',async t=>{
+  const c=teamStartup(t,Studio,true),{director,secretary}=c.ids;
+  c.send('请向秘书核对',{channel:director});
+  await c.until(()=>!!c.current(director));
+  const lead=c.current(director).opt.request;
+  lead({type:'context'});
+  const {channel}=lead({type:'ask',to:secretary,text:'第一条问题'});
+  lead({type:'ask',to:secretary,text:'第二条问题'});
+  c.member(secretary,'paused');
+  lead({type:'ready'});
+  const first=c.db.prepare('SELECT id FROM crew_jobs WHERE member=? ORDER BY rowid LIMIT 1').get(secretary);
+  c.db.prepare('UPDATE crew_jobs SET started=? WHERE id=?').run(Date.now()-200,first.id);
+  c.member(secretary,'open');
+  const old=require('../../agent/role-mail.cjs').exchange({req:c.req,key:c.key,member:secretary,roundId:first.id,
+    packet:{type:'reply',to:channel,text:'上一轮答复已交付。'}});
+  const calls=[];
+  c.local.driver.start=opts=>{
+    calls.push(JSON.parse(opts.input.split('\n').at(-1)).question.text);
+    return {done:Promise.resolve({output:{summary:'第二条答复。',actions:[]}})};
+  };
+  await c.drain();
+  assert.deepEqual(calls,['第二条问题']);
+  const recovered=c.db.prepare('SELECT state,result FROM crew_jobs WHERE id=?').get(first.id);
+  assert.equal(recovered.state,'done');assert.equal(recovered.result,old.id);
+  assert.equal(lead({type:'read',to:channel}).items.filter(m=>m.speaker===secretary).length,2);
+});

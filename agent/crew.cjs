@@ -867,6 +867,25 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     return {remote,auth,verify};
   }
+  // Older terminals delivered a peer reply before sending a separate ready.
+  // Recover only a unique, receipted reply from that member's previous run.
+  // A new queued note (no prior start), report, user DM or group never qualifies.
+  function deliveredReply(j){
+    if(!j.started||Chat.room(db,j.scope,j.channel,{member:j.member},true).kind!=='pair')return;
+    if(db.prepare("SELECT 1 FROM crew_jobs WHERE scope=? AND member=? AND id<>? AND started>=?")
+      .get(j.scope,j.member,j.id,j.started))return;
+    const rows=db.prepare("SELECT id,body,seq FROM messages WHERE scope=? AND channel=? AND speaker=? AND created_at>=? AND "+
+      "seq>(SELECT seq FROM messages WHERE scope=? AND channel=? AND id=?) ORDER BY seq LIMIT 2")
+      .all(j.scope,j.channel,j.member,j.started,j.scope,j.channel,j.message);
+    if(rows.length!==1)return;
+    const [{id,body:text,seq}]=rows;
+    const prefix='role-mail/'+id+'/'+hash(stable({member:j.member,packet:{id,type:'reply',to:j.channel,text}}))+'/';
+    const r=db.prepare("SELECT id FROM crew_receipts WHERE scope=? AND id>=? AND id<? AND at>=?")
+      .get(j.scope,prefix,prefix+'\uffff',j.started);
+    if(!r)return;
+    const saved=JSON.parse(r.id.slice(prefix.length));
+    if(saved.id===id&&saved.channel===j.channel&&saved.seq===seq)return id;
+  }
   async function execute(j,h){
     const privateDirs=[];
     try{
@@ -896,6 +915,13 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         .get(key,j.channel,j.message)?.speaker;
       const replyOnly=!!author&&author!==j.member&&T.roster(db,key).ids.includes(author)&&
         Chat.room(db,key,j.channel,{member:j.member},true).kind!=='direct';
+      if(replyOnly&&j.started){
+        const prior=deliveredReply(j);
+        if(prior){
+          write(()=>transition(find(j.id),'done','已核对上次回复的送达回执，未重复发送。',prior));
+          return;
+        }
+      }
       if(tty&&!replyOnly){
         await terminalTurn(j,h,req,workspace,remote,auth,effort);
         return;

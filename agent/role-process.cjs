@@ -15,6 +15,32 @@ function trustedFolder(cwd){
   ensure(path.relative(real,cwd)===''&&real!==path.parse(real).root&&fs.lstatSync(real).isDirectory());
   return real;
 }
+// Only the initial workspace trust screen is eligible for an Enter key.
+// Command and edit decisions belong to the CLI's scoped native policy.
+// Never type a response into agent output, model questions or child tools.
+function startupTrust(channel,workDir,send,signal){
+  let buffer='',armed=!!workDir&&['codex','agy'].includes(channel);
+  const root=armed?trustedFolder(workDir):'';
+  const stop=()=>{armed=false;buffer='';};
+  const read=bytes=>{
+    if(!armed||signal?.aborted)return;
+    buffer+=bytes.toString('latin1');
+    if(buffer.length>32768)return stop();
+    const raw=Buffer.from(buffer,'latin1').toString('utf8');
+    if(!/\x1b\[\?25[lh]/.test(raw))return;
+    const text=require('node:util').stripVTControlCharacters(raw.replace(/\x1b\[\d+;\d+H/g,'\n')).replace(/\r/g,'\n');
+    if(/sign in|login|unsandboxed|administrator|sudo|permission required|would you like to run|password|验证码|登录|提权|授权码/i.test(text))return stop();
+    if(!text.split('\n').some(s=>s.trim()===root))return;
+    const menu=text.replace(/\s+/g,' ').trim();
+    const trust=/do you trust (?:the (?:files in|contents of) )?this (?:directory|folder|project)\?/i.test(menu);
+    const yes=channel==='codex'?/[›❯>]\s*1\.\s*Yes, I trust this folder\s+2\.\s*No, (?:quit|exit)\s+Press enter to continue[. ]*$/i:
+      /[›❯>]\s*1\.\s*Trust and continue\s+2\.\s*(?:Exit|Cancel|Quit)(?:\s+Press enter to continue)?[. ]*$/i;
+    if(!trust||!yes.test(menu))return;
+    stop();
+    try{if(!signal?.aborted&&trustedFolder(root)===root)send(Buffer.from('\r'));}catch{/* directory changed */}
+  };
+  return {stop,read};
+}
 function argsFor(resource,model,work,prompt,cwd){
   if(resource.channel==='codex'){
     // For discussion the workspace is a fresh, empty scratch directory. The
@@ -64,7 +90,8 @@ async function open(driver,base,options){
   }catch(e){temp.remove();throw e;}
 }
 async function launch({exe,actual,resource,workDir,dir,env,cols,rows,onData,request,initial,signal}){
-  const mail=await openMailbox({dir,request,
+  let trust;
+  const mail=await openMailbox({dir,request:packet=>{trust?.stop();return request(packet);},
     loopback:process.platform==='win32'&&resource.channel==='codex'&&!!workDir,
     shortcuts:resource.channel==='agy'||resource.channel==='opencode'&&!workDir});
   try{
@@ -96,18 +123,20 @@ async function launch({exe,actual,resource,workDir,dir,env,cols,rows,onData,requ
     const spec=wrap({exe,args,cwd,env,dir,discussion:!work});
     let child,tail='',injection=false;
     const output=data=>{
-      // Non-attached TUIs also query cursor position on startup. Only respond
-      // to terminal protocol queries, never confirm a program dialog.
+      // A normal cursor-position query is independent of a trust screen.
       const vt=tail+data.toString('latin1');
       tail=vt.slice(-3);
       if(vt.includes('\x1b[6n'))child?.write(Buffer.from('\x1b[1;1R'));
       onData(data);
+      trust?.read(data);
     };
     child=spawnTerminal({...spec,cols,rows,onData:output});
-    const cancel=()=>child.close();
+    trust=startupTrust(resource.channel,workDir,bytes=>child.write(bytes),signal);
+    const cancel=()=>{trust.stop();child.close();};
     signal?.addEventListener('abort',cancel,{once:true});
     child.done.finally(()=>{signal?.removeEventListener('abort',cancel);mail.close();});
-    return {...child,wake(first=false){
+    return {...child,close:cancel,write(data){trust.stop();return child.write(data);},wake(first=false){
+      trust.stop();
       if(injection)return false;
       injection=true;
       const text=first?mail.instructions:wakeup;
@@ -118,4 +147,4 @@ async function launch({exe,actual,resource,workDir,dir,env,cols,rows,onData,requ
     }};
   }catch(e){mail.close();throw e;}
 }
-module.exports={launch,open,argsFor};
+module.exports={launch,open,argsFor,startupTrust};
