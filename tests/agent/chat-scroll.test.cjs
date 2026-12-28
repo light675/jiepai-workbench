@@ -75,6 +75,17 @@ for(const group of [false,true]){
       // races the resize observer on the same frame as the snapshot.
       await p.setViewportSize({width:i%2?1420:940,height:i%2?900:650});
       await stableEnd(p,room,title+'接收新消息并重排后');
+      // Reproduce the previous programmatic scroll being delivered after the
+      // viewport shrinks, before ResizeObserver has caught up.
+      const stillFollowing=await log(p).evaluate(el=>{
+        const height=el.getBoundingClientRect().height;
+        el.style.maxHeight=Math.floor(height*.75)+'px';
+        el.dispatchEvent(new Event('scroll'));
+        const nearEnd=el.scrollHeight-el.clientHeight-el.scrollTop<2;
+        el.style.maxHeight='';
+        return nearEnd;
+      });
+      assert.ok(stillFollowing,title+'延迟滚动事件不应撤销跟随');
     }
     // After returning, a deliberate scroll to the top must still be honored.
     await log(p).evaluate(el=>{el.scrollTop=0;});await latest(p).waitFor();

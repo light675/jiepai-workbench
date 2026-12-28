@@ -182,6 +182,16 @@ const AgentSpace=(()=>{
   // followed offset, but honor a manual scroll even before its scroll event.
   const followedTop=new WeakMap();
   const atEnd=log=>log.scrollHeight-log.clientHeight-log.scrollTop<=2;
+  // A queued scroll event from our last write can arrive after the viewport
+  // shrinks. Resolve it before the first paint, without overriding a reader
+  // who moved away from that offset in the meantime.
+  function followResize(log){
+    if(log?.clientHeight&&followedTop.get(log)===log.scrollTop&&!atEnd(log)){
+      log.scrollTop=log.scrollHeight;
+      followedTop.set(log,log.scrollTop);
+    }
+  }
+  window.addEventListener('resize',()=>followResize(document.querySelector('#ag-root .ag-log:not([hidden])')));
   function bookmark(m,log){
     if(m.toBottom||!log||log.hidden||log.dataset.room!==m.channel||!log.clientHeight||
       atEnd(log)||followedTop.get(log)===log.scrollTop)return null;
@@ -215,7 +225,7 @@ const AgentSpace=(()=>{
       if(following)log.scrollTop=log.scrollHeight;
       update();
     };
-    log.onscroll=update;
+    log.onscroll=()=>{followResize(log);update();};
     // Refit after opening a hidden pane, resize, font loading or streaming.
     // Never move the user back down after scrolling up to read history.
     logWatch=new ResizeObserver(fit);
