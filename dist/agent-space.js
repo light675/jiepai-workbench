@@ -71,6 +71,7 @@ const AgentSpace=(()=>{
     store(returnKey,{...prior,filters:Object.fromEntries(Object.entries(filters).filter(([,v])=>typeof v!=='object'))});
   }
   function detach(){
+    if(current&&!current.sample&&!current.expired&&!current.fromHosting&&!AgentClient.hub&&typeof ProjectStudio!=='undefined')ProjectStudio.saved();
     window.RoleTerminal?.detach();
     logWatch?.disconnect();logWatch=null;
     clearTimeout(timer);StudioUI.unmount();current?.stream?.stop();remember();current=null;
@@ -361,6 +362,7 @@ const AgentSpace=(()=>{
   function subscribe(m){
     const stream=AgentStream.follow(m,items=>{
       if(m!==current||stream!==m.stream)return;
+      if(!AgentClient.hub&&!m.fromHosting&&!m.expired&&typeof ProjectStudio!=='undefined'&&items.some(x=>x.kind==='studio'))ProjectStudio.saved();
       if(items.length&&dialog.open){
         const button=dialog.querySelector('#ag-coop [data-co="reload"]');
         if(button){button.dataset.changed='true';button.textContent='有更新 · 刷新';}

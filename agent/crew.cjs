@@ -380,9 +380,22 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         const taskId=string(a.taskId,240);
         record(key,{...base,type:'progress',taskId,text:'总设计师分工 · '+Brain.clean(a.text,1000)});
         receipts.push(invite(req,j,a,taskId,'step'));
-      }else if(a.type==='progress'&&enabled&&base.taskId){
+      }else if(a.type==='progress'&&enabled){
         if(!director&&j.task_id!==base.taskId)continue;
-        record(key,{...base,type:'progress',text:Brain.clean(a.text,1600)});logged=true;
+        // Old member turns and automatic summaries remain log-only. Never infer
+        // acceptance from the job, stage, title, or a successful CLI exit.
+        if(director&&a.status!==undefined){
+          const row=db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(key);
+          const task=row&&JSON.parse(row.project).tasks.find(t=>t.id===a.taskId);
+          if(!task||!['done','todo'].includes(a.status)||typeof a.text!=='string'||!a.text.trim()||a.text.length>1600){
+            receipts.push('未改变任务状态，请提供准确的 taskId、done 或 todo 以及核对依据。');continue;
+          }
+          // Rechecking a completed item must preserve its original completion date.
+          if(task.status!==a.status)base.status=a.status;
+          receipts.push('秘书已核对「'+task.title+'」'+(a.status==='done'?'为已完成':'为待办'));
+        }
+        if(!base.taskId)continue;
+        record(key,{...base,text:Brain.clean(a.text,1600)});logged=true;
       }else if(a.type==='hire'&&director&&enabled){
         const kind=choice(a.kind,['engineer','architect','tester','researcher']);
         const extra=gt().expand(req,key,j.member,kind);
@@ -651,6 +664,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       guidance:'你在自己的交互终端中，直接回复用户即可，无需把终端内容转为 JSON。用节拍消息命令和同伴通信。'+
         '回复同伴或群聊用 reply 发到原会话，之后发 ready。同伴看不到你自己的终端。确需追问才用 ask。'+
         '当前无任务时只熟悉职责，等待用户。任务期间只处理已授权目标。普通问答后发送 ready，工程中用 report 报进度，做完发 finish。'+
+        '总设计师验收时按 projectMd 中的任务编号向秘书报告 accepted 和验收依据，收到回执再推进下一阶段。只验收有证据的具体任务。'+
         '总设计师派工后发 ready 等待成员回报，收到后读 context 接续。连续模式下，所有约定目标达成才发 finish。遇到故障检查产物，修复、接手或改派。'};
     if(!j)return data;
     check(j,active.get(j.id));
@@ -670,8 +684,12 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     if(e.type==='task'||e.type==='progress'){
       ensure(j&&Work.forJob(req,j),'项目尚未开工。');
       const row=record(key,{id:'tty/'+e.id,type:e.type,member,taskId:e.taskId||'',
-        text:e.text.slice(0,1800),title:e.title||'',status:e.type==='task'?'todo':e.status});
+        text:e.text.slice(0,1800),title:e.title||'',phase:e.phase||'',status:e.type==='task'?'todo':e.status});
       return {taskId:row.taskId};
+    }
+    if(e.accepted){
+      ensure(j&&Work.forJob(req,j)&&member===T.roster(db,key).lead,'仅由总设计师在开工后同步验收结果。');
+      panel().accept(store,key,{id:'tty/'+e.id,member,taskIds:e.accepted,text:e.text});
     }
     if(e.type==='report'&&j){
       const extra=Brain.clean(e.text).slice(0,1200);
@@ -679,6 +697,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       db.prepare("UPDATE crew_jobs SET reason=? WHERE id=? AND state='running'").run(extra.slice(0,450),j.id);
       touch(key,j.id,'running');
     }
+    if(e.accepted)return {accepted:e.accepted.length};
     if(!['dispatch','send'].includes(e.type)||!e.targets.length)return;
     const assign=e.type==='dispatch';
     if(assign)ensure(j&&Work.forJob(req,j)&&j.member===T.roster(db,key).lead,'需要总设计师在开工任务中派工。');
@@ -686,8 +705,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     if(assign&&!taskId){
       const title=Brain.clean(e.text).split(/\r?\n/)[0].slice(0,110);
       const row=db.prepare('SELECT project FROM studio_projects WHERE scope=?').get(key);
-      const existing=row&&JSON.parse(row.project).tasks.find(t=>t.title===title&&t.status!=='done');
-      taskId=existing?.id||record(key,{id:'tty/'+e.id,member,type:'task',title,text:e.text.slice(0,1800),status:'todo'}).taskId;
+      const existing=row&&JSON.parse(row.project).tasks.find(t=>t.title===title&&t.status!=='done'&&(!e.phase||e.phase===t.phase));
+      taskId=existing?.id||record(key,{id:'tty/'+e.id,member,type:'task',title,phase:e.phase||'',text:e.text.slice(0,1800),status:'todo'}).taskId;
     }
     const p=projectFor(key);
     if(!p){

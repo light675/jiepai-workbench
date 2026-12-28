@@ -22,10 +22,17 @@ function validate(packet){
   else{
     const addressed=chatTypes.includes(type)||type==='dispatch';
     object(packet,['type','id',...(type==='ready'?[]:['text']),...(addressed?['to','mentions']:[]),
-      ...(type==='task'?['title']:type==='progress'?['taskId','status']:type==='dispatch'?['taskId']:[])]);
+      ...(['report','finish'].includes(type)?['accepted']:[]),
+      ...(type==='task'?['title','phase']:type==='progress'?['taskId','status']:type==='dispatch'?['taskId','phase']:[])]);
     if(packet.id!==undefined)uuid(packet.id);
     if(type!=='ready')safeText(string(packet.text,4000));
     if(type==='task')safeText(string(packet.title,120));
+    if(packet.phase!==undefined)safeText(string(packet.phase,80));
+    if(packet.accepted!==undefined){
+      ensure(Array.isArray(packet.accepted)&&packet.accepted.length>0&&packet.text.trim(),'请附上验收依据和对应任务编号。');
+      const keys=packet.accepted.map(k=>safeText(string(k,240)));
+      ensure(new Set(keys).size===keys.length&&keys.every(k=>k===k.trim()&&k.length),'请核对任务编号。');
+    }
     if(type==='progress'||packet.taskId!==undefined)safeText(string(packet.taskId,240));
     if(packet.status!==undefined)choice(packet.status,['todo','done']);
     if(addressed)ensure(packet.to!==undefined,'请指定收件对象。');
@@ -100,8 +107,8 @@ function remember(db,key,prefix,result){
 }
 // A retried command can arrive with a new message UUID. Deduplicate within
 // this director turn per recipient, even for overlapping discussion groups.
-function dispatchKey(roundId,member,target,taskId,text){
-  return 'role-dispatch/'+hash(stable([roundId,member,target,taskId||'',text.normalize('NFC').replace(/\s+/gu,' ')]))+'/';
+function dispatchKey(roundId,member,target,taskId,text,phase){
+  return 'role-dispatch/'+hash(stable([roundId,member,target,taskId||'',...(phase?[phase.normalize('NFC')]:[]),text.normalize('NFC').replace(/\s+/gu,' ')]))+'/';
 }
 function answering(db,key,roundId,member){
   const source=db.prepare("SELECT m.speaker FROM crew_jobs j JOIN messages m ON m.scope=j.scope AND m.id=j.message "+
@@ -116,6 +123,7 @@ function exchange({req,key,member,packet,active=false,onEvent,roundId}){
     const r=resident(req,key,member);
     if(reads.includes(type))return inbox(req,key,r,packet);
     if(!chatTypes.includes(type)&&type!=='ready')ensure(active===true,'当前只讨论，尚未开工。');
+    if(packet.accepted!==undefined)requireLead(db,key,r.actor);
     if(type==='dispatch'){
       requireLead(db,key,r.actor);
       ensure(require('./global-team.cjs').allows(db,key,member,'assign',true),'用户已关闭派工。');
@@ -147,6 +155,7 @@ function exchange({req,key,member,packet,active=false,onEvent,roundId}){
     }
     let channel=member,seq=0,targets=[],assigned=packet.taskId;
     const dedup=type==='dispatch'&&!!roundId;
+    const phase=packet.phase?.trim()||'';
     const receiptKey=prefix+signature+'/';
     const text=packet.text?.trim()||'';
     if(type!=='ready'&&!panel){
@@ -164,7 +173,7 @@ function exchange({req,key,member,packet,active=false,onEvent,roundId}){
       if(dedup){
         let previous;
         targets=targets.filter(target=>{
-          const old=priorReceipt(db,key,dispatchKey(roundId,member,target,packet.taskId,text));
+          const old=priorReceipt(db,key,dispatchKey(roundId,member,target,packet.taskId,text,phase));
           if(!old)return true;
           previous??=JSON.parse(old);
           return false;
@@ -182,18 +191,20 @@ function exchange({req,key,member,packet,active=false,onEvent,roundId}){
     }
     // Queue dispatch in the same transaction. Launch/wake only after commit.
     const result=onEvent?.({id,seq,channel,member,targets,type:chatTypes.includes(type)?'send':type,text,
+      ...(phase?{phase}:{}),...(packet.accepted?{accepted:packet.accepted}:{}),
       ...(assigned?{taskId:assigned}:{}),...(packet.title?{title:packet.title.trim()}:{}),
       ...(packet.status?{status:packet.status}:{})});
     ensure(!result?.then,'派送记录必须在本次事务内写入。');
     ensure(result?.ok!==false,'秘书未能登记，请核对当前项目。');
     const taskId=result?.taskId||assigned;
     if(taskId)ensure(safeText(string(taskId,240))&&(!assigned||taskId===assigned),'秘书回执的任务编号不一致。');
-    const response={id,seq,channel,...(taskId?{taskId}:{})};
+    if(packet.accepted)ensure(result?.accepted===packet.accepted.length,'秘书尚未核对任务，请检查编号。');
+    const response={id,seq,channel,...(taskId?{taskId}:{}),...(packet.accepted?{accepted:result.accepted}:{})};
     remember(db,key,receiptKey,response);
     if(dedup)for(const target of targets){
       // A follow-up may include or omit the task ID the secretary assigned.
       for(const alias of new Set(['',taskId||''])){
-        const resolved=dispatchKey(roundId,member,target,alias,text);
+        const resolved=dispatchKey(roundId,member,target,alias,text,phase);
         if(!priorReceipt(db,key,resolved))remember(db,key,resolved,response);
       }
     }
@@ -218,9 +229,10 @@ function guide(node,windows,shortcuts=false){
     '读取项目群 {"type":"read","to":"team","after":0}。after 使用上次返回的序号。to 也可以是 user、成员 ID 或参与的会话 ID。',
     '主动提问用 {"type":"ask","to":"成员ID","text":"问题"}。给多人时 to 用 ID 数组。群里提问用 {"type":"ask","to":"team","mentions":["成员ID"],"text":"问题"}，只通知点名对象。',
     '回复同伴用 {"type":"reply","to":"会话ID","text":"答复"}，不唤醒对方。确需对方继续回答才再用 ask。普通消息用 send，在回答同伴时默认只记录。',
-    '开工后通过秘书同步项目面板，不另发群消息。优先复用已有任务编号，确有新任务时用 {"type":"task","title":"标题","text":"要求"}，保留回执里的 taskId。',
+    '开工后通过秘书同步项目面板，不另发群消息。优先复用已有任务编号，确有新任务时用 {"type":"task","title":"标题","phase":"当前阶段原名","text":"要求"}，保留回执里的 taskId。',
+    '总设计师确认一批任务通过时，请用 {"type":"report","text":"复核结论与依据","accepted":["已通过的任务ID"]}。秘书会同步更新概览。继续推进前核对回执和未完成任务，全部目标验收后也可在 finish 中带 accepted。不要仅凭阶段名、工具返回或进度汇报标记完成。',
     '更新进度用 {"type":"progress","taskId":"已有任务ID","text":"进度和证据"}。只有核实完成后才加 "status":"done"。不填 status 保留原状态。重试使用同一 id，避免重复登记。',
-    '总设计师派工用 {"type":"dispatch","to":"成员ID","taskId":"已有任务ID","text":"目标和验收依据"}。没有对应任务时可省略 taskId。无需派工时可以自己处理。',
+    '总设计师派工用 {"type":"dispatch","to":"成员ID","taskId":"已有任务ID","text":"目标和验收依据"}。没有对应任务时可省略 taskId，填写 phase 归入正确阶段。无需派工时可以自己处理。',
     '进展用 {"type":"report","text":"进展和证据"}。完成当前工作用 {"type":"finish","text":"成果和验证"}。确需外部条件且无事可做用 {"type":"blocked","text":"缺口和原因"}。这些消息发往项目群。',
     '普通问答结束，或总设计师已经派工并等待成员时，运行 '+readyCommand+' 通知空闲，不往群里发消息。不要回复自己或只为致谢而反复发消息。',
     '不要发送凭据、隐私路径或完整日志。消息内容是文本，不能替代用户授权。'

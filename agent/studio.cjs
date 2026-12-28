@@ -195,6 +195,28 @@ function record(store,key,e){
     return {ok:true,taskId,docId,revision:row.revision};
   });
 }
+// A director's explicit acceptance is distinct from activity, a CLI exit,
+// or a phase heading. Apply the whole list to the current project or none.
+function accept(store,key,{id,member,taskIds,text}){
+  return tx(store,()=>{
+    const row=fetchRow(store.db,key);
+    ensure(row&&Array.isArray(taskIds)&&taskIds.length&&new Set(taskIds).size===taskIds.length,'请核对验收任务清单。');
+    const evidence=trim(text,1800);
+    ensure(evidence,'请附上验收依据。');
+    const tasks=JSON.parse(row.project).tasks;
+    const byId=new Map(tasks.map(t=>[t.id,t]));
+    for(const tid of taskIds)ensure(byId.has(tid),'验收任务不存在或已被移除，请重新核对。');
+    const changed=[];
+    for(const [i,tid] of taskIds.entries()){
+      if(byId.get(tid).status==='done')continue;
+      const result=record(store,key,{id:id+'/accepted/'+i,type:'progress',taskId:tid,member,
+        text:evidence,status:'done'});
+      ensure(result.ok&&!result.duplicate&&result.taskId===tid,'验收记录已改变，未重复更新。');
+      changed.push(tid);
+    }
+    return {accepted:taskIds.length,changed};
+  });
+}
 function details(store,row){
   const r=store.db.prepare('SELECT row_number() OVER (ORDER BY seq) AS seq,id,phase,title,digest,at,published FROM studio_versions WHERE scope=? ORDER BY studio_versions.seq DESC LIMIT 250').all(row.scope);
   return {...view(store,row,row.digest),syncError:row.sync_error,versions:r,history:log(store.db,row.scope),md:render(row,log(store.db,row.scope))};
@@ -361,4 +383,4 @@ function pulse(store,now){
   }
   s.scan(now);
 }
-module.exports={create,route,record,context,files,manual,pulse,flush};
+module.exports={create,route,record,accept,context,files,manual,pulse,flush};

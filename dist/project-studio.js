@@ -5,7 +5,10 @@ const ProjectStudio=(()=>{
   const linked=s=>s&&localStorage.getItem(idFor(s));
   const remember=(s,digest)=>localStorage.setItem(idFor(s),digest);
   const hash=async p=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(P.stable(p)))),x=>x.toString(16).padStart(2,'0')).join('');
-  const active=s=>!storageWarning&&!pendingSync&&storedValue&&s.projectId===state.selected&&P.identity()?.generation===s.generation;
+  // Another tab can already have advanced both the project and its linked
+  // digest while this renderer still holds the old project in memory.
+  const active=s=>!storageWarning&&!pendingSync&&storedValue&&s.projectId===state.selected&&
+    storedValue===localStorage.getItem(STORAGE_KEY)&&P.identity()?.generation===s.generation;
   const query=s=>new URLSearchParams(s);
   const get=(s,path,extra={})=>api('/studio/'+path+'?'+query({...s,...extra}));
   const post=(s,path,extra={})=>api('/studio/'+path,{...s,...extra});
@@ -242,11 +245,14 @@ const ProjectStudio=(()=>{
       if(!active(s)||dialog.open||drag||previous!==await hash(currentProject())||linked(s)!==previous)return false;
       if(!p||p.id!==s.projectId||await hash(p)!==digest)throw Error('秘书记录与项目不匹配。');
       const expected=storedValue,unchanged=P.stable(currentProject()),next=structuredClone(state);
+      // The native entry may preview a general project without changing
+      // the user's persisted selection. A background sync is not a choice.
+      next.selected=JSON.parse(expected).selected;
       next.projects[next.projects.findIndex(v=>v.id===s.projectId)]=p;
       validateWorkspace(next);
       const ok=await P.guarded(next,expected,()=>{
         if(!active(s)||dialog.open||drag||localStorage.getItem(STORAGE_KEY)!==expected||P.stable(currentProject())!==unchanged)return false;
-        const update=P.commit(next,expected);storedValue=update.raw;state=update.workspace;
+        const update=P.commit(next,expected,{background:true});storedValue=update.raw;state=update.workspace;
         remember(s,digest);
         return true;
       });
@@ -306,6 +312,7 @@ const ProjectStudio=(()=>{
     saved();
     window.addEventListener('focus',saved);
     window.addEventListener('online',saved);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)saved();});
     setInterval(()=>{if(!document.hidden&&!dialog.open&&!drag&&!pendingSync)saved();},4500);
   }
   // UTF-8 ZIP, uncompressed. Never evaluate or execute files in a delivery.

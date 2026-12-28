@@ -207,8 +207,8 @@ const AgentHosting=(()=>{
   async function preventRestore(){
     if(has()||(P.coordinated()&&(await openLedger())?.length))stop('请先逐个退回托管项目，再替换工作区或重新登记。');
   }
-  function project(w,committed=false){
-    if(typeof localStartWorkspace==='function')w=localStartWorkspace(w,committed);
+  function project(w,committed=false,syncedRaw=''){
+    if(typeof localStartWorkspace==='function')w=localStartWorkspace(w,committed,syncedRaw);
     if(!w||!has())return w;
     try{
       const items=list();
@@ -442,9 +442,12 @@ const AgentHosting=(()=>{
         applied=result.version;
         if(announced!==startTag&&announced!==applied)again=true;
         if(changed){
+          const selected=state.selected;
           state=project(validateWorkspace(JSON.parse(storedValue)));
-          if(typeof AgentSpace!=='undefined'&&view==='agent')AgentSpace.updated?.(currentProject());
-          render();
+          // A secretary revision should update the active workspace in
+          // place. A full render would replace both its streams and editor.
+          if(typeof AgentSpace!=='undefined'&&view==='agent'&&selected===state.selected)AgentSpace.updated(currentProject());
+          else render();
         }
         status();
       });

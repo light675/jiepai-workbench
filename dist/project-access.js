@@ -87,7 +87,7 @@ const ProjectAccess = (() => {
     const {instance,owner}=source;
     localStorage.setItem(sourceKey,JSON.stringify({instance,owner,generation:crypto.randomUUID()}));
   }
-  function commit(next,expected,{restore=false,promote=false}={}) {
+  function commit(next,expected,{restore=false,promote=false,background=false}={}) {
     if (localStorage.getItem(STORAGE_KEY)!==expected) {
       throw Object.assign(Error('数据已在其他窗口改动，请刷新后重试。'),{code:'STALE_WORKSPACE'});
     }
@@ -97,7 +97,7 @@ const ProjectAccess = (() => {
     // Invalidate first. A failed import can require reconfirmation, but never accepts an old result for a new source.
     if (restore || expected===null) invalidateSource();
     localStorage.setItem(STORAGE_KEY,raw);
-    return {raw,workspace:typeof AgentHosting==='undefined'?workspace:AgentHosting.project(workspace,true)};
+    return {raw,workspace:typeof AgentHosting==='undefined'?workspace:AgentHosting.project(workspace,!background,background?raw:'')};
   }
   function exclusive(fn,required=true) {
     const locks=globalThis.navigator?.locks;

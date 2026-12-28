@@ -20,17 +20,18 @@ function localStartSelection(from, to) {
   return !!localLanding && localLanding.original === from && localLanding.selected === to &&
     from !== to && storedValue === localLanding.raw && !storageWarning && !pendingSync;
 }
-function localStartWorkspace(workspace, committed = false) {
+function localStartWorkspace(workspace, committed = false, syncedRaw = '') {
   if (committed) localStartHandled = true;
   if (!localLanding) return workspace;
   const {raw, original, selected} = localLanding;
   // A real save (even choosing the previously stored project) supersedes this view.
   // A hosting refresh may rebuild the same workspace without committing a change.
   if (committed || storageWarning || pendingSync || storedValue !== raw ||
-      localStorage.getItem(STORAGE_KEY) !== raw) {
+      localStorage.getItem(STORAGE_KEY) !== (syncedRaw || raw)) {
     localLanding = null;
     return workspace;
   }
+  if (syncedRaw) localLanding.raw = syncedRaw;
   if (selected === original || workspace?.selected !== original ||
       !workspace.projects.some(p => p.id === selected)) return workspace;
   return {...workspace, selected};
@@ -66,6 +67,7 @@ window.JiepaiLocalStart = function () {
   localLanding = {raw:storedValue, original:project.id, selected:target?.id ?? project.id, role:target ? '' : project.role};
   if (target) state = {...state, selected:target.id};
   render();
+  if (target && typeof ProjectStudio!=='undefined') ProjectStudio.saved();
   return true;
 };
 function activeRole() {

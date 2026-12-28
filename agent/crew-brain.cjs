@@ -102,7 +102,14 @@ function prompt(store,job,md,project,sources=[],summary='',candidate=null,import
   if(candidate?.programs?.length)instructions.push('可选择已授权的固定测试 {"type":"test","program":"programs 中的 key","expected":"依据测试规范预期的末行输出"}，仅允许一项。不要预测结果，真实检查由平台回执。');
   if(active&&store.network&&job.task_id&&permits('windows-test'))
     instructions.push('如果任务明确需要 Windows 连通性验证，提交 {"type":"windows-test","text":"测试理由"}。只申请固定的隔离 WindowsSmoke，不运行用户程序、不接受自定义命令。排队不代表通过。');
-  if(active)instructions.push('记录实际进度用 {"type":"progress","taskId":"已有任务id","text":"本次进度"}，不得擅自完成任务。');
+  if(active){
+    instructions.push('记录实际进度用 {"type":"progress","taskId":"已有任务id","text":"本次进度与证据"}。省略 status 只追加记录，保留任务状态。');
+    if(whom.kind==='director')instructions.push(
+      '逐项核对 projectMd 中任务标题后的编号、验收标准、实际成果和 delegatedResults。确认通过时，在 next 或 finish 前为每项提交 {"type":"progress","taskId":"该任务的准确编号","status":"done","text":"核实过的产物、验证结果与验收依据"}。仅在核实需要重新打开时用 "status":"todo" 并说明原因。',
+      '同名任务或阶段、成员调用结束、阶段切换都不能代替逐项验收。缺少准确 taskId 或证据时不要勾选，不要凭名称批量完成。'
+    );
+    else instructions.push('只向自己受派的任务追加进展和证据，交由总设计师核对验收。');
+  }
   if(active||whom.kind==='researcher'){
     if(sources.length){
       instructions.length=3;
