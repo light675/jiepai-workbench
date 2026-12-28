@@ -602,7 +602,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     let result;
     if(peer){
       const r=Peer.remoteChoice(req,key,lead,team);
-      result=await peer.run(Effort.bind(r,Effort.snapshot(db,key,lead,null,r)),randomUUID(),input,signal);
+      const effort=Effort.snapshot(db,key,lead,null,r);
+      result=await peer.run(Effort.bind(r,effort),randomUUID(),Effort.instruction(effort,input),signal);
       valid();
       const current=Peer.remoteChoice(req,key,lead,team);
       ensure(current.s===r.s&&current.model===r.model&&r.packet.adapter===current.packet.adapter&&r.packet.policy===current.packet.policy);
@@ -610,7 +611,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       const auth=await team.chatAuth(req,key,lead);
       valid();
       ensure(auth.textOnly&&auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth));
-      const {resource}=Effort.snapshot(db,key,lead,auth);
+      const effort=Effort.snapshot(db,key,lead,auth),{resource}=effort;
+      input=Effort.instruction(effort,input);
       const deadline=Math.min(now()+resource.timeoutSec*1000,auth.cfg.expiresAt);
       result=await Peer.freeAttempt({resource,signal,deadline,current:()=>{valid();return team.recheckChat(req,key,auth);}},async()=>{
         valid();
@@ -674,6 +676,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         '当前无任务时只熟悉职责，等待用户。任务期间只处理已授权目标。普通问答后发送 ready，工程中用 report 报进度，做完发 finish。'+
         '总设计师验收时按 projectMd 中的任务编号向秘书报告 accepted 和验收依据，收到回执再推进下一阶段。只验收有证据的具体任务。'+
         '总设计师派工后发 ready 等待成员回报，收到后读 context 接续。连续模式下，所有约定目标达成才发 finish。遇到故障检查产物，修复、接手或改派。'};
+    if(r.preference)data.roleMd=r.preference+'\n'+data.roleMd;
     if(r.work&&r.workJob&&r.roleRevision!==r.workJob.revision&&r.briefingDelivered!==r.workJob.revision&&data.roleMd?.trim()){
       const person=roster.team.config.members.find(m=>m.id===member);
       data.roleBriefing={name:person.name,role:person.role||require('../dist/agent-roster.js').roles[person.kind]?.[0]||person.kind,
@@ -882,11 +885,22 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         Effort.record(db,key,j.id,effort);
         touch(key,j.id,'running');
       });
-      if(interactive(j)){
+      const tty=interactive(j);
+      // A peer note arriving after restart has no work PTY to reuse.
+      // Answer it in the source room via the role's text CLI, without
+      // granting a shell or diverting any user/engineering conversation.
+      const peerNote=tty&&!workspace&&member.kind==='secretary'&&effort.resource.channel==='agy'&&
+        !j.parent&&j.root===j.message&&j.directive==='discuss'&&
+        !terminals.current(key,j.member)?.work;
+      const author=peerNote&&db.prepare('SELECT speaker FROM messages WHERE scope=? AND channel=? AND id=?')
+        .get(key,j.channel,j.message)?.speaker;
+      const replyOnly=!!author&&author!==j.member&&T.roster(db,key).ids.includes(author)&&
+        Chat.room(db,key,j.channel,{member:j.member},true).kind!=='direct';
+      if(tty&&!replyOnly){
         await terminalTurn(j,h,req,workspace,remote,auth,effort);
         return;
       }
-      const sources=[],candidate=workspace?null:Checks.version(store,panel(),j,member.kind);
+      const sources=[],candidate=workspace||replyOnly?null:Checks.version(store,panel(),j,member.kind);
       const canTest=()=>Work.active(j.directive)&&permits(j,'test');
       if(candidate&&canTest()){
         // Preserve the test engineer's automatic check. Other members can
@@ -918,9 +932,9 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
           },65).unref();
         };
         if(again){clearTimeout(h.timer);h.timer=null;onText('');}
-        const input=write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),
+        const input=Effort.instruction(effort,write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),
           sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!work,correction,correctionAllowed(req,j),
-          action=>permits(j,action)));
+          action=>permits(j,action),replyOnly)));
         h.phase=again?'汇总公开资料':'调用角色工具';
         let result,fix='';
         const attempt=new AbortController(),inspection=new AbortController();
@@ -950,7 +964,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
             const dir=fs.mkdtempSync(path.join(store.folder,'crew-'));
             privateDirs.push(dir);
             h.sent=true;
-            return local.driver.start({resource,version:auth.check,dir,input,onText:text=>{onActivity('text');onText(text);},signal,
+            return local.driver.start({resource,version:auth.check,dir,input,replyOnly,onText:text=>{onActivity('text');onText(text);},signal,
               ...(work?{workDir:work.dir}:{}),timeoutMs:work?Peer.workTimeout(deadline):Math.max(1,deadline-now()),emit:e=>onActivity(e.name),
               onPid:pid=>{if(!closed)write(()=>db.prepare('UPDATE crew_jobs SET pid=? WHERE id=?').run(pid,j.id));}}).done;
           });
@@ -977,6 +991,11 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         return result.output;
       }
       let out=await run(false,repair||'');
+      if(replyOnly){
+        check(j,h);
+        write(()=>complete(req,j,{summary:out.summary,actions:[]},[],null));
+        return;
+      }
       const research=Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='search');
       if(research&&permits(j,'search')){
         h.phase='检索公开资料';

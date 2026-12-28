@@ -187,7 +187,7 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
       return prev;
     }
     if(running(prev)){ensure(!prev.pending,'原角色仍在工作。');end(prev,'切换工程或模型。');}
-    const r={key,member,signature,id:randomUUID(),work:!!workspace,req,verify,job,workspace,
+    const r={key,member,signature,preference:effort.preference,id:randomUUID(),work:!!workspace,req,verify,job,workspace,
       workJob:workspace?(Work.active(job?.directive)?job:prev.workJob):undefined,
       expires:choice?.s.info.expires||auth.cfg.expiresAt,cols,rows,model:effort.model,
       state:'starting',reason:'正在启动角色终端',viewers:new Set(),buffer:[],seq:0,bytes:0,abort:new AbortController()};

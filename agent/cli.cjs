@@ -230,9 +230,9 @@ function preview(onText){
     try{Promise.resolve(onText(text)).catch(()=>{});}catch{}
   };
 }
-function observer(channel,emit,expectedModel,onText,direct=false){
+function observer(channel,emit,expectedModel,onText,direct=false,replyOnly=false){
   const publish=preview(onText);
-  const answer=direct?projectAnswer:parse;
+  const answer=replyOnly?text=>({summary:projectAnswer(text).summary,actions:[]}):direct?projectAnswer:parse;
   // A single failing command can be reported in multiple snapshots. The
   // director needs one incident per tool call, without seeing the raw IDs.
   const failedCalls=new Set();
@@ -507,11 +507,11 @@ function cli({fixture=null}={}){
     const {actual,x,workDir}=verified(options);
     return require('./role-process.cjs').launch({...options,...x,actual,workDir});
   }
-  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText,workDir}){
+  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText,workDir,replyOnly=false}){
     const direct=workDir!==undefined,agy=resource.channel==='agy';
     const {actual,x,workDir:checked}=verified({resource,version,dir,workDir});
     workDir=checked;
-    const reader=observer(resource.channel,emit,actual,onText,direct);
+    const reader=observer(resource.channel,emit,actual,onText,direct,replyOnly&&agy&&!direct);
     const proc={exe:x.exe,args:mapped(resource,argsFor(resource,direct,version)),cwd:direct?workDir:dir,env:x.env};
     const options=direct&&!fake?require('./direct-sandbox.cjs').wrap({...proc,dir}):proc;
     const handle=launch({...options,stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,

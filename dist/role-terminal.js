@@ -10,59 +10,72 @@ window.RoleTerminal=(()=>{
   const online=s=>s?.state==='starting'||s?.state==='live';
   function info(m){
     const tty=m.crew?.terminal;
-    if(!tty?.available||!m.scope||m.sample||m.expired||m.fromHosting||m.health?.capabilities?.simulate)return;
+    if(m.sample||m.fromHosting||m.health?.capabilities?.simulate)return;
     const person=m.roster.find(r=>r.id===m.channel);
     if(!person)return;
-    const s=tty.sessions?.[person.id];
-    if(s&&(!s.id||s.member!==person.id))return;
+    const session=tty?.available&&m.scope&&!m.expired&&tty.sessions?.[person.id];
+    const s=session?.id&&session.member===person.id?session:null;
     let map=roles.get(m);
     if(!map){map=new Map();roles.set(m,map);}
     const key=scope(m);
     let view=map.get(key);
-    if(s&&view?.id!==s.id){
-      const note=!view?'':s.work&&!view.work?'已从讨论切换到工程目录，原消息仍可查看。':
+    if(!view||view.id!==s?.id){
+      const note=!view?.id||!s?'':s.work&&!view.work?'已从讨论切换到工程目录，原消息仍可查看。':
         s.model!==view.model?'已切换模型并新建终端，原消息仍可查看。':'';
-      view={id:s.id,work:s.work,model:s.model,note,history:false};
+      view={id:s?.id,work:s?.work,model:s?.model,note,history:false};
       map.set(key,view);
     }
     return {tty,s,person,view,key};
   }
-  function canOpen(m){
-    return !m.issue&&!m.loadingTeam&&m.crew.mode==='open'&&m.control==='open'&&
-      m.crew.readiness?.[m.channel]?.ready!==false;
+  function block(m){
+    if(m.expired||m.issue)return '工作区连接已断开，请重新连接。';
+    if(m.loadingTeam||!m.health)return '正在读取团队和终端状态…';
+    if(!m.health.ready)return m.health.reason||'工作区还未就绪，请重新连接。';
+    if(!m.scope)return '保存项目后可以使用角色终端。';
+    if(m.cooperation?.global==='stopped')return '全局派发已停止，请先恢复工作区。';
+    if(!m.crew?.terminal?.available)return '工作端暂未提供交互终端，请检查服务和连接。';
+    if(m.control!=='open'||m.crew.mode!=='open')return '项目已暂停或停止，请先恢复项目。';
+    if((m.crew.members?.[m.channel]||'open')!=='open')return '成员已暂停或停止，请先恢复成员。';
+    const readiness=m.crew.readiness?.[m.channel];
+    if(readiness?.ready===false)return readiness.message||'请先配置角色模型和工作端。';
+    if(m.crew.jobs?.some(j=>j.member===m.channel&&['running','queued','waiting','stopping','paused'].includes(j.state)))
+      return '成员已接到任务，请等待终端就绪。';
+    return '';
   }
-  // Explicit task handoffs and quotes are message drafts. Never inject
-  // their text into a connected terminal or hide it behind the terminal.
+  // A quote or task handoff is only a draft. Never inject its text into a CLI.
   function revealDraft(m){
     const data=info(m);
-    if(data?.view&&online(data.s)){data.view.history=true;m.toBottom=true;}
+    if(data?.view){data.view.history=true;m.toBottom=true;}
   }
   function view(m){
     const data=info(m);
     if(!data)return;
     const {s,view:v,person}=data;
     const check=StudioUI.briefing(m,person.id);
-    if(!online(s)){
-      const reason=check?.reason||s?.reason||(!check&&s?.state==='closed'?'终端已结束':'');
-      const title=!canOpen(m)?m.crew.readiness?.[m.channel]?.message||'请核对项目状态和角色设置':
-        '只启动 '+person.name+' 的 CLI。连接终端不代表已登录，请自行核对登录、工程信任与权限提示。切换会话不会退出。';
-      const button='<small class="role-open-note" title="'+esc(title)+'">登录与授权由你确认</small>'+
-        '<button class="ag-btn ag-quiet role-open" type="button" data-ag="tty-open" data-id="'+esc(person.id)+
-        '" title="'+esc(title)+'"'+(canOpen(m)?'':' disabled')+'>打开终端</button>';
-      return {button,panel:reason||check?'<div role="status" class="role-exit">'+(check?.badge||'')+
-        (check&&reason?' · ':'')+esc(reason)+'</div>':''};
-    }
-    const visible=!v.history,id=' data-id="'+esc(s.id)+'"',attr=' type="button" class="ag-btn ag-quiet"'+id;
-    const name=s.work?'工程目录':'讨论目录',hint=StudioUI.terminalHint(m,person.id);
-    const panel='<div class="role-bar" data-role-session="'+esc(s.id)+'">'+
-      '<div class="role-switch" role="group" aria-label="私聊视图">'+
+    const active=online(s),visible=!v.history,id=' data-id="'+esc(active?s.id:person.id)+'"',attr=' type="button" class="ag-btn ag-quiet"'+id;
+    const tabs='<div class="role-switch" role="group" aria-label="私聊视图">'+
       '<button'+attr+' data-ag="tty-show" aria-pressed="'+visible+'">终端</button>'+
       '<button'+attr+' data-ag="tty-history" aria-pressed="'+!visible+'" title="查看历史消息、草稿和附件">消息记录'+
       (visible&&m.retry?.[person.id]?'<small>待核对</small>':
-        visible&&(m.drafts?.[person.id]?.trim()||m.linked?.[person.id])?'<small>草稿</small>':'')+'</button></div>'+
-      '<div class="role-state"'+(visible?' data-connection="'+(m.live?'live':'poll')+'"':'')+'><span class="role-place" title="'+esc(s.model||name)+'">'+name+'</span>'+
+        visible&&(m.drafts?.[person.id]?.trim()||m.linked?.[person.id])?'<small>草稿</small>':'')+'</button></div>';
+    const connection=' data-connection="'+(m.live?'live':'poll')+'"';
+    const controls=window.Crew?.controls?.(m,person.id)||'';
+    if(!active){
+      const reason=block(m),error=v.error||s?.reason||check?.reason;
+      const state=v.pending?'连接中':reason?'暂不可用':v.error||s?.state==='failed'?'连接失败':s?.state==='closed'?'终端已结束':'尚未连接';
+      const note=v.pending?'正在启动 '+person.name+' 的 CLI…':reason||error||'打开后可直接与角色讨论。切换会话时，终端会继续运行。';
+      const open='<button type="button" class="ag-btn ag-primary role-open" data-ag="tty-open" data-id="'+esc(person.id)+
+        '" title="只连接此角色的 CLI，不会自动开工"'+(reason||v.pending?' disabled':'')+'>'+(v.pending?'连接中…':error?'重新连接':'打开终端')+'</button>';
+      const panel='<div class="role-bar">'+tabs+'<div class="role-state"'+connection+'><span data-role-status role="status" data-tone="'+
+        (v.pending?'wait':reason||error?'error':'idle')+'">'+state+'</span>'+(check?.badge||'')+'</div>'+controls+'</div>'+
+        (visible?'<section class="role-status-empty"><strong>'+esc(person.name)+' 的交互终端</strong><p>'+esc(note)+'</p>'+open+'</section>':'');
+      return {visible,panel};
+    }
+    const name=s.work?'工程目录':'讨论目录',hint=StudioUI.terminalHint(m,person.id);
+    const panel='<div class="role-bar" data-role-session="'+esc(s.id)+'">'+
+      tabs+'<div class="role-state"'+connection+'><span class="role-place" title="'+esc(s.model||name)+'">'+name+'</span>'+
       '<span data-role-status role="status">连接中</span>'+(check?.badge||'')+'</div>'+
-      (visible?window.Crew?.controls?.(m,person.id)||'':'')+
+      controls+
       '<button'+attr+' data-ag="tty-reconnect" hidden>重连</button>'+
       '<button'+attr+' data-ag="tty-close" aria-haspopup="dialog">结束终端</button></div>'+
       (hint?'<div role="status" class="role-attention">'+esc(hint)+'</div>':
@@ -76,8 +89,8 @@ window.RoleTerminal=(()=>{
     if(!data||!valid())return;
     const {s,person,view:v,key}=data;
     const open=action==='tty-open';
-    if(open?id!==person.id||online(s)||!canOpen(m):!online(s)||id!==s.id)return;
     if(action==='tty-show'||action==='tty-history'){
+      if(id!==(online(s)?s.id:person.id))return;
       v.history=action==='tty-history';
       v.note='';
       if(v.history)m.toBottom=true;
@@ -85,6 +98,7 @@ window.RoleTerminal=(()=>{
       if(!v.history&&current?.id===id)current.term.focus();
       return;
     }
+    if(open?id!==person.id||online(s)||v.pending||block(m):!online(s)||id!==s.id)return;
     if(action==='tty-reconnect'){
       if(current?.id===id)current.connect();
       return;
@@ -93,8 +107,15 @@ window.RoleTerminal=(()=>{
       if(!valid()||key!==scope(m)||info(m)?.s?.id!==s?.id)return;
       return perform(async()=>{
         const apply=Crew.receiver(m,draw);
-        const next=await AgentClient.request('/crew/terminal',{...m.scope,member:person.id,...open?
-          {op:'open',cols:100,rows:28}:{op:'close',id}});
+        if(open){v.history=false;v.pending=true;v.error='';draw();}
+        let next;
+        try{
+          next=await AgentClient.request('/crew/terminal',{...m.scope,member:person.id,...open?
+            {op:'open',cols:100,rows:28}:{op:'close',id}});
+        }catch(error){
+          if(open)v.error=error.message||'未能打开终端，请重试。';
+          throw error;
+        }finally{v.pending=false;}
         if(!valid()||key!==scope(m))return;
         apply(next);draw();
         if(open&&current?.id===info(m)?.s?.id)current?.term.focus();
@@ -113,6 +134,14 @@ window.RoleTerminal=(()=>{
     el.querySelector('[data-keep]').onclick=()=>el.close();
     el.querySelector('[data-end]').onclick=()=>{el.close();void change();};
     el.showModal();
+  }
+  // Only a deliberate selection starts a new CLI. Snapshot refresh, layout
+  // changes and a restored room can attach to a live PTY but never launch one.
+  function select(m){
+    const data=info(m);
+    if(!data)return false;
+    data.view.history=false;
+    return !online(data.s)&&!data.view.pending&&!block(m);
   }
   function theme(){
     const css=getComputedStyle(document.documentElement);
@@ -295,5 +324,5 @@ window.RoleTerminal=(()=>{
     };
   }
   window.addEventListener('pagehide',detach);
-  return Object.freeze({view,handle,mount,detach,revealDraft});
+  return Object.freeze({view,handle,mount,detach,revealDraft,select});
 })();

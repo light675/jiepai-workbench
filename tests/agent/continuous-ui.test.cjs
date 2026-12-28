@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {lab,ready,click}=require('../../qa/ui-agent.cjs');
+const {lab,ready,click,legacyDraft}=require('../../qa/ui-agent.cjs');
 const {isolated}=require('../../qa/global-team-lab.cjs');
 const refresh=p=>p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
 
@@ -14,6 +14,7 @@ test('持续调度 · 旧项目主动接手保留草稿，区分排队、接手�
   });
   const p=await tab('agent',ready());
   await p.locator('#ag-root [data-connection=live]').waitFor();
+  const draft=await legacyDraft(p,'未发消息，请保留。');
   const lead=await p.locator('.ag-log').getAttribute('data-room');
   const peer=await p.locator('.ag-peers .ag-person[data-ag=talk][aria-pressed=false]').first().getAttribute('data-id');
   const scope=await p.evaluate(()=>AgentWorkflow.scope()),messageId=randomUUID();
@@ -38,18 +39,17 @@ test('持续调度 · 旧项目主动接手保留草稿，区分排队、接手�
     current.jobs.unshift(next);
     await r.fulfill({json:current});
   });
-  const draft=p.locator('#ag-compose textarea');
-  await draft.fill('未发消息，请保留。');
+
   current.resumeFrom=old.id;
   await refresh(p);
   await resume.waitFor();
-  assert.match(await p.locator('.ag-footnote').innerText(),/先检查已有改动/);
+  assert.match(await resume.getAttribute('title'),/先核对已有工程改动/);
   assert.equal(requests.length,0);
   await resume.click();
   await status.filter({hasText:'排队中'}).waitFor();
   assert.deepEqual(requests,[{...scope,job:old.id,workChallenge:'scope-proof'}]);
   assert.equal(await resume.count(),0);
-  assert.equal(await draft.inputValue(),'未发消息，请保留。');
+  assert.equal(await draft.textContent(),'未发消息，请保留。');
   const past=p.locator('.crew-job[data-job-state=history]');
   assert.equal(await past.count(),2);
   assert.doesNotMatch((await past.allInnerTexts()).join(''),/未自动重试/);
@@ -82,7 +82,8 @@ test('持续调度 · 旧项目主动接手保留草稿，区分排队、接手�
     assert.equal(await count('busy'),'0');assert.equal(await count('wait'),wait);
   }
   await click(p,'layout','chat');await status.filter({hasText:'已完成'}).waitFor();
-  assert.equal(await draft.inputValue(),'未发消息，请保留。');
+  await click(p,'tty-history');
+  assert.equal(await draft.textContent(),'未发消息，请保留。');
   assert.match(await p.locator('.crew-job[data-job-state=done]').innerText(),/已完成.*已核验交付结果/);
   assert.equal(requests.length,1);
   const recognized=await p.evaluate(lead=>{

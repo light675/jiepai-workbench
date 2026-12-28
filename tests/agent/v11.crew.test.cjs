@@ -432,9 +432,9 @@ test('角色终端 · 仅确认已退出才接续，成员阻塞回到同一总�
 });
 // Use the normal project, grants, scheduler, role files and mailbox. Only the
 // model provider and PTYs are fixtures, with a different resource for each role.
-function teamStartup(t,studio=Studio){
+function teamStartup(t,studio=Studio,secretaryAgy=false){
   const unavailable=new Set(),failed=new Set(),started=[];
-  const model=m=>'test/'+m.kind;
+  const model=m=>secretaryAgy&&m.kind==='secretary'?'gemini-test':'test/'+m.kind;
   const globalTeam={...GT,
     chatAllowed:(_req,_key,id)=>!unavailable.has(id),
     async chatAuth(req,key,id){
@@ -442,7 +442,7 @@ function teamStartup(t,studio=Studio){
       assert.ok(m&&!unavailable.has(id));
       return {m,textOnly:true,cfg:{expiresAt:Date.now()+60000,policyHash:hash('test-policy')},
         tool:'tool-'+m.kind,check:{version:'test'},node:{id:'local'},
-        resource:{channel:'opencode',model:model(m),roleSelected:true,timeoutSec:30}};
+        resource:{channel:secretaryAgy&&m.kind==='secretary'?'agy':'opencode',model:model(m),roleSelected:true,timeoutSec:30}};
     },
     recheckChat:(_req,_key,auth)=>!unavailable.has(auth.m.id)&&auth.resource.model===model(auth.m)};
   const c=setup(t,()=>({summary:'未授权的候选方案'}),{globalTeam,studio});
@@ -1331,4 +1331,60 @@ test('真实结果必须匹配授权 model，配对执行端只接收有效文�
   assert.equal(observed.length,1);
   assert.ok(sent.length>=2);
   assert.deepEqual(fs.readdirSync(dir),[]);
+});
+
+test('同伴单独向 agy 秘书留言时按原会话回帖一次，用户私聊仍然进终端',async t=>{
+  const c=teamStartup(t,Studio,true);
+  const {director,secretary}=c.ids;
+  c.send('请向秘书核对进展',{channel:director});
+  await c.until(()=>!!c.current(director));
+  const lead=c.current(director).opt.request;
+  lead({type:'context'});
+  const {channel,id}=lead({type:'ask',to:secretary,text:'请回复进展。'});
+  lead({type:'ready'});
+  let attempts=0;
+  c.local.driver.start=opts=>{
+    attempts++;
+    assert.equal(opts.replyOnly,true);
+    assert.equal(opts.workDir,undefined);
+    assert.equal(opts.resource.channel,'agy');
+    const input=JSON.parse(opts.input.split('\n').at(-1));
+    assert.equal(input.question.from,director);
+    assert.equal(input.role,'secretary');
+    return {done:Promise.resolve({output:{summary:'已核实。',actions:[{type:'ask',to:[director],text:'不能重新唤醒'}]}})};
+  };
+  const jobs=await c.drain();
+  assert.equal(attempts,1);
+  assert.equal(jobs.length,2);
+  assert.equal(c.current(secretary),undefined);
+  assert.equal(lead({type:'read',to:channel}).items.filter(m=>m.speaker===secretary&&m.text==='已核实。').length,1);
+  assert.equal(c.db.prepare('SELECT l.ref FROM messages m JOIN message_links l ON l.message_id=m.id WHERE m.channel=? AND m.speaker=?').get(channel,secretary).ref,id);
+  c.send('你好',{channel:secretary});
+  await c.until(()=>!!c.current(secretary));
+  const ask=c.current(secretary).opt.request;
+  assert.equal(ask({type:'context'}).question.from,'user');
+  ask({type:'ready'});
+  await c.drain();
+  assert.equal(attempts,1);
+});
+
+test('四档推理偏好 · 终端收到所选强度，远端不附加虚构的变体',async t=>{
+  const c=teamStartup(t),lead=c.ids.director;
+  const effort=require('../../agent/crew-effort.cjs');
+  const prefix='effort/member/'+hash(JSON.stringify([lead,'opencode','test/director']))+'/';
+  c.db.prepare('INSERT INTO crew_receipts(scope,id,at) VALUES(?,?,?)').run(c.key,prefix+'pref-ultra',Date.now());
+  c.send('请讨论测试策略',{channel:lead});
+  await c.until(()=>!!c.current(lead));
+  const {opt}=c.current(lead);
+  assert.equal(opt.resource.model,'test/director');
+  assert.equal(opt.resource.effort,undefined);
+  assert.match(opt.request({type:'context'}).roleMd,/推理偏好为极高/);
+  const remote={channel:'opencode',model:'test/director',source:{catalog:['test/director']},packet:{model:'test/director'}};
+  const shot=effort.snapshot(c.db,c.key,lead,null,remote);
+  assert.equal(effort.bind(remote,shot),remote);
+  assert.equal(effort.bind(remote,shot).packet.effort,undefined);
+  assert.match(effort.instruction(shot,'任务'),/^推理偏好为极高.*\n任务$/);
+  opt.request({type:'ready'});
+  const jobs=await c.drain();
+  assert.equal(jobs[0].effort,'pref-ultra');
 });

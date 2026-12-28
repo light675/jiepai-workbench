@@ -109,7 +109,7 @@ window.Crew=(()=>{
       (members?'<select data-ag-change="effort-member" aria-label="选择要调整推理强度的成员" title="仅切换设置对象，不会点名或发消息"'+
         (readonly?' disabled':'')+'>'+members.map(p=>effortOption(p.id,p.name+' · '+StudioUI.role(p),id)).join('')+'</select>':'')+
       '<span data-effort-model title="'+esc(displayed||hint)+'">'+esc(displayed||(m.loadingTeam?'正在读取模型…':'未配置模型'))+'</span>'+
-      '<label>推理<select data-ag-change="effort" aria-label="'+esc(person.name)+'的推理强度" title="'+esc(title)+'"'+
+      '<label>'+(config?.preference?'推理偏好':'推理')+'<select data-ag-change="effort" aria-label="'+esc(person.name)+'的推理强度" title="'+esc(title)+'"'+
         (readonly||!available?' disabled':'')+'>'+values.map(x=>effortOption(x,StudioUI.effortLabel(x,config?.defaultLevel),value)).join('')+'</select></label>'+
       '<small data-effort-status role="status" aria-live="polite" data-error="'+!!status?.error+'">'+
       esc(status?.text||(profile||obsolete?hint:!available&&config?.hint||''))+'</small></span>';
@@ -144,7 +144,7 @@ window.Crew=(()=>{
         if(!saved||saved.model!==model||saved.channel!==channel||saved.value!==value)
           throw Error('成员设置已变化，请刷新后核对。');
         update(m,next);
-        const success=v.effortNotice={member,model,text:'已保存 · 下次调用生效'};
+        const success=v.effortNotice={member,model,text:saved.preference?'已保存 · 下次任务或新终端生效':'已保存 · 下次调用生效'};
         setTimeout(()=>{if(valid()&&v.effortNotice===success){v.effortNotice=null;v.draw();}},3000);
       }catch(e){
         if(valid())v.effortNotice={member,model,error:true,text:e.message||'未确认保存结果，请刷新后核对。'};

@@ -86,4 +86,22 @@ async function restore(p,w){
   await p.locator('#dialog [data-action=apply-import]').click();await closed(p);
 }
 const task=async(p,id='b')=>(await read(p)).projects[0].tasks.find(t=>t.id===id);
-module.exports={legacyProject,openPanel,openLegacyTeam,pick,click,nav,ready,lab,preview,submit,closed,dispatch,history,approve,complete,restore,task,read};
+// Load a draft written by the old private-chat composer. The new history
+// view may show this text but must never type or send it on the user's behalf.
+async function legacyDraft(p,text){
+  await p.evaluate(text=>{
+    const key='jiepai-agent-desk:'+JSON.stringify([state.selected,ProjectAccess.identity()?.generation||'']);
+    const room=document.querySelector('.ag-log').dataset.room;
+    const data=JSON.parse(sessionStorage.getItem(key)||'{}');
+    data.drafts={...data.drafts,[room]:text};
+    sessionStorage.setItem(key,JSON.stringify(data));
+  },text);
+  await p.reload();
+  await p.locator('#ag-root [data-connection=live]').waitFor();
+  await click(p,'tty-history');
+  const draft=p.locator('[data-role-draft] p').first();
+  await draft.filter({hasText:text}).waitFor();
+  assert.equal(await p.locator('#ag-compose').count(),0);
+  return draft;
+}
+module.exports={legacyDraft,legacyProject,openPanel,openLegacyTeam,pick,click,nav,ready,lab,preview,submit,closed,dispatch,history,approve,complete,restore,task,read};

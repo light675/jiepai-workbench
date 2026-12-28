@@ -76,6 +76,13 @@ test('对话 · 未配置允许保存但不运行，消息旁持久显示原因�
   await waitDialog(p);
   assert.equal(await ui(p).locator('aside .gt-active').getAttribute('data-id'),'director');
   await p.keyboard.press('Escape');
+  assert.equal(await p.locator('#ag-compose').count(),0);
+  assert.ok(!await p.locator('[data-ag=tty-open]').isEnabled());
+  const who=await p.locator('.ag-log').getAttribute('data-room');
+  await click(p,'talk','team');
+  await click(p,'coop','compose');
+  await p.locator('#ag-coop [name=mentions][value="'+who+'"]').check();
+  await p.locator('#ag-coop [type=submit]').click();await p.locator('#dialog').waitFor({state:'hidden'});
   await input(p).fill('先讨论，暂不开工');await p.locator('#ag-compose [type=submit]').click();
   const receipt=p.locator('.ag-post .crew-receipt[data-queued=false]');
   await receipt.waitFor();assert.match(await receipt.innerText(),/未调用模型.*选择模型/);
@@ -83,7 +90,7 @@ test('对话 · 未配置允许保存但不运行，消息旁持久显示原因�
   const current=await crew(p);
   assert.equal(current.jobs.length,0);assert.equal(current.directive,'discuss');
   assert.equal(f.calls.includes('run'),false);
-  const who=await p.locator('.ag-log').getAttribute('data-room');
+  await click(p,'talk',who);
   await p.route('**/api/agent/crew?*',r=>r.fulfill({json:current}));
   for(const [k,section] of [['CHAT_OFF','tools'],['APPLY_TEAM','teams'],['OFFLINE','tools'],['MODEL_UNAVAILABLE','roles'],['PAUSED'],['STOPPED']]){
     current.readiness[who]={ready:false,code:k,message:'状态 <img> '+k};await refresh(p);

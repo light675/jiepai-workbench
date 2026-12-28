@@ -225,7 +225,7 @@ function guide(node,windows,shortcuts=false){
     contextCommand,
     '如果 context 带有 roleBriefing，先在本终端用一行说明你的姓名、角色和职责。只有角色文档、没有本轮任务时，发 ready 后待命。不要替别人报告完成。',
     '同伴通信请照下面列出会话的命令替换 JSON。Windows 使用 PowerShell。私聊默认直接在终端答复用户，不要为同一答复重复调用 send。',
-    ...(shortcuts?['若快捷命令不可用，请将下面的 list 换成 context 或 ready。']:[]),
+    ...(shortcuts?['查看会话列表只运行 jiepai-list，读取项目群前十条只运行 jiepai-team。仅其他操作使用以下 JSON 示例。']:[]),
     run('{"type":"list"}'),
     '读取项目群 {"type":"read","to":"team","after":0}。after 使用上次返回的序号。to 也可以是 user、成员 ID 或参与的会话 ID。',
     '主动提问用 {"type":"ask","to":"成员ID","text":"问题"}。给多人时 to 用 ID 数组。群里提问用 {"type":"ask","to":"team","mentions":["成员ID"],"text":"问题"}，只通知点名对象。',
@@ -308,8 +308,8 @@ async function openMailbox({dir,request,shortcuts=false,loopback=false}){
     if(loopback)endpoint={host:'127.0.0.1',port:0,exclusive:true};
     write(helper,source);
     const node=process.execPath;
-    if(shortcuts)for(const type of ['context','ready']){
-      const json=JSON.stringify({type});
+    if(shortcuts)for(const type of ['context','ready','list','team']){
+      const json=JSON.stringify(type==='team'?{type:'read',to:'team',after:0}:{type});
       const fixed=path.join(dir,'jiepai-'+type+(windows?'.cmd':''));
       write(fixed,windows?'@echo off\r\necho '+json+'| "%JIEPAI_MAIL_NODE%" "%~dp0role-post.cjs"\r\n':
         "#!/bin/sh\nprintf '%s\\n' '"+json+"' | \"$JIEPAI_MAIL_NODE\" \"$JIEPAI_MAIL_HELPER\"\n");

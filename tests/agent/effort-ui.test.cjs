@@ -1,12 +1,12 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {lab,ready,click}=require('../../qa/ui-agent.cjs');
+const {lab,ready,click,legacyDraft}=require('../../qa/ui-agent.cjs');
 const {isolated}=require('../../qa/global-team-lab.cjs');
 const {cli}=require('../../agent/cli.cjs');
 const live=p=>p.locator('#ag-root [data-connection=live]').waitFor();
 const crew=p=>p.evaluate(()=>AgentClient.request('/crew?'+new URLSearchParams(AgentWorkflow.scope())));
-const box=(p,member,where='#ag-compose')=>p.locator(where+' [data-crew-effort][data-member="'+member+'"]');
+const box=(p,member,where='.ag-chat')=>p.locator(where+' [data-crew-effort][data-member="'+member+'"]');
 const level=area=>area.locator('select[data-ag-change=effort]');
 const status=area=>area.locator('[data-effort-status]');
 
@@ -84,11 +84,11 @@ test('推理强度 · 同模型成员分别保存，私聊、群聊和资料互�
   assert.equal(await level(primary).inputValue(),'default');
   assert.match(await level(primary).locator('option:checked').innerText(),/跟随模型.*低/);
   assert.deepEqual(await level(primary).locator('option').evaluateAll(os=>os.map(o=>o.value)),['default',...initial.levels]);
-  await draft.fill('给总设计师的未发送草稿');
+  const old=await legacyDraft(p,'给总设计师的未发送草稿');
   const first=await save(p,primary,'high');
   assert.deepEqual(first,{...scope,member:lead,model,channel:initial.channel,value:'high',expected:'default'});
   await level(primary).press('Control+Enter');
-  assert.equal(await draft.inputValue(),'给总设计师的未发送草稿');
+  assert.equal(await old.textContent(),'给总设计师的未发送草稿');
   const separate=await p.evaluate(async()=>{
     const api=AgentClient.request,scope=AgentWorkflow.scope('second'),query='?'+new URLSearchParams(scope);
     await api('/global-team/initialize',scope);
@@ -117,12 +117,16 @@ test('推理强度 · 同模型成员分别保存，私聊、群聊和资料互�
   const third=await save(p,profile,'default');assert.equal(third.expected,'low');
   await click(p,'layout','chat');await click(p,'talk',other);
   assert.equal(await level(secondary).inputValue(),'default');
-  await click(p,'talk',lead);assert.equal(await draft.inputValue(),'给总设计师的未发送草稿');
+  await click(p,'talk',lead);await click(p,'tty-history');assert.equal(await old.textContent(),'给总设计师的未发送草稿');
   assert.equal(await level(primary).inputValue(),'high');
   assert.deepEqual(posts,Array(3).fill('/api/agent/crew/effort'));
   assert.equal((await crew(p)).jobs.length,0);assert.equal(runs.length,0);
   await p.reload();await live(p);await primary.waitFor();
   assert.equal(await level(primary).inputValue(),'high');
+  await click(p,'talk','team');
+  await click(p,'coop','compose');
+  await p.locator('#ag-coop [name=mentions][value="'+lead+'"]').check();
+  await p.locator('#ag-coop [type=submit]').click();await p.locator('#dialog').waitFor({state:'hidden'});
   await draft.fill('请回答测试问题');await p.locator('#ag-compose [type=submit]').click();
   const job=p.locator('.crew-job:is([data-job-state=done],[data-job-state=failed])');
   await job.waitFor({timeout:12000});
@@ -143,6 +147,7 @@ test('推理强度 · 旧记录不倒填，冲突时提示并保留草稿',async
     delete json.snapshot;await r.fulfill({response,json});
   });
   const p=await tab('agent',ready());await live(p);
+  const draft=await legacyDraft(p,'保存冲突时保留的内容');
   const id=randomUUID(),lead=await p.locator('.ag-log').getAttribute('data-room');
   await p.evaluate(({channel,id})=>AgentClient.request('/messages',{...AgentWorkflow.scope(),
     id,channel,text:'测试历史回执',impact:false,taskId:''}),{channel:lead,id});
@@ -162,12 +167,12 @@ test('推理强度 · 旧记录不倒填，冲突时提示并保留草稿',async
   await p.route('**/api/agent/crew?*',r=>r.fulfill({json:current}));
   await p.route('**/api/agent/crew/effort',r=>r.fulfill({status:409,json:{error:'EFFORT_CHANGED',message:'强度已在另一窗口更新'}}));
   await p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
-  const primary=box(p,lead),draft=p.locator('#ag-compose textarea');
+  const primary=box(p,lead);
   await primary.locator('[data-effort-model]').filter({hasText:'current-model'}).waitFor();
-  await draft.fill('保存冲突时保留的内容');await level(primary).selectOption('low');
+  await level(primary).selectOption('low');
   await status(primary).filter({hasText:'另一窗口更新'}).waitFor();
   assert.equal(await level(primary).inputValue(),'high');
-  assert.equal(await draft.inputValue(),'保存冲突时保留的内容');
+  assert.equal(await draft.textContent(),'保存冲突时保留的内容');
   for(const selector of ['.crew-job','.studio-event']){
     if(selector==='.studio-event')await click(p,'history');
     const rows=p.locator(selector);
@@ -199,4 +204,43 @@ test('推理强度 · 旧记录不倒填，冲突时提示并保留草稿',async
   const reset=await save(p,secondary,'default');
   assert.equal(reset.expected,'high');assert.equal(reset.model,fixed);
   assert.ok(await level(secondary).isDisabled());
+});
+
+test('推理强度 · 未提供原生档位的 OpenCode 角色可选低、中、高和极高偏好，仍使用原模型',async t=>{
+  const f=isolated(t),{tab}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver:f.driver});
+  const p=await tab('agent',ready());await live(p);
+  const model='opencode/fixture-free';
+  const member=await p.evaluate(async model=>{
+    const api=AgentClient.request,scope=AgentWorkflow.scope(),lib=await api('/global-team');
+    const selected=lib.scans.filter(x=>x.ready&&x.channel==='opencode').map(x=>x.id);
+    const data=await api('/global-team/scan',{selected,confirmed:true,expectedRevision:lib.revision});
+    const tool=data.scans.find(x=>x.channel==='opencode'&&x.catalog.includes(model));
+    const {roles,teams,defaultTeam}=data;
+    roles.find(r=>r.kind==='engineer').models=[{tool:tool.id,name:model}];
+    const saved=await api('/global-team',{config:{roles,teams,chat:true,defaultTeam},expectedRevision:data.revision});
+    const roster=await api('/teams/roster?'+new URLSearchParams(scope));
+    const team=await api('/global-team/apply',{...scope,expectedRevision:saved.revision,expectedTeam:roster.revision,team:defaultTeam});
+    return team.members.find(r=>r.kind==='engineer').id;
+  },model);
+  await p.reload();await live(p);await click(p,'talk',member);
+  const area=box(p,member),select=level(area),config=(await crew(p)).efforts[member];
+  const options=['pref-low','pref-medium','pref-high','pref-ultra'];
+  assert.equal(config.preference,true);assert.deepEqual(config.levels,options);
+  assert.ok(await select.isEnabled());assert.equal(await p.locator('#ag-compose').count(),0);
+  const choices=await select.locator('option').evaluateAll(opts=>opts.map(o=>[o.value,o.textContent]));
+  assert.deepEqual(choices.map(x=>x[0]),['default',...options]);
+  for(const [i,label] of ['跟随模型','低','中','高','极高'].entries()){
+    assert.ok(choices[i][1].includes(label),choices[i][1]);
+  }
+  let previous='default';
+  for(const value of [...options,'default']){
+    const body=await save(p,area,value);
+    assert.equal(body.member,member);assert.equal(body.expected,previous);assert.equal(body.value,value);
+    assert.equal(body.model,model);
+    const saved=(await crew(p)).efforts[member];
+    assert.equal(saved.value,value);assert.equal(saved.effectiveModel,model);
+    assert.equal(await area.locator('[data-effort-model]').innerText(),model);
+    previous=value;
+  }
+  assert.equal((await crew(p)).jobs.length,0);assert.ok(!f.calls.includes('run'));
 });

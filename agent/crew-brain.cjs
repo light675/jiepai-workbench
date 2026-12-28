@@ -60,7 +60,7 @@ function history(db,job){
   }
   return {summary,turns:rows.slice(0,-1).map(m=>({from:m.speaker,text:m.body.slice(0,620)})),last:rows.at(-1)};
 }
-function prompt(store,job,md,project,sources=[],summary='',candidate=null,imported='',direct=false,correction='',correctable=false,permits=()=>true){
+function prompt(store,job,md,project,sources=[],summary='',candidate=null,imported='',direct=false,correction='',correctable=false,permits=()=>true,replyOnly=false){
   const {db}=store;
   const whom=role(db,job.scope,job.member),team=T.roster(db,job.scope);
   const {summary:memory,turns,last}=history(db,job);
@@ -134,6 +134,8 @@ function prompt(store,job,md,project,sources=[],summary='',candidate=null,import
     instructions.push('总设计师在检查中发现工程工具故障。先检查已有差异、运行中的子进程和已完成结果。结合 correction 仅修正本轮故障并验证，禁止重放整个任务、覆盖用户修改、重复提交或扩大权限。不确定时停止并说明原因。');
     data.correction=correction;
   }
+  if(replyOnly)instructions.splice(1,instructions.length-1,
+    '仅回答同伴这条消息。答复会自动回到原会话。不要执行命令、调用工具、外发通知或声称已做没有回执的操作。只返回 {"summary":"简短中文答复","actions":[]}。');
   const build=()=>instructions.join('\n')+'\n'+JSON.stringify(data);
   let input=build();
   if(Buffer.byteLength(input)>maxBytes){

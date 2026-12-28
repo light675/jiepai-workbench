@@ -74,7 +74,17 @@ test('项目内推理档位 · 只补齐已确认目录、跨项目隔离、并�
   const apply=(s,expectedTeam=0,expectedRevision=2)=>call('/global-team/apply',{...s,team:saved.defaultTeam,expectedTeam,expectedRevision});
   const [one,two]=await Promise.all([apply(a),apply(b)]);
   const member=one.members.find(m=>m.kind==='director').id,other=two.members.find(m=>m.kind==='director').id;
-  assert.equal((await list(a)).efforts[member].available,false);
+  const prefs=['pref-low','pref-medium','pref-high','pref-ultra'];
+  const base=(await list(a)).efforts[member];
+  assert.deepEqual(base.levels,prefs);assert.equal(base.preference,true);
+  for(const value of prefs){
+    const set=expected=>call('/crew/effort',{...a,member,model:'codex-test',channel:'codex',expected,value:expected==='default'?value:'default'});
+    const chosen=await set('default');
+    assert.equal(chosen.efforts[member].value,value);
+    assert.equal(chosen.efforts[member].effectiveModel,'codex-test');
+    assert.equal((await list(b)).efforts[other].value,'default');
+    await set(value);
+  }
   const scan=expectedRevision=>call('/global-team/scan',{expectedRevision,levelsOnly:true,confirmed:true,selected:[tool]});
   levels=['low','high','shell'];
   const refreshed=await scan(2);
@@ -98,10 +108,10 @@ test('项目内推理档位 · 只补齐已确认目录、跨项目隔离、并�
   await scan(3);
   const stale=(await list(a)).efforts[member];
   assert.equal((await list(a)).readiness[member].code,'EFFORT');
-  assert.deepEqual(stale.levels,[]);assert.equal(stale.available,true);
+  assert.deepEqual(stale.levels,prefs);assert.equal(stale.available,true);
   assert.match(stale.hint,/原档位/);
   const cleared=await edit('high','default');
-  assert.equal(cleared.efforts[member].available,false);
+  assert.equal(cleared.efforts[member].available,true);
   assert.equal(cleared.jobs.length,0);
   assert.equal(f.calls.includes('exec'),false);
 });

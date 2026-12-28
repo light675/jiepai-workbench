@@ -3,11 +3,15 @@
 .ag-chat .role-bar{flex:none;gap:12px;min-height:41px;border-bottom:1px solid var(--line);padding:0 20px;background:var(--panel)}
 .ag-chat .role-switch{align-self:stretch;gap:12px;flex:none}
 .ag-chat .role-bar .ag-btn,.ag-chat .role-open{font-size:12px;min-height:28px;padding:4px 6px}
-.ag-chat .role-open-note{margin-right:2px}
-.ag-chat:has(.role-open){container-type:inline-size}
-@container(max-width:680px){
-  .ag-chat .role-open-note{display:none}
+.ag-chat .role-status-empty{
+ flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:safe center;
+ gap:12px;padding:18px;text-align:center
 }
+.role-status-empty p{margin:0;max-width:42em;line-height:1.65;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.ag-chat .role-status-empty .role-open{padding:7px 16px;font-size:14px}
+.role-history-end{position:relative;flex:none}
+.role-draft{padding:10px 18px;border-top:1px solid var(--line);background:var(--inset);font-size:13px;max-height:25%;overflow:auto}
+.role-draft p{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0;user-select:text}
 .ag-chat .role-switch .ag-btn{padding-inline:2px;height:100%;position:relative;border-radius:0}
 .ag-chat .role-switch button[aria-pressed=true]{color:var(--accent);font-weight:600}
 .ag-chat .role-switch button[aria-pressed=true]::after{

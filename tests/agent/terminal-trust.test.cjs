@@ -34,7 +34,7 @@ for(const channel of ['codex','agy']){
         assert.equal(bare.filter(v=>v==='--settings').length,1);
         const settings=JSON.parse(bare[bare.indexOf('--settings')+1]);
         assert.deepEqual(settings.trustedWorkspaces,[real]);
-        assert.deepEqual(settings.permissions.allow,work?['command(*)']:['command(jiepai-context)','command(jiepai-ready)']);
+        assert.deepEqual(settings.permissions.allow,work?['command(*)']:['command(jiepai-context)','command(jiepai-ready)','command(jiepai-list)','command(jiepai-team)']);
         assert.equal(settings.toolPermission,'proceed-in-sandbox');
       }else{
         assert.equal(bare[bare.indexOf('--sandbox')+1],'workspace-write');

@@ -32,7 +32,7 @@ function argsFor(resource,model,work,prompt,cwd){
   if(resource.channel==='agy'){
     const args=['--no-server','--sandbox','--model',model,'--mode',work?'auto':'plan'];
     if(cwd){
-      const allow=work?['command(*)']:['command(jiepai-context)','command(jiepai-ready)'];
+      const allow=work?['command(*)']:['command(jiepai-context)','command(jiepai-ready)','command(jiepai-list)','command(jiepai-team)'];
       // Apply to this role process only, without sending keystrokes or
       // approving unrelated tools in the user's normal CLI profile.
       const settings={trustedWorkspaces:[trustedFolder(cwd)],permissions:{allow},toolPermission:'proceed-in-sandbox'};
@@ -82,7 +82,7 @@ async function launch({exe,actual,resource,workDir,dir,env,cols,rows,onData,requ
       const rules=cfg.permissions||[];
       for(const action of ['bash','shell']){
         rules.push({action,resource:'*',effect:'ask'});
-        for(const command of [mail.contextCommand,mail.readyCommand]){
+        for(const command of [mail.contextCommand,mail.readyCommand,'jiepai-list','jiepai-team']){
           rules.push({action,resource:command,effect:'allow'});
           if(process.platform==='win32')rules.push({action,resource:command+'.cmd',effect:'allow'});
         }

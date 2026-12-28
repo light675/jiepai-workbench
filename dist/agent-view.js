@@ -170,13 +170,19 @@ const AgentViews=(()=>{
       '<strong title="'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'">'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'</strong>'+
       '<span class="ag-muted">'+esc(r?StudioUI.role(r):AgentDiscussion.audience(m,m.channel).length+' 位成员')+'</span>'+
       helpButton('agent-chat','会话')+'</div>'+
-      (tty?.visible?(window.Crew?.effort?.(m)||''):'')+
-      '<div class="studio-shortcuts">'+(tty?.visible&&work?work:'')+
-      (tty?.button||'')+StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>';
+      (tty?(window.Crew?.effort?.(m)||''):'')+
+      '<div class="studio-shortcuts">'+(tty&&work?work:'')+
+      StudioUI.controls(m,control)+mini('tasks','项目任务','list')+'</div></header>';
     const log='<section class="ag-log ag-scroll"'+(tty?.visible?' hidden':'')+' aria-label="会话内容" data-room="'+esc(m.channel)+'" data-crew="'+(window.Crew?.viewId(m)||'')+'">'+feed(m)+'</section>';
-    // A live terminal has its own input. Keep the independent message draft
-    // in the channel, and only mount its composer on the message-history tab.
-    if(tty?.visible)return '<div class="ag-chat is-terminal">'+header+context+tty.panel+log+'</div>';
+    // The history tab remains read-only, including when there is no live CLI.
+    // Show existing handoff drafts without sending them to a terminal.
+    if(tty){
+      const pending=!tty.visible&&(draft||m.linked[m.channel]||m.retry[m.channel]);
+      const prior=pending?'<aside class="role-draft" data-role-draft><strong>未发送的草稿</strong>'+
+        '<p>'+esc(draft||m.retry[m.channel]?.text||'')+'</p>'+AgentDiscussion.extras(m)+'</aside>':'';
+      const latest=tty.visible?'':'<div class="role-history-end"><button type="button" class="ag-btn ag-latest" data-ag="latest" hidden>'+icon('chevron')+'回到最新</button></div>';
+      return '<div class="ag-chat is-terminal">'+header+context+tty.panel+log+latest+prior+'</div>';
+    }
     return '<div class="ag-chat">'+header+(tty?.panel||'')+log+
       '<div class="ag-compose-wrap"><button type="button" class="ag-btn ag-latest" data-ag="latest" hidden>'+icon('chevron')+'回到最新</button>'+
       context+

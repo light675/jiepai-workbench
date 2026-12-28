@@ -19,7 +19,7 @@ $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($Destination))
 if($drive.DriveType -ne 'Fixed' -or $drive.DriveFormat -ne 'NTFS'){throw '请选择本机固定 NTFS 磁盘。'}
 foreach($p in @($source,[IO.Path]::GetDirectoryName($Destination))){
     for($d=Get-Item -LiteralPath $p -Force;$null -ne $d;$d=$d.Parent){
-        if(!$d.PSIsContainer -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '路径经过链接。'}
+        if($d -isnot [IO.DirectoryInfo] -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '路径经过链接。'}
     }
 }
 $id=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($local.ToUpperInvariant()))).Substring(0,24)

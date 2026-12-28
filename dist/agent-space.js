@@ -521,6 +521,9 @@ const AgentSpace=(()=>{
       m.drafts[m.lead]=(discuss?'先讨论：请核对任务':'开始执行：请处理任务')+'「'+task.title+'」。';
       if(discuss)m.notice=preview.blocks.join('。')||'当前已停派，可先讨论这项任务。';
     }
+    if(window.RoleTerminal?.view(m)){
+      m.notice='已引用任务，原草稿保留在消息记录中。请在终端讨论，确认方案后点击「开始执行」。';
+    }
     window.RoleTerminal?.revealDraft(m);
     paint(m,true);document.querySelector('#ag-compose textarea')?.focus();pull(m);
   }
@@ -759,6 +762,10 @@ const AgentSpace=(()=>{
         restoreRoom(m);m.serial++;
         if(m.panel==='member'){m.panel='closed';m.forcePanel=false;}
         if(window.innerWidth<1060)m.forcePanel=false;
+        if(window.RoleTerminal?.select(m)){
+          paint(m);
+          return handle(m,'tty-open',id);
+        }
         break;
       case 'member':
         m.member=id;m.panel='member';m.forcePanel=true;break;

@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {lab,ready,click}=require('../../qa/ui-agent.cjs');
+const {lab,ready,click,legacyDraft}=require('../../qa/ui-agent.cjs');
 const {isolated}=require('../../qa/global-team-lab.cjs');
 const crew=p=>p.evaluate(()=>AgentClient.request('/crew?'+new URLSearchParams(AgentWorkflow.scope())));
 const refresh=p=>p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
@@ -14,7 +14,7 @@ async function setup(t,legacy=false){
   });
   const p=await tab('agent',ready());
   await p.locator('#ag-root [data-connection=live]').waitFor();
-  const dialog=p.locator('.crew-work-dialog'),draft=p.locator('#ag-compose textarea');
+  const dialog=p.locator('.crew-work-dialog'),draft=p.locator('[data-role-draft] p').first();
   return {p,f,dialog,draft,accept:dialog.locator('[data-accept]'),revoke:dialog.locator('[data-revoke]')};
 }
 test('工程执行 · 浏览器使用真实一次性工作目录授权，未配置总设计师时阻止开工，刷新后可撤销',async t=>{
@@ -23,7 +23,7 @@ test('工程执行 · 浏览器使用真实一次性工作目录授权，未配�
   assert.equal(before.work.kind,'new');assert.ok(before.work.available,before.work.reason);
   const sent=[];
   p.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/api/agent/crew/'))sent.push(new URL(r.url()).pathname);});
-  await draft.fill('还没说完');
+  await legacyDraft(p,'还没说完');
   await start(p);await dialog.waitFor();
   assert.match(await dialog.innerText(),/账号权限/);
   await p.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
@@ -36,33 +36,39 @@ test('工程执行 · 浏览器使用真实一次性工作目录授权，未配�
   assert.equal(fs.readdirSync(f.folder).filter(x=>x.startsWith('crew-')).length,1);
   assert.ok(await accept.isDisabled());
   assert.match(await dialog.locator('[data-block]').innerText(),/模型/);
-  assert.equal(await draft.inputValue(),'还没说完');
+  assert.equal(await draft.textContent(),'还没说完');
   await p.reload();await p.locator('.crew-work small').filter({hasText:'工程已授权'}).waitFor();
   await start(p);await revoke.click();await dialog.waitFor({state:'detached'});
   assert.equal((await crew(p)).work.enabled,false);
   assert.deepEqual(sent,['/api/agent/crew/work','/api/agent/crew/work']);
   assert.equal(f.calls.includes('run'),false);
 });
-test('工程执行 · 手输开工在授权前拦下，普通问题正常发送，授权后由用户确认原稿',async t=>{
-  const {p,dialog,draft,accept}=await setup(t);
-  const submit=p.locator('#ag-compose [type=submit]'),messages=[];
-  p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/crew/messages'))messages.push(r.postDataJSON());});
-  await draft.fill('开始执行是什么意思？');await submit.click();
-  await p.locator('.ag-post').filter({hasText:'开始执行是什么意思？'}).waitFor();
-  assert.equal(messages.length,1);assert.equal(messages[0].workChallenge,undefined);
-  await draft.fill('开始执行');await submit.click();await dialog.waitFor();
-  assert.match(await dialog.innerText(),/指令尚未发送/);
-  await p.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
-  assert.equal(await draft.inputValue(),'开始执行');assert.equal(messages.length,1);
+test('工程执行 · 旧私聊开工草稿只读，群聊提问不触发私聊授权或派工',async t=>{
+  const {p,dialog,accept}=await setup(t);
   const original='自动下一阶段，先测试，再整理交付物。';
-  await draft.fill(original);await draft.press('Control+Enter');await dialog.waitFor();
-  await accept.click();await dialog.waitFor({state:'detached'});
+  const draft=await legacyDraft(p,original);
+  const lead=await p.locator('.ag-log').getAttribute('data-room'),messages=[];
+  p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/crew/messages'))messages.push(r.postDataJSON());});
+  const recognized=await p.evaluate(()=>{
+    const m={lead:'a',channel:'a',scope:{},crew:{work:{enabled:false}}};
+    return ['开始执行是什么意思？','开始执行','自动下一阶段，先测试，再整理交付物。'].map(text=>!!Crew.workMessage(m,text));
+  });
+  assert.deepEqual(recognized,[false,true,true]);
+  await click(p,'talk','team');
+  await p.locator('#ag-compose textarea').fill('开始执行是什么意思？');
+  await p.locator('#ag-compose [type=submit]').click();
+  await p.locator('.ag-post').filter({hasText:'开始执行是什么意思？'}).waitFor();
+  assert.equal(messages.length,1);assert.equal(messages[0].channel,'team');assert.equal(messages[0].workChallenge,undefined);
+  await click(p,'talk',lead);await click(p,'tty-history');
+  assert.equal(await draft.textContent(),original);
+  await start(p);await dialog.waitFor();
+  await p.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+  assert.equal(await draft.textContent(),original);assert.equal(messages.length,1);
+  await start(p);await accept.click();await dialog.locator('[data-revoke]').waitFor();
   const after=await crew(p);
   assert.ok(after.work.enabled);assert.equal(after.jobs.length,0);assert.equal(messages.length,1);
-  assert.equal(await draft.inputValue(),original);
-  await submit.click();await p.locator('.ag-post').filter({hasText:original}).waitFor();
-  assert.equal(messages.length,2);assert.equal(messages[1].workChallenge,after.work.challenge);
-  assert.equal(messages[1].text,original);
+  assert.equal(await draft.textContent(),original);
+  assert.equal(await dialog.locator('textarea').inputValue(),'');
 });
 test('工程执行 · 浏览器开工对接本机队列，隔离 CLI 拒绝写入后显示失败并保留草稿',async t=>{
   const {p,f,dialog,draft,accept,revoke}=await setup(t);
@@ -81,7 +87,7 @@ test('工程执行 · 浏览器开工对接本机队列，隔离 CLI 拒绝写�
     await api('/global-team/apply',{...scope,expectedRevision:saved.revision,expectedTeam:roster.revision,team:defaultTeam});
   });
   await p.reload();await p.locator('#ag-root [data-connection=live]').waitFor();
-  await draft.fill('未发送的讨论草稿');
+  await legacyDraft(p,'未发送的讨论草稿');
   await start(p);await accept.click();await revoke.waitFor();
   assert.ok(await accept.isEnabled(),await dialog.innerText());
   assert.equal((await crew(p)).jobs.length,0);
@@ -92,7 +98,7 @@ test('工程执行 · 浏览器开工对接本机队列，隔离 CLI 拒绝写�
   assert.match(await failure.innerText(),/执行失败.*未自动重试/);
   const jobs=(await crew(p)).jobs;
   assert.equal(jobs.length,1);assert.equal(jobs[0].directive,'step');assert.equal(jobs[0].direct,true);
-  assert.equal(await draft.inputValue(),'未发送的讨论草稿');
+  assert.equal(await draft.textContent(),'未发送的讨论草稿');
   assert.equal(f.calls.filter(x=>x==='exec').length,1);
 });
 test('团队运行图 · 上轮失败保留原因与时间，本轮复核只显示真实状态',async t=>{
@@ -145,6 +151,7 @@ test('团队运行图 · 上轮失败保留原因与时间，本轮复核只显�
 });
 test('工程执行 · 服务器协议交互，独立目标、连续开工、权限变更与旧端兼容',async t=>{
   const {p,dialog,draft,accept,revoke}=await setup(t,true);
+  await legacyDraft(p,'不要发送这个草稿');
   // HTTP fixtures for remote UI states. No model or external service is contacted.
   const current=await crew(p),who=await p.locator('.ag-log').getAttribute('data-room');
   const work={enabled:false,available:true,granted:false,kind:'server',name:'projects/<img src=test>',challenge:'initial'};
@@ -161,7 +168,7 @@ test('工程执行 · 服务器协议交互，独立目标、连续开工、权�
     return r.fulfill({json:{id:body.id,scheduled:1}});
   });
   await refresh(p);await p.locator('[data-readiness]').waitFor({state:'detached'});
-  await draft.fill('不要发送这个草稿');
+  assert.equal(await p.locator('#ag-compose').count(),0);
   await start(p);await dialog.waitFor();
   assert.match(await dialog.innerText(),/服务器工程.*projects/);
   assert.equal(await dialog.locator('img').count(),0);
@@ -177,7 +184,7 @@ test('工程执行 · 服务器协议交互，独立目标、连续开工、权�
   await accept.click();await dialog.waitFor({state:'detached'});
   assert.equal(messages.length,1);assert.equal(messages[0].workChallenge,'grant1');
   assert.equal(messages[0].channel,who);assert.equal(messages[0].text,'开始执行，运行单元测试');
-  assert.equal(await draft.inputValue(),'不要发送这个草稿');
+  assert.equal(await draft.textContent(),'不要发送这个草稿');
   await start(p);await dialog.locator('[value=continuous]').check();
   await accept.click();await dialog.waitFor({state:'detached'});
   assert.match(messages[1].text,/^自动下一阶段，/);
@@ -193,7 +200,10 @@ test('工程执行 · 服务器协议交互，独立目标、连续开工、权�
   await revoke.click();await dialog.waitFor({state:'detached'});
   assert.equal(changes[1].challenge,'changed');assert.equal(changes[1].enabled,false);
   assert.equal(messages.length,2);
-  delete current.work;await refresh(p);
-  await p.locator('.studio-mode').waitFor();
+  await click(p,'tty-show');
+  const reloaded=p.waitForResponse(r=>r.url().includes('/api/agent/crew?'));
+  delete current.work;await refresh(p);await reloaded;await p.locator('[data-ag=start-work]').waitFor({state:'detached'});
+  await p.locator('.role-status-empty').waitFor();
+  assert.equal(await p.locator('#ag-compose').count(),0);
   assert.equal(await p.locator('[data-ag=start-work]').count(),0);
 });

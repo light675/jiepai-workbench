@@ -90,11 +90,23 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   const open=p.locator('[data-ag=tty-open]'),close=p.locator('[data-ag=tty-close]');
   const shell=p.locator('[data-role-shell]'),draft=p.locator('#ag-compose textarea');
   const keyboard=shell.locator('textarea.xterm-helper-textarea');
+  const noForm=async()=>{
+    assert.equal(await p.locator('#ag-compose').count(),0,'角色私聊不能出现旧消息框');
+    assert.ok(await p.locator('.ag-chat [data-ag=tty-history]').isVisible());
+  };
   await refresh(p);
-  assert.equal(await open.count(),0);
+  await p.locator('.role-status-empty').waitFor();
+  await noForm();
+  assert.ok(!await open.isEnabled());
   const session=current.terminal.sessions;
+  let finishOpen;
+  const pending=new Promise(resolve=>{finishOpen=resolve;});
   await p.route('**/api/agent/crew/terminal',async r=>{
     const body=r.request().postDataJSON();requests.push(body);
+    if(body.op==='open'&&body.member!==lead){
+      await pending;
+      return r.fulfill({status:409,json:{error:'OFFLINE',message:'隔离的执行端已离线'}});
+    }
     if(body.op==='open')session[lead]={id:randomUUID(),member:lead,state:'live',cols:100,rows:28,work:false,model:'fixture'};
     if(body.op==='close'){
       session[lead].state='closed';
@@ -103,11 +115,14 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
     await r.fulfill({json:current});
   });
   current.terminal.available=true;
-  await refresh(p);await open.waitFor();
+  await refresh(p);await p.locator('[data-ag=tty-open]:enabled').waitFor();
   assert.equal(requests.length,0);
   assert.equal(streams.length,0);
-  await compose(p);
-  await draft.fill('草稿只留在输入框');
+  await noForm();
+  await click(p,'tty-history');
+  await noForm();
+  assert.ok(await p.locator('.ag-log').isVisible());
+  await click(p,'tty-show');
   await open.click();
   await shell.filter({hasText:'角色终端'}).waitFor();
   assert.deepEqual(requests,[{...scope,member:lead,op:'open',cols:100,rows:28}]);
@@ -135,11 +150,10 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   await waitFor(()=>inputs.join('').endsWith('\x03'));
   assert.equal(streams.length,1);
   await click(p,'tty-history');
-  await compose(p,'草稿只留在输入框');
-  await draft.fill('保留输入法和草稿');
+  await noForm();
   current.terminal.sessions[lead].work=false;
   await refresh(p);await p.locator('.role-place').filter({hasText:'讨论目录'}).waitFor();
-  assert.ok(await draft.evaluate(el=>el===document.activeElement));
+  await noForm();
   assert.equal(streams.length,1);
   assert.ok(await p.locator('.ag-log').isVisible());
   assert.equal(await shell.isVisible(),false);
@@ -176,7 +190,7 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   assert.ok(sizes.every(s=>s.cols>=30&&s.cols<=320&&s.rows>=8&&s.rows<=120));
   await p.setViewportSize({width:1420,height:880});
   await click(p,'tty-history');
-  await compose(p,'保留输入法和草稿');
+  await noForm();
   await click(p,'talk','team');
   await shell.waitFor({state:'detached'});
   await compose(p);
@@ -187,17 +201,33 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   const [worker,idle]=await p.locator('.ag-peers .ag-person[data-ag=talk]').evaluateAll(
     (els,lead)=>els.map(el=>el.dataset.id).filter(id=>id!==lead),lead);
   assert.ok(worker&&idle);
+  current.readiness[worker]={ready:true};
+  current.readiness[idle]={ready:false,code:'NO_MODEL',message:'尚未选择测试模型'};
+  await refresh(p);
+  await click(p,'talk',idle);
+  await p.locator('[data-readiness=NO_MODEL]').waitFor();
+  await noForm();assert.ok(!await open.isEnabled());
+  assert.equal(requests.length,1);
   await click(p,'talk',worker);
-  await open.waitFor();
-  await compose(p);
-  await draft.fill('另一个角色的私聊草稿');
+  try{
+    await waitFor(()=>requests.length===2);
+    assert.deepEqual(requests[1],{...scope,member:worker,op:'open',cols:100,rows:28});
+    await noForm();
+    await p.locator('[data-role-status]').filter({hasText:'连接中'}).waitFor();
+    assert.ok(await open.isDisabled());
+  }finally{finishOpen();}
+  await p.locator('[data-ag=tty-open]:enabled').waitFor();
+  await p.locator('[data-role-status]').filter({hasText:'连接失败'}).waitFor();
+  await noForm();
+  const snapshot=p.waitForResponse(r=>r.url().includes('/api/agent/crew?'));
+  await refresh(p);await snapshot;
+  assert.equal(requests.length,2,'后台刷新不能触发重复打开');
   await click(p,'talk','team');await compose(p,'群聊草稿');
-  await click(p,'talk',worker);await compose(p,'另一个角色的私聊草稿');
   await click(p,'talk',lead);
   await shell.filter({hasText:'角色终端'}).waitFor();
   assert.equal(streams.at(-1).id,session[lead].id);
   assert.equal(streams.length,3);
-  assert.equal(requests.length,1);
+  assert.equal(requests.length,2,'复用同一角色会话');
   session[lead]={...session[lead],id:randomUUID(),work:true,state:'starting'};
   const checks=current.terminal.briefing={
     [lead]:{state:'starting',reason:'准备工程终端'},
@@ -302,13 +332,13 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   await shell.filter({hasText:'角色终端'}).waitFor();
   await close.click();
   await p.locator('.role-confirm [data-keep]').click();
-  assert.equal(requests.length,1);
+  assert.equal(requests.length,2);
   await close.click();
   await p.locator('.role-confirm [data-end]').click();
   await open.waitFor();
-  assert.equal(await p.locator('.role-exit [data-briefing]').innerText(),'终端已关闭');
-  assert.deepEqual(requests[1],{...scope,op:'close',member:lead,id});
-  await compose(p,'保留输入法和草稿');
+  assert.equal(await p.locator('.role-bar [data-briefing]').innerText(),'终端已关闭');
+  assert.deepEqual(requests[2],{...scope,op:'close',member:lead,id});
+  await noForm();
   assert.equal(inputs.join(''),'hello中文\r\x03ok');
 });
 
@@ -317,6 +347,10 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
   // Real HTTP/WS, PTY and renderer. The executable is a disposable offline
   // line reader, not a model or an account belonging to the desktop owner.
   const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+  // Close owned PTYs before fixture cleanup, including on assertion failure.
+  // Windows keeps RolePty.exe locked while the child is running.
+  const children=[];
+  t.after(async()=>{for(const {proc} of children){proc.close();await proc.done;}});
   const f=isolated(t),base=require('../../qa/lab.cjs').tmp(t);
   let modulePath=require.resolve('../../agent/role-pty.cjs');
   if(process.platform==='win32'){
@@ -328,7 +362,7 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
     ],{cwd:base,windowsHide:true,stdio:'pipe'});
     const copy=path.join(app,'role-pty.cjs');fs.copyFileSync(modulePath,copy);modulePath=copy;
   }
-  const {spawnTerminal}=require(modulePath),children=[];
+  const {spawnTerminal}=require(modulePath);
   const script=[
     'if(!process.stdin.isTTY||!process.stdout.isTTY)process.exit(33);',
     "process.stdin.setRawMode(true);process.stdin.setEncoding('utf8');",
@@ -345,7 +379,6 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
     return proc;
   }};
   const {tab}=await lab(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver});
-  t.after(async()=>{for(const {proc} of children){proc.close();await proc.done;}});
   const p=await tab('agent',ready());
   await p.locator('[data-connection=live]').waitFor();
   const lead=await p.evaluate(async()=>{
@@ -376,10 +409,12 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
   };
   await p.reload();
   await p.locator('[data-ag=tty-open]:enabled').waitFor();
+  assert.equal(await p.locator('#ag-compose').count(),0);
+  await click(p,'tty-history');
   await bottom('私聊末条');
   assert.equal(children.length,0);
-  await p.locator('#ag-compose textarea').fill('仅讨论设计');
-  await p.locator('#ag-compose [type=submit]').click();
+  await click(p,'talk','team');await compose(p);
+  await click(p,'talk',lead);
   const shell=p.locator('[data-role-shell]');
   await shell.filter({hasText:'PTY online'}).waitFor({timeout:10000});
   await terminalOnly(p,lead,['[data-ag=start-work]']);
@@ -388,7 +423,9 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
   assert.doesNotMatch(await shell.innerText(),/REPLY/);
   assert.equal(children.length,1);
   const {request,proc}=children[0];
-  assert.equal((await request({type:'context'})).question.text,'仅讨论设计');
+  const ctx=await request({type:'context'});
+  assert.equal(ctx.mode,'discuss');assert.equal(ctx.work,false);
+  assert.equal(ctx.question,undefined,'进入角色私聊不会自动派发任务');
   await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
   await request({type:'ready',id:randomUUID()});
   const enter=async(text,number)=>{
@@ -399,8 +436,8 @@ test('私聊终端 · 真实桌面服务与 PTY 回环，首次私聊启动，�
   };
   await enter('中文',1);
   const id=await shell.getAttribute('data-role-shell');
-  await click(p,'tty-history');await bottom('仅讨论设计');
-  await compose(p);
+  await click(p,'tty-history');await bottom('私聊末条');
+  assert.equal(await p.locator('#ag-compose').count(),0);
   await click(p,'talk','team');await shell.waitFor({state:'detached'});
   await bottom('群聊末条');
   await compose(p);

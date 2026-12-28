@@ -121,7 +121,7 @@ const StudioUI=(()=>{
       (live||tone==='error'||tone==='blocked'||tone==='wait'?'<span class="studio-dot" data-tone="'+tone+'" aria-label="'+esc(label)+'"></span>':'')+'</button>';
   }
   function effortLabel(value,defaultLevel){
-    const names={minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'超高',ultra:'极高',max:'最高',persistent:'持续',none:'无',off:'关闭',auto:'自动',adaptive:'自适应'};
+    const names={'pref-low':'低','pref-medium':'中','pref-high':'高','pref-ultra':'极高',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'超高',ultra:'极高',max:'最高',persistent:'持续',none:'无',off:'关闭',auto:'自动',adaptive:'自适应'};
     const name=id=>Object.hasOwn(names,id)?names[id]:id;
     return value==='default'?'跟随模型'+(defaultLevel&&defaultLevel!=='default'?'（'+name(defaultLevel)+'）':''):name(value);
   }
@@ -131,7 +131,7 @@ const StudioUI=(()=>{
     const model=typeof j?.model==='string'&&j.model;
     const level=typeof j?.effort==='string'&&j.effort;
     if(j?.source==='task'&&!model&&!level)return '';
-    return (model||'模型未记录')+' · '+(level?'推理 '+effortLabel(level,j.defaultLevel):'强度未记录');
+    return (model||'模型未记录')+' · '+(level?(level.startsWith('pref-')?'推理偏好 ':'推理 ')+effortLabel(level,j.defaultLevel):'强度未记录');
   }
   function modelRecord(j){
     const text=recorded(j);
