@@ -186,7 +186,7 @@ test('工程答复 · 不将截断、伪造的操作、敏感数据或推理视�
     ['{"summary":"报告","error":"failed"}','BAD_ANSWER'],
     ['<think>不要显示</think>','UNSAFE_ANSWER'],['{"summary":"文本","reasoning":"内部"}','UNSAFE_ANSWER'],
     ['{"summary":"\\u003cthink\\u003e内部"}','UNSAFE_ANSWER'],['password=synthetic_only','UNSAFE_ANSWER'],
-    ['路径 /home/example/folder','UNSAFE_ANSWER'],['超过'.repeat(2001),'OUTPUT_LIMIT']
+    ['路径 /home/example/folder','UNSAFE_ANSWER'],[JSON.stringify({summary:'报告',actions:[{type:'ask',text:'大'.repeat(40000)}]}),'OUTPUT_LIMIT']
   ]){
     const c=collect('opencode');c.send(begin,reply(text),stop);
     assert.equal(c.result().error,reason,text.slice(0,25));assert.equal(c.result().output,undefined);

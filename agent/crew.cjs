@@ -55,6 +55,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   const allowed=(req,key,member)=>gt().chatAllowed(req,key,member)===true;
   const readiness=(req,key)=>Feedback.readiness(req,key,{gt:gt(),flags,allowed,memberMode,mode,remote:!!peer});
   const permits=(j,action)=>gt().allows?.(db,j.scope,j.member,action)!==false;
+  const coordination=require('./crew-coordination.cjs').create({db,now,projectFor,mode,memberMode,allowed,find,schedule,touch,dirty});
   function record(key,event){
     const out=panel().record(store,key,event);
     if(out?.ok!==true)reject(409,'PROJECT_CHANGED',out?.reason||'项目尚未连接或已变更，未写入。');
@@ -75,9 +76,12 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   }
   function schedule(key,{root,parent=null,member,channel,message,taskId='',directive='discuss',identity='',depth=0,grant=''}){
     const p=projectFor(key),id=randomUUID();
-    if(!p||depth>6||mode(key)==='stopped'||memberMode(key,member)==='stopped')return null;
+    if(!p||mode(key)==='stopped'||memberMode(key,member)==='stopped')return null;
+    // Discussion loops stay bounded. A confirmed work cycle has its own
+    // durable identity and is never cut short by unrelated chat activity.
+    const work=Work.active(directive)&&(grant||parent&&Work.jobStamp(db,key,parent));
+    if(!work&&(depth>6||db.prepare('SELECT COUNT(*) n FROM crew_jobs WHERE scope=? AND root=?').get(key,root).n>=24))return null;
     const fingerprint=hash(stable([member,taskId,identity||message,directive]));
-    if(db.prepare('SELECT COUNT(*) n FROM crew_jobs WHERE scope=? AND root=?').get(key,root).n>=24)return null;
     const state=mode(key)==='paused'||memberMode(key,member)==='paused'?'paused':'queued';
     const put=db.prepare('INSERT OR IGNORE INTO crew_jobs(id,scope,root,parent,message,channel,member,task_id,depth,fingerprint,directive,revision,state,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(id,key,root,parent,message,channel,member,taskId,depth,fingerprint,directive,p.revision,state,now());
@@ -183,12 +187,19 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     const stamps=new Set(direct.map(x=>x.job));
     for(const job of jobs)if(stamps.has(job.id))job.direct=true;
     Effort.history(db,key,jobs);
-    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs,...readiness(req,key),work:Work.view(req,key),...Intake.snapshot(store,key)};
+    coordination.decorate(key,jobs);
+    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs,resumeFrom:coordination.resumeFrom(req,key),...readiness(req,key),work:Work.view(req,key),...Intake.snapshot(store,key)};
   }
   function route(req,part){
     req={...req,local:req.local||local};
     owner(req.actor);const {key}=project(req);
     if(req.method==='GET'&&part==='/crew')return list(key,req);
+    if(req.method==='POST'&&part==='/crew/resume'){
+      object(req.body,[...names,'job','workChallenge']);
+      ensure(!flags.simulate&&(!!peer||flags.real),'当前工作区未启用真实执行。');
+      write(()=>coordination.resume(req,key));
+      return list(key,req);
+    }
     if(req.method==='POST'&&part==='/crew/effort'){
       object(req.body,[...names,'member','model','channel','value','expected']);
       write(()=>{
@@ -274,7 +285,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   function invite(req,j,action,taskId,directive){
     const key=j.scope,main=T.roster(db,key),text=Brain.clean(action.text,3000);
     const selected=action.to||[];
-    ensure(Array.isArray(selected)&&selected.length>0&&selected.length<=6,'请指定 1 至 6 位成员。');
+    ensure(Array.isArray(selected)&&selected.length>0&&selected.length<=main.ids.length,'请指定当前项目团队的成员。');
     const names=new Map();
     for(const id of main.ids){
       const r=role(db,key,id);
@@ -297,7 +308,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     const key=j.scope,m=role(db,key,j.member),lead=T.roster(db,key).lead;
     const enabled=j.directive==='step'||j.directive==='continuous';
     const entries=output.actions||[];
-    ensure(Array.isArray(entries)&&entries.length<=4,'模型返回的操作数量不符合要求。');
+    ensure(Array.isArray(entries),'模型返回的操作格式不符合要求。');
     const receipts=[];
     if(candidate?.staticCheck&&permits(j,'test')){
       const evidence=[candidate.staticCheck,candidate.fixed].filter(Boolean).join('\n');
@@ -355,6 +366,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         receipts.push('本项目已加入 '+extra.name);
         if(a.text)receipts.push(invite(req,j,{...a,to:[extra.id]},j.task_id,'step'));
       }else if(a.type==='next'&&director&&j.directive==='continuous'){
+        if(Work.jobStamp(db,key,j.id))continue;
         const text=Brain.clean(a.text,1000);
         if(!j.parent||!db.prepare("SELECT 1 FROM crew_jobs WHERE scope=? AND parent=? AND state='done' AND member!=? AND directive='step' LIMIT 1").get(key,j.parent,j.member)||
             unfinished(key).some(x=>x.root===j.root&&x.id!==j.id)){
@@ -398,6 +410,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     // The director only sees what was sent to an exchange the director participated in.
     // No direct member-to-user history is copied into another conversation.
     if(!children.every(x=>Chat.room(db,key,x.channel,{member:lead}).audience.includes(lead)))return;
+    if(coordination.collect(req,original,children))return;
     const failed=children.some(x=>x.state==='failed'||x.state==='interrupted');
     if(failed){
       // A failed delegation gets a single text review, never another writable
@@ -414,14 +427,14 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     if(!j.parent)return '';
     const p=find(j.parent);
     if(!p||p.scope!==j.scope||p.member!==j.member)return '';
-    const rows=db.prepare("SELECT j.id,j.channel,j.state,j.member,j.task_id,j.result,j.reason FROM crew_jobs j WHERE j.scope=? AND j.parent=? AND j.member<>? ORDER BY j.created LIMIT 24")
+    const rows=db.prepare("SELECT j.id,j.channel,j.state,j.member,j.task_id,j.result,j.reason FROM crew_jobs j WHERE j.scope=? AND j.parent=? AND j.member<>? ORDER BY j.created")
       .all(j.scope,j.parent,j.member);
     return rows.flatMap(r=>{
       let visible=false;
       try{visible=Chat.room(db,j.scope,r.channel,{member:j.member}).audience.includes(j.member);}catch{}
       if(!visible)return [];
       const text=db.prepare('SELECT body FROM messages WHERE scope=? AND id=? AND channel=? AND speaker=?').get(j.scope,r.result,r.channel,r.member)?.body;
-      return [{from:r.member,taskId:r.task_id,state:r.state,reply:(text||r.reason).slice(0,520)}];
+      return [{from:r.member,taskId:r.task_id,state:r.state,reply:(text||r.reason).slice(0,Math.max(100,Math.min(1200,Math.floor(10000/rows.length))))}];
     });
   }
   // A check has no write permissions. Its only possible follow-up is one
@@ -465,6 +478,10 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     const text=extra?summary.slice(0,3990-extra.length)+'\n\n'+extra:summary;
     const msg=post(req,key,j.member,j.channel,text,j.task_id,j.message,local?.driver?.fixture?'fixture':'model');
     transition(j,'done',extra||'已回复',msg);
+    if(j.directive==='continuous'&&Work.jobStamp(db,key,j.id)){
+      const status=coordination.decision(req,find(j.id),out);
+      if(status)db.prepare('UPDATE crew_jobs SET reason=? WHERE id=?').run(status.slice(0,480),j.id);
+    }
     if(!Intake.analysis(j)&&j.directive!=='failure-review')summarize(req,j);
   }
   function dirty(j){
@@ -502,8 +519,13 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     if(state==='waiting')wake.set(j.id,now()+5000);
     write(()=>{
       transition(current,state,reason);
+      if(state==='failed'&&!h.target&&j.directive==='continuous'){
+        try{coordination.recover(makeReq(projectFor(j.scope)),find(j.id),h,error,reason);}
+        catch{/* Never discard the failure if permissions changed. */}
+      }
       if(state==='failed'&&!h.target&&h.correctable&&j.parent&&h.directory)receipt(j.scope,'correctable/'+j.id);
-      if((state==='failed'||state==='interrupted')&&!h.target&&j.parent&&Work.active(j.directive)){
+      if((state==='failed'||state==='interrupted')&&!h.target&&j.parent&&
+          (Work.active(j.directive)||j.directive==='discuss'&&find(j.parent)?.directive==='continuous')){
         try{summarize(makeReq(projectFor(j.scope)),j);}
         catch{/* A stale team, private channel or grant must not undo the failure. */}
       }
@@ -569,6 +591,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       check(j,h);
       h.phase='核对角色与工作端';
       const key=j.scope,req=makeReq(projectFor(key)),team=gt(),member=role(db,key,j.member);
+      const dispatch=coordination.info(key,j.id);
+      if(dispatch?.kind==='dispatch')j.coordinationNote=dispatch.note;
       const workspace=Work.forJob(req,j);
       const remote=peer?Peer.remoteChoice(req,key,j.member,team):null;
       const auth=remote?null:await team.chatAuth(req,key,j.member);
@@ -773,11 +797,14 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       if(occupied.has(link)||active.has(j.id))continue;
       occupied.add(link);
       if((wake.get(j.id)||0)>at||dirty(j))continue;
+      const dispatch=coordination.info(j.scope,j.id);
+      if(dispatch?.kind==='dispatch'&&dispatch.at>at)continue;
       const h={controller:new AbortController(),sent:false};
       try{
         // Local and remote roles can use different CLIs in the same directory.
         // Serialize writers across nodes and bind every child to the original grant.
         const work=Work.forJob(makeReq(projectFor(j.scope)),j);
+        if(dispatch?.kind==='dispatch')ensure(work&&coordination.live(makeReq(projectFor(j.scope)),j),'持续调度所依据的工程或用户指令已经变更。');
         if(work){
           if(writing.has(work.identity))continue;
           h.directory=work.identity;

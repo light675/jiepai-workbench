@@ -187,7 +187,7 @@ window.Crew=(()=>{
       const receipt=notices.get(message.id);
       const note=receipt?'<small class="crew-receipt" data-queued="'+receipt.queued+'">'+esc(receipt.note)+'</small>':'';
       return note+(jobs.get(message.id)||[]).map(j=>{
-        const label=(j.directive==='failure-review'&&StudioUI.labelFor(j)[0])||
+        const label=((j.coordination||j.directive==='failure-review')&&StudioUI.labelFor(j)[0])||
           (j.direct&&({running:'CLI 执行中',failed:'执行失败',interrupted:'执行中断',done:'本轮结束'})[j.state])||
           {queued:'排队中',waiting:'等待工作端',running:'回复中',stopping:'停止中',paused:'已暂停',
           stopped:'已停止',failed:'回复失败',interrupted:'回复中断',done:'已回复'}[j.state]||'状态未知';
@@ -195,7 +195,8 @@ window.Crew=(()=>{
         const reason=j.reason&&j.reason!==label?' · '+j.reason:'';
         const past=StudioUI.historical(j);
         const caution=!past&&j.direct&&['failed','interrupted'].includes(j.state)?' · 未自动重试，请先核对工程改动。':'';
-        return '<div class="crew-job" data-job-state="'+esc(past?'history':j.state)+'"><span>'+esc(name+' · '+label)+
+        const status=[past?'历史':'',label,StudioUI.handoffLabel(m,j)].filter(Boolean).join(' · ');
+        return '<div class="crew-job" data-job-state="'+esc(past?'history':j.state)+'"><span>'+esc(name+' · '+status)+
           StudioUI.modelRecord(j)+esc(reason+caution)+'</span>'+
           (j.state==='running'?'<p data-crew-preview="'+esc(j.id)+'"></p>':'')+'</div>';
       }).join('');
@@ -210,18 +211,44 @@ window.Crew=(()=>{
     const first=text.trim().replace(/^@[^\s，,：:]+[\s，,：:]+/u,'')
       .replace(/^(?:请|麻烦你|现在|可以了?|同意|确认|按方案|按计划|我们|就这样|好的?|OK|那就|总设计师|[，,。\s])+/iu,'')
       .split(/[，。!！,\n：:]/,1)[0].trim();
-    if(/^(?:修改执行|动手吧|(?:直接|立即)?(?:开始执行|开始实施|开始开发|开始工作|继续执行|开工|开始)(?:吧|了)?|(?:开始执行(?:并|后)?)?(?:自动(?:进入|推进到|进行|开始|继续)?下(?:一|个|一个)?阶段|自动推进(?:后续|所有|全部|各个)?阶段|连续执行|自动执行全部阶段|自动继续)(?:吧|即可|执行)?)$/u.test(first))return work;
+    if(/^(?:修改执行|动手吧|(?:直接|立即)?(?:开始执行|开始实施|开始开发|开始工作|继续执行|开工|开始)(?:吧|了)?|(?:开始执行(?:并|后)?)?(?:自动(?:进入|推进到|进行|开始|继续)?下(?:一|个|一个)?阶段|自动推进(?:后续|所有|全部|各个)?阶段|持续(?:推进|工作|调度|执行)|连续执行|自动执行全部阶段|自动继续)(?:吧|即可|执行)?)$/u.test(first))return work;
+  }
+  function resumable(m){
+    const c=m.crew;
+    return !m.issue&&!m.expired&&!m.sample&&!m.fromHosting&&!m.loadingTeam&&m.scope&&m.channel===m.lead&&
+      !m.health?.capabilities?.simulate&&c?.work?.enabled&&c.work.challenge&&c.mode==='open'&&
+      m.control==='open'&&!c.jobs.some(activeJob)&&c.resumeFrom;
+  }
+  function resumeWork(m,id,valid,perform){
+    const view=slots.get(m);
+    if(!view||!valid()||view.scope!==identity(m)||!id||resumable(m)!==id||view.pending.has('resume'))
+      throw Error('当前调度或授权已变化，请刷新核对。');
+    return perform(async()=>{
+      ++view.generation;view.pending.add('resume');view.draw();
+      try{
+        const crew=await AgentClient.request('/crew/resume',{...m.scope,job:id,workChallenge:m.crew.work.challenge});
+        if(valid()&&view.scope===identity(m)&&slots.get(m)===view){
+          update(m,crew);
+          m.notice='已交总设计师先核对工程改动，再继续调度。';
+        }
+      }finally{++view.generation;view.pending.delete('resume');}
+    });
   }
   function workButton(m){
     const c=m.crew,w=c?.work;
     if(!w||m.sample||!m.scope||m.channel!==m.lead||m.health?.capabilities?.simulate)return '';
     const jobs=c.jobs.filter(j=>j.direct&&activeJob(j));
     const state=['running','stopping','waiting','queued','paused'].find(s=>jobs.some(j=>j.state===s));
-    const label={running:'CLI 执行中',stopping:'停止中',waiting:'等待工作端',queued:'开工排队中',paused:'已暂停'}[state]||
-      (w.enabled&&StudioUI.review(m))||
+    const id=resumable(m),pending=slots.get(m)?.pending.has('resume');
+    const resume=id?'<button type="button" class="ag-btn" data-ag="resume-work" data-id="'+esc(id)+
+      '" title="总设计师先核对已有工程改动，再继续调度，不重复执行旧请求。"'+
+      (pending?' disabled':'')+'>'+(pending?'提交中…':'继续调度')+'</button>':'';
+    const label=m.issue?'连接中断':(w.enabled&&StudioUI.review(m,!!state))||
+      {running:'CLI 执行中',stopping:'停止中',waiting:'等待工作端',queued:'开工排队中',paused:'已暂停'}[state]||
       (w.enabled?'工程已授权':w.granted?'授权已失效':w.available?'未授权写入':'工程不可用');
-    return '<span class="crew-work"><small>'+label+'</small><button type="button" class="ag-btn" data-ag="start-work" aria-haspopup="dialog"'+
-      (m.loadingTeam||m.issue?' disabled':'')+'>'+(state?'工程授权':'开始执行')+'</button></span>';
+    return '<span class="crew-work"><small>'+esc(label)+'</small>'+resume+
+      '<button type="button" class="ag-btn" data-ag="start-work" aria-haspopup="dialog"'+
+      (m.loadingTeam||m.issue||pending?' disabled':'')+'>'+(state?'工程授权':'开始执行')+'</button></span>';
   }
   function openWork(m,valid,perform,fromDraft=false){
     const v=slots.get(m),lead=m.lead,team=m.teamRevision,task=m.tasks.get(m.selected);
@@ -392,5 +419,5 @@ window.Crew=(()=>{
     }
   });
   return {send,pull,receiver,effort,changeEffort,savingEffort:m=>!!slots.get(m)?.savingEffort,
-    controls,workButton,workMessage,openWork,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
+    controls,workButton,workMessage,openWork,resumable,resumeWork,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
 })();

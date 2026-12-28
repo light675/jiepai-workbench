@@ -595,9 +595,10 @@ const AgentSpace=(()=>{
       });
     };
   }
-  function openWork(m,fromDraft=false){
+  function openWork(m,fromDraft=false,resumeId){
     const valid=()=>current===m&&view==='agent'&&!pendingSync&&!m.expired&&!dialog.open&&state.selected===m.project.id;
     if(!valid())throw Error('当前项目正在变化，请刷新后重新核对工程授权。');
+    if(resumeId!==undefined)return window.Crew?.resumeWork(m,resumeId,valid,fn=>perform(m,fn));
     return window.Crew?.openWork(m,valid,fn=>perform(m,fn),fromDraft);
   }
   async function send(m,form) {
@@ -620,6 +621,7 @@ const AgentSpace=(()=>{
     m.notice='';
     switch(action){
       case 'start-work':return openWork(m);
+      case 'resume-work':return openWork(m,false,id||'');
       case 'dismiss':return paint(m);
       case 'back':return back();
       case 'theme':return actions.appearance();

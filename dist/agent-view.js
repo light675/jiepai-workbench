@@ -158,7 +158,8 @@ const AgentViews=(()=>{
     const live=window.Crew&&m.scope&&!m.issue&&!m.health?.capabilities?.simulate;
     const note=m.sample?'仅在样例中记录。':!m.scope?'保存项目后可开始对话。':m.issue?'连接中断，草稿保留在当前窗口。':
       !live?'消息只记入会话。':!r?'仅点名的成员会被邀请回复。':work?
-        (m.crew.work.enabled?'普通消息只讨论。发出开工指令后，角色可读写工程并运行命令。':
+        (window.Crew.resumable?.(m)?'点「继续调度」让总设计师先检查已有改动，再接手工作，不重发原请求。':
+          m.crew.work.enabled?'普通消息只讨论。发出开工指令后，角色可读写工程并运行命令。':
           m.crew.work.granted?'工程授权已失效，点「开始执行」核对并撤销旧授权。':'普通讨论和分析只读。点「开始执行」授权团队读写工程和运行命令。'):
         lead?'讨论方案时不会自动开工。':'按角色已选模型和授权回复。';
     return '<div class="ag-chat"><header class="ag-line ag-subhead"><div>'+mini('members','切换会话','menu')+

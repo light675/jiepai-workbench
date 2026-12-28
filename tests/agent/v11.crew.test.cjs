@@ -382,6 +382,7 @@ for(const pattern of ['only','last','first','all']){
       calls.push({role:p.role,direct:!!o.workDir,mode:p.mode});
       if(n===1)return {summary:'派工',actions:[{type:'task',title:'当前阶段',
         to:pattern==='only'?[c.ids.tester]:[c.ids.engineer,c.ids.tester],text:'分工检查'}]};
+      if(pattern!=='only'&&p.role==='director')return {summary:'实地核实后需要新的设备',actions:[{type:'blocked',text:'请提供设备'}]};
       if(p.role==='director')return {summary:'已核对失败原因',actions:[
         {type:'task',title:'不要重复',to:[c.ids.tester]},{type:'next',text:'跳过失败'},{type:'ask',to:[c.ids.engineer],text:'循环'}]};
       if(pattern==='first'&&p.role==='tester'||pattern==='last'&&p.role==='engineer')return {summary:'完成核对'};
@@ -393,10 +394,10 @@ for(const pattern of ['only','last','first','all']){
     c.send(pattern==='only'?'开始执行':'自动下一阶段',{workChallenge:w.work.challenge});
     const jobs=await c.drain();
     assert.equal(jobs.length,pattern==='only'?3:4,JSON.stringify(jobs));
-    assert.equal(jobs[0].directive,'failure-review');
+    assert.equal(jobs[0].directive,pattern==='only'?'failure-review':'continuous');
     assert.equal(jobs[0].state,'done');
-    assert.match(jobs[0].reason,/停止自动推进/);
-    assert.deepEqual(calls.at(-1),{role:'director',mode:'failure-review',direct:false});
+    assert.match(jobs[0].reason,pattern==='only'?/停止自动推进/:/请提供设备/);
+    assert.deepEqual(calls.at(-1),{role:'director',mode:pattern==='only'?'failure-review':'continuous',direct:pattern!=='only'});
     assert.ok(calls.slice(0,-1).every(x=>x.direct));
     const results=c.history.at(-1).delegatedResults;
     assert.equal(results.length,jobs.length-2);
@@ -413,6 +414,84 @@ for(const pattern of ['only','last','first','all']){
     assert.equal(c.db.prepare('SELECT reason FROM crew_jobs WHERE id=?').get(old.id).reason,old.reason);
   });
 }
+test('持续工程 · 两名成员回报失败后总设计师核对现场、改派、继续至完成，不受六层或 24 项限制',async t=>{
+  let checks=0;
+  const c=setup(t,(p,n,o)=>{
+    assert.ok(o.workDir);
+    if(n===1)return {summary:'执行测试和审计',actions:[{type:'task',title:'核实产物',to:[c.ids.tester,c.ids.auditor]}]};
+    if(n===2)return {error:'BAD_ANSWER'};
+    if(n===3)return {error:'OUTPUT_LIMIT'};
+    if(n===4){
+      assert.match(p.coordinationNote,/查明原因/);
+      assert.deepEqual(p.delegatedResults.map(x=>x.state),['failed','failed']);
+      return {summary:'核实本地变更后给执行者处理',actions:[{type:'assign',taskId:p.delegatedResults[0].taskId,to:[c.ids.engineer],text:'只补缺失的测试'}]};
+    }
+    if(n===5){assert.equal(p.role,'engineer');return {summary:'补测通过'};}
+    assert.equal(p.role,'director');
+    if(n===6)assert.match(p.delegatedResults[0].reply,/补测通过/);
+    checks++;
+    if(checks===27)return {summary:'确认通过',actions:[{type:'finish',text:'测试及审计已复验'}]};
+    return {summary:'核实第 '+checks+' 项',actions:[{type:checks===4?'next':'continue',text:'核实第 '+(checks+1)+' 项'}]};
+  });
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  c.send('持续调度',{workChallenge:(await set(true)).work.challenge});
+  const jobs=await c.drain();
+  assert.equal(c.history.length,32);assert.equal(jobs[0].coordination,'complete');
+  assert.equal(jobs.filter(x=>x.state==='failed'&&x.handled).length,2);
+  assert.equal(c.list().resumeFrom,'');
+  await c.pump(999000);assert.equal(c.history.length,32);
+});
+test('持续工程 · 复核格式不符、普通文字、暂停恢复和人工接续均不重放成员任务',async t=>{
+  const c=setup(t,(p,n)=>n===1?{error:'BAD_ANSWER'}:n===2?{summary:'已核实问题'}:n===3?
+    {summary:'等待确认',actions:[{type:'blocked',text:'需要确认'}]}:{summary:'已完成',actions:[{type:'finish',text:'复测通过'}]});
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const workChallenge=(await set(true)).work.challenge;
+  c.send('自动下一阶段',{workChallenge});
+  await c.pump();assert.equal(c.list().jobs[0].coordination,'waiting');
+  c.store.crew.close();c.start();
+  c.member(c.ids.director,'paused');await c.pump(60000);assert.equal(c.history.length,1);
+  c.member(c.ids.director,'open');await c.pump(61000);await c.pump(61000);
+  assert.equal(c.history.length,3);assert.equal(c.list().jobs[0].coordination,'blocked');
+  const job=c.list().resumeFrom;
+  const resume=(patch={})=>c.store.crew.route({...c.req,body:{...c.body,job,workChallenge,...patch}},'/crew/resume');
+  assert.ok(job);assert.throws(()=>resume({workChallenge:'outdated'}));
+  resume();assert.throws(()=>resume());await c.drain();assert.equal(c.history.length,4);
+  assert.equal(c.list().jobs[0].coordination,'complete');
+});
+test('旧连续项目 · 历史只读复核经项目主人明确接续，授权与成员结果按原工程继承',async t=>{
+  const c=setup(t,(p,n,o)=>{
+    if(n===1)return {summary:'检查改动',actions:[{type:'task',title:'测试',text:'独立验证',to:[c.ids.tester]}]};
+    if(n===2)return {error:'INVALID_OUTPUT'};
+    if(n===3)return {summary:'仅复核'};
+    assert.ok(o.workDir);assert.equal(p.mode,'continuous');
+    assert.equal(p.delegatedResults[0].state,'failed');
+    assert.match(p.coordinationNote,/已有成果/);
+    return {summary:'核实完成',actions:[{type:'finish',text:'成果经验证'}]};
+  });
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const workChallenge=(await set(true)).work.challenge;
+  c.send('开始执行',{workChallenge});
+  await c.drain();
+  // Recreate the 11.5.3 row layout of a continuous cycle that ended at review.
+  c.db.exec("UPDATE crew_jobs SET directive='continuous' WHERE parent IS NULL; UPDATE crew_projects SET directive='continuous'");
+  c.store.crew.close();c.start();await c.pump(300000);
+  assert.equal(c.history.length,3);
+  const job=c.list().resumeFrom;
+  assert.equal(job,c.list().jobs[0].id);
+  c.store.crew.route({...c.req,body:{...c.body,job,workChallenge}},'/crew/resume');
+  const jobs=await c.drain();
+  assert.equal(jobs[0].coordination,'complete');assert.ok(jobs[1].handled&&jobs[2].handled);
+  assert.equal(c.history.length,4);
+});
+test('持续工程 · 无法确认进程退出或用户停止时不重派',async t=>{
+  const c=setup(t,(p,n)=>n===1?{summary:'分工',actions:[{type:'task',title:'工作项',to:[c.ids.tester]}]}:{error:'UNCONFIRMED'});
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const workChallenge=(await set(true)).work.challenge;
+  c.send('持续执行',{workChallenge});
+  await c.drain();await c.pump(660000);
+  assert.equal(c.history.length,2);assert.equal(c.list().resumeFrom,'');
+  assert.equal(c.list().jobs[1].coordination,'blocked');
+});
 test('总设计师复核失败时结束本轮，禁止递归和定时重放',async t=>{
   const c=setup(t,(_p,n)=>n===1?{summary:'派工',actions:[{type:'task',title:'工作项',to:[c.ids.tester]}]}:{error:'QUOTA'});
   c.send('自动下一阶段');

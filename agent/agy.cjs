@@ -97,8 +97,12 @@ function observer({emit,reportTool,parse,metrics,failure,classify,diagnostic,exp
         // thinking_delta, user_input, checkpoint, diagnostics or other fields.
         if((!step.state||step.state==='ACTIVE'||step.state==='DONE')&&typeof step.text_delta==='string'&&step.text_delta){
           if(stepIndex!==step.step_index){stepIndex=step.step_index;answer='';}
-          answer+=step.text_delta;
-          publish(answer);
+          // This is a disposable preview. The final result carries the
+          // canonical answer even when a tool produces many megabytes.
+          if(answer.length<64000){
+            answer+=step.text_delta.slice(0,64000-answer.length);
+            publish(answer);
+          }
         }
       }
       return;

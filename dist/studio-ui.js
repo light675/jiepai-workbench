@@ -10,17 +10,41 @@ const StudioUI=(()=>{
   };
   const active=new Set(['running','queued','waiting','paused','pausing','stopping']);
   const reviewStates={queued:['复核排队','wait'],waiting:['等待复核','wait'],running:['复核中','busy'],
-    failed:['复核失败','error'],interrupted:['复核中断','error'],done:['推进受阻','blocked']};
+    failed:['复核失败','error'],interrupted:['复核中断','error'],done:['已复核','done']};
+  const outcomes={scheduled:['已安排调度','done'],continued:['已接手','done'],waiting:['等待成员','wait'],
+    complete:['已完成','done'],blocked:['待你决定','blocked']};
   // The first server patch marked historical failures only in the reason.
   // Keep the stored failure for the history panel but never count it as live.
   const marked=/^历史记录 · \d{2}-\d{2} \d{2}:\d{2}（北京时间） · /;
-  const historical=j=>!active.has(j.state)&&(j.historical===true||marked.test(j.reason));
+  const historical=j=>!active.has(j.state)&&(j.handled===true||j.historical===true||marked.test(j.reason));
+  const handoffLabel=(m,j)=>!j.handled?'':j.member===m.lead?'已转入下一轮':'已交总设计师';
   const fixing=j=>j?.directive==='failure-review'&&j.state==='done'&&j.reason?.includes('按复核方案修正');
-  const labelFor=j=>fixing(j)?['已安排修正','done']:j?.directive==='failure-review'&&reviewStates[j.state]||states[j?.state]||states.offline;
-  function review(m){
-    const latest=m.crew?.jobs?.find(j=>j.member===m.lead&&!historical(j)&&
-      (j.directive==='failure-review'||j.directive==='step'||j.directive==='continuous'));
-    return latest?.directive==='failure-review'?labelFor(latest)[0]:'';
+  // An action on a completed turn is a receipt. Only a live successor can
+  // say that more work is actually running.
+  function labelFor(j){
+    if(j?.state==='done'&&Object.hasOwn(outcomes,j.coordination))return outcomes[j.coordination];
+    if(j?.state==='running'&&j.coordination==='continued')return ['继续推进','busy'];
+    if(j?.state==='running'&&j.coordination==='scheduled')return ['调度中','busy'];
+    if(j?.state==='queued'&&j.coordination==='scheduled')return ['调度排队中','wait'];
+    if((j?.state==='waiting'||j?.state==='queued')&&j.coordination==='waiting')return ['等待核对','wait'];
+    if(j?.directive==='failure-review'){
+      if(fixing(j))return ['已安排修正','done'];
+      // Old workspaces had a terminal review with no outcome field.
+      if(j.state==='done'&&!j.handled&&!j.coordination&&(!j.reason||j.reason.includes('已停止自动推进')))
+        return ['推进受阻','blocked'];
+      if(reviewStates[j.state])return reviewStates[j.state];
+    }
+    return states[j?.state]||states.offline;
+  }
+  function review(m,liveOnly=false){
+    const c=m.crew;
+    if(m.issue||!c)return '';
+    if(c.mode==='stopped'||m.control==='stopped')return '已停止';
+    if(c.mode==='paused'||m.control==='paused')return '已暂停';
+    const entries=(c.jobs||[]).filter(j=>j.member===m.lead&&!historical(j)&&
+      (j.coordination||j.directive==='failure-review'||j.directive==='step'||j.directive==='continuous'));
+    const latest=entries.find(j=>active.has(j.state))||(!liveOnly&&entries[0]);
+    return latest?.coordination||latest?.directive==='failure-review'?labelFor(latest)[0]:'';
   }
   const rank={running:0,stopping:1,pausing:1,paused:2,queued:3,waiting:4};
   const attr=id=>'data-id="'+esc(id)+'"';
@@ -37,11 +61,13 @@ const StudioUI=(()=>{
   }
   function describe(m,person,rows){
     const owned=rows.filter(j=>j.member===person.id);
-    const current=owned.find(j=>!historical(j)),memberMode=m.crew?.members?.[person.id];
+    const last=owned.find(j=>!historical(j)||j.handled&&!j.historical);
+    const handoff=last&&historical(last)?handoffLabel(m,last):'';
+    const current=handoff?null:last,memberMode=m.crew?.members?.[person.id];
     const live=owned.filter(j=>active.has(j.state)).length;
     const status=m.issue?'offline':!live&&memberMode&&memberMode!=='open'?memberMode:!current?'idle':'';
     const [label,tone]=status?(states[status]||states.offline):labelFor(current);
-    return {person,current,owned,live,label,tone};
+    return {person,current,owned,live,label,tone,handoff};
   }
   function team(m){
     const rows=jobs(m);
@@ -72,7 +98,7 @@ const StudioUI=(()=>{
     return '<button type="button" class="ag-person" data-ag="talk" '+attr(person.id)+' aria-pressed="'+(m.channel===person.id)+'" title="'+
       esc(person.name+' · '+role(person)+' · '+label)+'">'+AgentViews.avatar(person)+
       '<strong>'+esc(person.name)+'</strong><small>'+esc(role(person))+'</small>'+
-      (live||tone==='error'?'<span class="studio-dot" data-tone="'+tone+'" aria-label="'+esc(label)+'"></span>':'')+'</button>';
+      (live||tone==='error'||tone==='blocked'||tone==='wait'?'<span class="studio-dot" data-tone="'+tone+'" aria-label="'+esc(label)+'"></span>':'')+'</button>';
   }
   function effortLabel(value,defaultLevel){
     const names={minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'超高',ultra:'极高',max:'最高',persistent:'持续',none:'无',off:'关闭',auto:'自动',adaptive:'自适应'};
@@ -100,9 +126,11 @@ const StudioUI=(()=>{
     return [nodeName,modelName].filter(x=>typeof x==='string'&&x.length).join(' · ');
   }
   function summary(m,j){
+    if(j?.coordination)return j.reason||(j.state==='running'?'核对已有成果并推进后续工作':labelFor(j)[0]);
     if(fixing(j))return j.reason;
     if(j?.directive==='failure-review'&&!['failed','interrupted'].includes(j.state))
-      return j.state==='done'?'复核结束，已停止自动推进':active.has(j.state)?'核对成员失败原因和工程改动':j.reason;
+      return j.state==='done'?j.reason||(j.handled?'已交总设计师接手':'复核结束，已停止自动推进'):
+        active.has(j.state)?'核对成员失败原因和工程改动':j.reason;
     const hint=['failed','interrupted','waiting','paused'].includes(j?.state)||j?.state==='running'&&j.direct?j?.reason:'';
     return hint||m.tasks.get(j?.taskId)?.title||j?.title||j?.text||j?.reason||'';
   }
@@ -111,11 +139,11 @@ const StudioUI=(()=>{
     if(!entries.length)return '';
     const rows=entries.slice(0,member?6:120).map(j=>{
       const name=m.roster.find(r=>r.id===j.member)?.name||'已归档成员';
-      const label=j.directive==='failure-review'&&j.state==='done'&&!fixing(j)?'已复核，推进受阻':labelFor(j)[0];
+      const label=labelFor(j)[0];
       const time=Number(j.endedAt||j.startedAt||j.at);
       const at=time?new Date(time).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
       const text=summary(m,j)?.replace(marked,'')||label;
-      const status=(historical(j)?'历史 · ':'')+label;
+      const status=[historical(j)?'历史':'',label,handoffLabel(m,j)].filter(Boolean).join(' · ');
       const canOpenTask=j.taskId&&m.tasks.has(j.taskId);
       const action=canOpenTask?'task':j.channel?'talk':'';
       const body='<small>'+esc([at,member?'':name,status].filter(Boolean).join(' · '))+modelRecord(j)+'</small><span>'+esc(text)+'</span>';
@@ -127,7 +155,8 @@ const StudioUI=(()=>{
   }
   function formatRow(m,j){
     const title=summary(m,j);
-    const what=title||'未关联任务';
+    const offer=j?.id&&j.id===m.crew?.resumeFrom&&j.directive==='failure-review'&&!j.coordination;
+    const what=offer?'上轮复核已结束，可在总设计师对话中继续调度。':title||'未关联任务';
     const content='<span>'+esc(what)+'</span>'+duration(j);
     const canOpenTask=j?.taskId&&m.tasks.has(j.taskId);
     const run=!m.sample&&j?.source==='task';
@@ -147,7 +176,8 @@ const StudioUI=(()=>{
         avatar(p)+'<span><strong>'+esc(p.name)+'</strong><small>'+esc(role(p))+'</small></span></button>'+
         '<span class="studio-status"><i></i>'+esc(label)+(live>1?' ×'+live:'')+'</span></div>'+
       (j?formatRow(m,j):line.owned.some(historical)?
-        '<button type="button" class="studio-job studio-idle" data-ag="member" '+attr(p.id)+'>本轮暂无任务 · 查看历史</button>':
+        '<button type="button" class="studio-job studio-idle" data-ag="member" '+attr(p.id)+'>'+
+        (line.handoff?esc(line.handoff)+' · 查看记录':'本轮暂无任务 · 查看历史')+'</button>':
         '<span class="studio-job studio-idle">'+esc(p.temporary?'项目临时成员':p.id===m.lead?'等待你的指令':parent?'向 '+parent.name+' 汇报':'暂无活动任务')+'</span>')+
       '<div class="studio-actions"><small title="'+esc(address)+'">'+esc(address)+'</small>'+
       mini('talk','与 '+p.name+' 私聊','chat',attr(p.id))+
@@ -190,7 +220,7 @@ const StudioUI=(()=>{
   function monitor(m,control){
     const {act,mini}=AgentViews;
     const people=team(m),busy=people.filter(row=>row.tone==='busy').length;
-    const waiting=people.filter(row=>row.tone==='wait').length,errors=people.filter(row=>row.tone==='error').length;
+    const waiting=people.filter(row=>row.tone==='wait'||row.tone==='blocked').length,errors=people.filter(row=>row.tone==='error').length;
     const metric=(tone,value,label)=>'<span data-tone="'+tone+'"><i></i>'+label+' <b>'+value+'</b></span>';
     return '<section class="ag-org ag-scroll studio-monitor" aria-label="团队运行图">'+
       '<header class="studio-monitor-header"><div class="studio-metrics"><h2>团队运行图</h2>'+helpButton('agent','团队运行图')+
@@ -237,5 +267,5 @@ const StudioUI=(()=>{
     for(const card of tree.querySelectorAll('[data-member]'))observer.observe(card);
     draw(tree);
   }
-  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor,effortLabel,modelRecord});
+  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor,handoffLabel,effortLabel,modelRecord});
 })();

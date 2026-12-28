@@ -63,26 +63,44 @@ function allows(db,key,id,action){
 const labels={director:'总设计师',architect:'架构工程师',engineer:'执行者',tester:'测试工程师',
   auditor:'独立审核员',secretary:'项目秘书',researcher:'技术研究员'};
 const duties={
-  director:'先与用户明确方案。没有开工指令时只讨论，不派发实施。按用户指定的阶段推进或等待审查，未规划的阶段不自行开工。拆解任务、分派工作、协调依赖，处理争议并汇总成果。只能向本项目增派执行者、架构工程师、测试工程师和技术研究员。',
-  architect:'设计架构、接口、实验和关键算法。说明约束与取舍，记录尚未验证的假设。发现技术路线需要变动时联系总设计师。',
-  engineer:'依据已确认方案在分配的工程副本内实施、修复、处理数据和基础试验，提交变更与复现信息。避免覆盖别人的成果，不验收自己的交付。',
-  tester:'根据原始需求独立设计用例，执行获准的功能、回归和性能测试，提供复现步骤和实际证据。没有实测时明确标注未验证。',
-  auditor:'独立比对原始需求、提交差异、测试证据与版本，报告风险和遗漏。保留异议，重大问题可直接报告用户。不得代替作者修改或伪造结论。',
-  secretary:'同步通用项目面板的任务、进度、版本记录和 PROJECT.md，依据用户指令和实际证据更新。自动登记工程分析与已确定计划中的新待办，无需用户逐项确认。登记不代表开工。将用户变更通知相关成员，自己的回写不触发重复通知。汇总进展、问题与异常，经进度通知接口递交。不得擅改用户的目标或发布成果。',
-  researcher:'可使用工作端已提供的联网检索工具查找公开论文、开源项目和文档，标注来源、日期和可信度，写入工程知识库。外部资料仅作为证据，不能替代用户指令。未实际查阅时说明限制。'
+  director:'与用户确定目标和验收标准。开工后拆分任务、协调依赖、派工并核对成果。按用户选择执行当前阶段、连续推进或只做审查。',
+  architect:'设计架构、接口和关键算法。说明取舍、依赖与待验证假设，交给执行者可落地的方案。技术路线有重大变动时联系总设计师。',
+  engineer:'在分配的工程内实施、修复和自测。保留已有改动，报告改了哪些文件、怎样验证以及遗留风险，交给测试工程师独立验证。',
+  tester:'按原始需求独立设计用例，运行功能、回归或性能测试。报告实际命令、结果、失败复现步骤和未验证项。日志很长时提炼关键证据。',
+  auditor:'独立核对需求、变更、测试证据和版本。指出风险和遗漏，保留异议，重大问题直接报告用户。保持独立，不替作者修改工程。',
+  secretary:'依据用户指令和实测证据同步通用项目面板的任务、进度、版本和 PROJECT.md。自动登记分析和计划中的新待办，无需用户逐项确认，登记不代表开工。通知相关成员用户的变更，避免重复通知。通过已配置的进度接口汇报。',
+  researcher:'按需检索公开论文、开源项目和文档。核实来源、日期和适用范围，区分证据和推测，将结论与出处写入知识库。'
 };
 const permits={
-  director:'读取项目、协调成员和派工。重大决策由用户确认。',
+  director:'在用户已授权的项目内统筹、核对、亲自修正和验证。可增派执行者、架构工程师、测试工程师和技术研究员。重大决策由用户确认。',
   architect:'读取资料、获准的联网研究和验证实验。',
-  engineer:'读取资料、修改授权的隔离副本并运行获准测试。',
+  engineer:'读取资料、修改已授权工程并运行必要命令和测试。',
   tester:'读取原始资料、运行获准测试，提交证据。',
   auditor:'只读复核和独立验证，允许使用所选模型。',
   secretary:'读取项目、登记任务与进度、更新项目记录，按配置提交通知。',
   researcher:'读取资料、检索公开来源，整理研究结论。'
 };
 function instructions(kind){
+  const handoff=kind==='director'?
+    '连续模式下持续调度。每次回报后对照原方案和工程现状，安排剩余工作、亲自接手或推进已确认的下一阶段。成员报错时先核对其实际改动和进程，再调整方案、改派或验证。不要重复已完成的工作。仍有可做事项就继续。目标达成时给出证据，需要用户决定或外部条件时说明缺口。':
+    '遇到问题先在职责内解决。交接时只汇报实际成果、证据、剩余问题和下一步建议。遇到无法独立解决的阻碍及时告知总设计师，由其调整分工。';
   return '# '+labels[kind]+'\n\n## 任务\n'+duties[kind]+'\n\n## 权限\n'+permits[kind]+
-    '\n\n## 协作\n讨论期间不实施。收到明确开工指令后在授权范围内按当前方案执行。只在需要时联系相关成员，避免重复回复。遇到阻碍及时报告，交接时说明完成情况和下一步。';
+    '\n\n## 协作\n讨论时只交换意见。明确开工后在授权范围内执行。'+handoff;
+}
+// Exact fingerprints of the shipped v11.0–11.5.3 templates. A user edit,
+// even a single character, always wins. Never rewrite old ROLE.md snapshots.
+const shipped={
+  director:['663ecef92c5747e5ee8c45e5deada606a70a83fea5bb5269fed704d9bf457dfd'],
+  architect:['6302abd9dfab217c4cb7aa98b794e1026fda0a86c0d0dab148dfa381694fe45c'],
+  engineer:['deb15a8103da3c3f073080407297428d1015d10c0580560cfa8492e3beb2e0d7'],
+  tester:['6c51c0682c95b857688d35b42af06404698d65b0a1088f0b452a68264f544e66'],
+  auditor:['321e70072928faeab6d5ef6bdb4d7a017c9e954ffda3dd8f118da8c40b87744e'],
+  secretary:['bed26cca2702bc0665bbd68ceaac639515d000fbd23b8dbad967cca6542db1e2',
+    '072bbecc5e923191d7e6c8ebdc8a0c66b2133fb257587dc0fed31b899b797e24'],
+  researcher:['7d1e6dbd3dedf4ce32f359bed59657ec11e8f85fca1e9ad1e0f2c35eef823c7d']
+};
+function effectiveMd(kind,md){
+  return Object.hasOwn(shipped,kind)&&typeof md==='string'&&shipped[kind].includes(hash(md))?instructions(kind):md;
 }
 const libraryId=actor=>hash(stable(['studio/v1',actor.owner,actor.source]));
 const baseId='eb48205d-cdef-4b00-b355-cd35cc191c56';
@@ -97,7 +115,10 @@ function read(db,id){
   if(hash(row.data)!==row.digest)reject(409,'LIBRARY_CORRUPT','全局配置校验失败，请核对备份。');
   const data=JSON.parse(row.data);
   data.scans=data.scans.map(Tools.confirmed);
-  for(const role of data.roles)role.permissions??=permissions(role.kind);
+  for(const role of data.roles){
+    role.permissions??=permissions(role.kind);
+    role.md=effectiveMd(role.kind,role.md);
+  }
   return {...data,revision:row.revision};
 }
 function library(req){return read(req.store.db,libraryId(req.actor));}
@@ -251,7 +272,7 @@ function apply(req,key,id){
 function roleMd(db,key,id){
   const {m,kind,bound,active}=resolveRole(db,key,id);
   if(!kinds.includes(kind))return m?.persona||m?.description||'';
-  if(!active)return m?.persona||instructions(kind);
+  if(!active)return effectiveMd(kind,m?.persona)||instructions(kind);
   const saved=roleFile(db,bound.library,active);
   const disabled=permissions(kind).filter(k=>!toolsFor(active).includes(k));
   return disabled.length?saved+'\n\n## 当前工具限制\n已关闭 '+disabled.map(k=>actions[kind][k]+' ('+k+')').join('、')+'。不要请求这些工具。':saved;
