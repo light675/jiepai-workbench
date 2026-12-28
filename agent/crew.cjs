@@ -390,8 +390,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
           if(!task||!['done','todo'].includes(a.status)||typeof a.text!=='string'||!a.text.trim()||a.text.length>1600){
             receipts.push('未改变任务状态，请提供准确的 taskId、done 或 todo 以及核对依据。');continue;
           }
-          // Rechecking a completed item must preserve its original completion date.
-          if(task.status!==a.status)base.status=a.status;
+          base.status=a.status;
           receipts.push('秘书已核对「'+task.title+'」'+(a.status==='done'?'为已完成':'为待办'));
         }
         if(!base.taskId)continue;
@@ -683,6 +682,14 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     if(tools.types.includes(e.type))return tools.execute(req,j,e,permits,actions);
     if(e.type==='task'||e.type==='progress'){
       ensure(j&&Work.forJob(req,j),'项目尚未开工。');
+      if(e.type==='progress'&&e.taskId!==j.task_id){
+        // Members can split off their own tasks in the current work session.
+        // The director and secretary also maintain project-wide records.
+        const own=member===T.roster(db,key).lead||role(db,key,member).kind==='secretary'||
+          db.prepare("SELECT 1 FROM studio_events WHERE scope=? AND kind='task' AND task_id=? AND author=? LIMIT 1")
+            .get(key,e.taskId,member);
+        ensure(own,'任务编号与当前分工不符，请核对本轮任务或自己新建的任务。');
+      }
       const row=record(key,{id:'tty/'+e.id,type:e.type,member,taskId:e.taskId||'',
         text:e.text.slice(0,1800),title:e.title||'',phase:e.phase||'',status:e.type==='task'?'todo':e.status});
       return {taskId:row.taskId};
@@ -693,7 +700,9 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     }
     if(e.type==='report'&&j){
       const extra=Brain.clean(e.text).slice(0,1200);
-      record(key,{id:'tty/'+e.id,member,type:j.task_id?'progress':'report',taskId:j.task_id,text:extra});
+      // Explicit acceptance already records each named task atomically.
+      // Never also attach the same evidence to an implicit job task.
+      if(!e.accepted)record(key,{id:'tty/'+e.id,member,type:j.task_id?'progress':'report',taskId:j.task_id,text:extra});
       db.prepare("UPDATE crew_jobs SET reason=? WHERE id=? AND state='running'").run(extra.slice(0,450),j.id);
       touch(key,j.id,'running');
     }
@@ -741,7 +750,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       const cur=find(j.id);
       ensure(cur?.state==='running');
       const note=evt.text||'角色已回到终端待命。';
-      if(j.task_id&&workspace&&evt.text)record(key,{id:'tty/'+evt.id,member,type:'progress',taskId:j.task_id,text:note.slice(0,1200)});
+      if(j.task_id&&workspace&&evt.text&&!evt.accepted)
+        record(key,{id:'tty/'+evt.id,member,type:'progress',taskId:j.task_id,text:note.slice(0,1200)});
       const failed=evt.type==='blocked'&&j.parent&&T.roster(db,key).lead!==member;
       transition(j,failed?'failed':'done',note.slice(0,450),evt.seq?evt.id:null);
       if(j.directive==='continuous'&&workspace){

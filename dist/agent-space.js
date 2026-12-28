@@ -178,9 +178,13 @@ const AgentSpace=(()=>{
   // A missing bookmark means follow the latest messages. Capture the actual
   // reading position at paint time, not when a network request started.
   let logWatch=null;
+  // A breakpoint can redraw before ResizeObserver runs. Retain the last
+  // followed offset, but honor a manual scroll even before its scroll event.
+  const followedTop=new WeakMap();
   const atEnd=log=>log.scrollHeight-log.clientHeight-log.scrollTop<=2;
   function bookmark(m,log){
-    if(m.toBottom||!log||log.hidden||log.dataset.room!==m.channel||!log.clientHeight||atEnd(log))return null;
+    if(m.toBottom||!log||log.hidden||log.dataset.room!==m.channel||!log.clientHeight||
+      atEnd(log)||followedTop.get(log)===log.scrollTop)return null;
     const y=log.getBoundingClientRect().top;
     for(const row of log.children){
       const rect=row.getBoundingClientRect();
@@ -202,6 +206,8 @@ const AgentSpace=(()=>{
     const update=()=>{
       if(!log.clientHeight)return;
       following=atEnd(log);
+      if(following)followedTop.set(log,log.scrollTop);
+      else followedTop.delete(log);
       if(button)button.hidden=following;
     };
     const fit=()=>{
@@ -700,6 +706,7 @@ const AgentSpace=(()=>{
         });
       case 'layout':
         if(!layouts.includes(id))return;
+        if(id==='chat'&&m.layout!=='chat')m.toBottom=true;
         m.layout=id;m.people=window.innerWidth>=1060;
         if(m.panel==='member' && id!=='org')m.panel=m.selected?'detail':'closed';
         if(id!=='chat' && m.panel==='list')m.panel='closed';

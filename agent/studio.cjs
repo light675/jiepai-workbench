@@ -167,7 +167,12 @@ function record(store,key,e){
         if(kind==='task'){if(title)t.title=title;if(phase)t.phase=phase;}
         if(text)t.progressLog.push({note:trim(text,1800),recordedAt:new Date(at).toISOString(),secretaryId:id});
       }
-      if(e.status){t.status=choice(e.status,['todo','done']);t.completedOn=t.status==='done'?today():'';}
+      // Subsequent verification may add evidence without moving the original
+      // completion date. Only a real transition sets or clears the date.
+      if(e.status&&e.status!==t.status){
+        t.status=choice(e.status,['todo','done']);
+        t.completedOn=t.status==='done'?today():'';
+      }
       const checked=H.normalize(p,p.id),h=H.current(db,key);
       if(h){
         ensure(h.status==='active'&&H.revision(db,h).digest===row.digest,'请先读取最新项目版本。');

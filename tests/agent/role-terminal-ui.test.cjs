@@ -336,11 +336,23 @@ test('私聊终端 · 隔离 HTTPS 主控使用同一套界面，经真实 WSS �
   assert.equal(await shell.getAttribute('data-role-shell'),peerId);
   assert.doesNotMatch(await shell.innerText(),/服务端终端已连接|断线续传成功/);
   assert.ok(await shell.locator('.role-latest').isHidden());
+  // Scroll the actual xterm viewport, then leave via the layout tabs. The
+  // new attachment should show the latest row from this same role's PTY.
+  await shell.hover();
+  await p.mouse.wheel(0,-750);
+  await shell.locator('.role-latest').waitFor();
+  assert.doesNotMatch(await shell.innerText(),/同伴末条/);
+  await click(p,'layout','org');
+  await shell.waitFor({state:'detached'});
+  await click(p,'layout','chat');
+  await shell.filter({hasText:'同伴末条'}).waitFor();
+  assert.equal(await shell.getAttribute('data-role-shell'),peerId);
+  assert.ok(await shell.locator('.role-latest').isHidden());
   await click(p,'talk','team');
   await shell.waitFor({state:'detached'});
   assert.doesNotMatch(await p.locator('.ag-log').innerText(),/服务端终端已连接|断线续传成功/);
   await click(p,'talk',lead);
   await shell.filter({hasText:'服务端终端已连接'}).waitFor();
-  assert.deepEqual(sessions.map(s=>s.id),[id,id,peerId,id]);
+  assert.deepEqual(sessions.map(s=>s.id),[id,id,peerId,peerId,id]);
   assert.equal(inputs.join(''),'甲骨文');
 });

@@ -24,6 +24,68 @@ const history=async p=>{
   return log(p).evaluate(el=>el.scrollTop);
 };
 
+// Test the actual top-level layout buttons, including the first visible
+// frame and later snapshots. A transient trip to the bottom isn't enough.
+async function stableEnd(p,room,label){
+  const positions=await p.evaluate(async()=>{
+    const positions=[];
+    for(let i=0;i<6;i++){
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const el=document.querySelector('.ag-log');
+      positions.push(el&&{room:el.dataset.room,top:el.scrollTop,max:el.scrollHeight-el.clientHeight});
+    }
+    return positions;
+  });
+  for(const pos of positions)assert.ok(pos?.room===room&&pos.max>1500&&Math.abs(pos.max-pos.top)<=2,
+    label+'，实际滚动位置 '+JSON.stringify(pos));
+  assert.ok(await latest(p).isHidden());
+}
+for(const group of [false,true]){
+  const title=group?'群聊':'私聊';
+  test('运行图返回对话 · 长'+title+'从顶部、中部和底部返回都定位末条，后续推送和重绘保持跟随',async t=>{
+    const {tab}=await lab(t,{},{deviceScaleFactor:1.25});
+    const p=await tab('agent',ready());await live(p);
+    const room=group?'team':await log(p).getAttribute('data-room');
+    if(group)await click(p,'talk',room);
+    const tail=title+'当前最末一条';
+    await p.evaluate(async({channel,tail})=>{
+      const scope=AgentWorkflow.scope();
+      for(let i=1;i<=18;i++){
+        const text=('阶段记录 '+i+'，核对项目进度与后续安排。\n').repeat(12)+(i===18?tail:'');
+        await AgentClient.request('/messages',{...scope,id:crypto.randomUUID(),channel,text,impact:false,taskId:''});
+      }
+    },{channel:room,tail});
+    await shown(p,tail);await bottom(p);
+    for(const [i,ratio] of [1,0,.4].entries()){
+      await log(p).evaluate((el,r)=>{el.scrollTop=r*(el.scrollHeight-el.clientHeight);},ratio);
+      if(ratio<1)await latest(p).waitFor();
+      await click(p,'layout','org');
+      await p.locator('.ag-app[data-layout=org]').waitFor();
+      assert.equal(await log(p).count(),0);
+      const background=title+'在运行图期间到达的消息 '+i;
+      if(i===1)await send(p,room,background);
+      await click(p,'layout','chat');
+      await stableEnd(p,room,title+'从运行图返回，原比例 '+ratio);
+      if(i===1){await shown(p,background);await stableEnd(p,room,title+'运行图期间的新消息');}
+      const pushed=title+'切回后的新消息 '+i;
+      await send(p,room,pushed);
+      await shown(p,pushed);
+      await p.evaluate(()=>window.dispatchEvent(new CustomEvent('jiepai-team-changed')));
+      // Cross the portrait/desktop breakpoint so a media-query redraw
+      // races the resize observer on the same frame as the snapshot.
+      await p.setViewportSize({width:i%2?1420:940,height:i%2?900:650});
+      await stableEnd(p,room,title+'接收新消息并重排后');
+    }
+    // After returning, a deliberate scroll to the top must still be honored.
+    await log(p).evaluate(el=>{el.scrollTop=0;});await latest(p).waitFor();
+    await send(p,room,'继续阅读旧记录');await shown(p,'继续阅读旧记录');
+    await p.setViewportSize({width:1420,height:900});
+    await latest(p).waitFor();
+    assert.ok(await log(p).evaluate(el=>el.scrollTop<2));
+    await latest(p).click();await bottom(p);
+  });
+}
+
 test('聊天定位 · 私聊和群聊首次载入、重新进入、切换布局，读历史时保持位置并可回到最新',async t=>{
   const {tab}=await lab(t);
   const p=await tab('agent',ready());
