@@ -1,4 +1,4 @@
-# 节拍 Windows 桌面客户端 11.5.1
+# 节拍 Windows 桌面客户端 11.5.2
 
 已配对的快捷方式先打开本机项目，再在隐藏页面连接甲骨文。左下角菜单显示连接进度。已连接时可直接切入，连接中点击会沿用原请求。若服务器不可用，本机项目仍可操作。只有切入甲骨文后才启动已有归档服务和辅助节点，Windows 测试仍需手动开启。没有配置服务器时只启动本机。
 
@@ -86,9 +86,9 @@ $app = Join-Path $base 'snapshot'
 ./windows/Build.ps1 @build -OutputDirectory $app -Snapshot
 ```
 
-[打包脚本](../qa/pack-desktop.cjs) 按[发布清单](../qa/release.cjs)从当前源码组装 11.5.1 引擎，校验运行依赖并生成 `support/app/release-manifest.json`。可用 `-ManifestSha256` 核对这份新清单的预期指纹。`-EngineSha256` 用于指定另行核准的输入 ZIP 指纹，Node.js 和许可证的固定校验仍生效。
+[打包脚本](../qa/pack-desktop.cjs) 按[发布清单](../qa/release.cjs)从当前源码组装 11.5.2 引擎，校验运行依赖并生成 `support/app/release-manifest.json`。可用 `-ManifestSha256` 核对这份新清单的预期指纹。`-EngineSha256` 用于指定另行核准的输入 ZIP 指纹，Node.js 和许可证的固定校验仍生效。
 
-构建结果以 JSON 输出，包含桌面程序版本 `11.5.1.0`、提交号及 `sha256`、`manifestSha256`、`smokeSha256`。发包时保留整个输出目录。程序内嵌组件清单，覆盖 WebView2、宿主、引擎校验入口、甲骨文辅助脚本和样例。启动时还会核对引擎文件清单。程序未用发行者证书签名，分发时请另行提供可信的校验值。
+构建结果以 JSON 输出，包含桌面程序版本 `11.5.2.0`、提交号及 `sha256`、`manifestSha256`、`smokeSha256`。发包时保留整个输出目录。程序内嵌组件清单，覆盖 WebView2、宿主、引擎校验入口、甲骨文辅助脚本和样例。启动时还会核对引擎文件清单。程序未用发行者证书签名，分发时请另行提供可信的校验值。
 
 ## 隔离验收
 

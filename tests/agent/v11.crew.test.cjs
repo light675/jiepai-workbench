@@ -297,6 +297,84 @@ function workControl(c){
   return {root,set:(enabled,challenge=c.list().work.challenge)=>c.store.crew.route(
     {...c.req,body:{...c.body,enabled,confirmed:true,challenge}},'/crew/work')};
 }
+test('工程运行十分钟使用总设计师独立只读检查，不中止正常工程或重置开工时间',async t=>{
+  let finish;
+  const c=setup(t,(p,n,o)=>{
+    if(p.mode==='progress-check'){
+      assert.equal(o.workDir,undefined);assert.equal(p.role,'director');
+      assert.ok(p.status.minutes>=10);
+      return {summary:'暂无故障证据',decision:'repair',repair:'无凭据不应重启',actions:[{type:'next'}]};
+    }
+    assert.ok(o.workDir);
+    return new Promise(resolve=>{finish=resolve;});
+  });
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const w=await set(true);c.send('开始执行',{workChallenge:w.work.challenge});
+  await c.pump();const start=c.list().jobs[0].startedAt;
+  await c.pump(500000);assert.equal(c.history.length,1);
+  await c.pump(110000);await c.pump(610000);
+  assert.deepEqual(c.history.map(x=>x.mode),['step','progress-check','progress-check']);
+  assert.equal(c.list().jobs[0].startedAt,start);
+  assert.equal(c.list().jobs[0].state,'running');
+  assert.match(c.list().jobs[0].reason,/继续执行/);
+  finish({summary:'完工'});const jobs=await c.drain();assert.equal(jobs.length,1);assert.equal(jobs[0].state,'done');
+});
+test('连续工程工具故障由总设计师判断，确认旧进程退出后才按新方案纠正一次',async t=>{
+  let stopped=false;
+  const c=setup(t,(p,n,o)=>{
+    if(n===1){
+      o.emit({name:'tool-error'});o.emit({name:'tool-error'});
+      return new Promise(resolve=>o.signal.addEventListener('abort',()=>{stopped=true;resolve({error:'CANCELLED'});}));
+    }
+    if(p.mode==='progress-check'){
+      assert.ok(p.status.canRepair);
+      return {summary:'工具连续报错',decision:'repair',repair:'检查修改后改用工程自带编译器'};
+    }
+    assert.ok(stopped&&o.workDir);assert.match(p.correction,/工程自带编译器/);
+    return {summary:'已复测'};
+  });
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const w=await set(true);c.send('开始执行',{workChallenge:w.work.challenge});
+  await c.pump();await c.pump(601000);const jobs=await c.drain();
+  assert.ok(stopped);assert.equal(jobs[0].state,'done');assert.equal(c.history.length,3);
+});
+test('巡查时已恢复输出或用户停止时，迟到的修正意见不能再启动工程',async t=>{
+  let changes=0,release,clock=0;
+  const controller=new AbortController();
+  const watcher=require('../../agent/crew-watch.cjs').watch({role:'director',at:0,now:()=>clock,
+    inspect:()=>new Promise(r=>{release=r;}),update:()=>{},intervene:()=>changes++,signal:controller.signal,canFix:true});
+  watcher.activity('tool-error');watcher.activity('tool-error');
+  const first=watcher.pulse(clock=600000);
+  await watcher.pulse(clock+2000);
+  watcher.activity('text');
+  release({summary:'检查',decision:'repair',repair:'核实'});await first;
+  assert.equal(changes,0);
+  const later=watcher.pulse(clock=1200000);controller.abort();
+  release({summary:'检查',decision:'repair',repair:'核实'});await later;
+  assert.equal(changes,0);
+});
+test('已确认退出且有原工程授权，失败复核可派一个不同的总设计师纠正任务',async t=>{
+  const c=setup(t,(p,n,o)=>{
+    if(n===1)return {summary:'派工',actions:[{type:'task',title:'编译本阶段',to:[c.ids.tester]}]};
+    if(n===2)return {error:'TOOL_ERROR'};
+    if(n===3)return {summary:'已辨认配置问题',decision:'repair',repair:'核对构建目录后修复',actions:[]};
+    return {summary:'总设计师已核对并修复'};
+  });
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const w=await set(true);c.send('开始执行',{workChallenge:w.work.challenge});
+  const jobs=await c.drain();
+  assert.equal(jobs.length,4,JSON.stringify(jobs));assert.equal(jobs[0].state,'done');
+  assert.equal(c.history.at(-1).role,'director');assert.equal(c.history.at(-1).correction,'核对构建目录后修复');
+  assert.ok(jobs[0].direct);assert.match(jobs[1].reason,/修正/);
+});
+test('复核不能重放未确认退出的工程，旧会话和撤销时不执行修正',async t=>{
+  const c=setup(t,(p,n)=>n===1?{summary:'派工',actions:[{type:'task',title:'编译',to:[c.ids.tester]}]}:
+    n===2?{error:'UNCONFIRMED'}:{summary:'检查',decision:'repair',repair:'不能重放',actions:[]});
+  const {set,root}=workControl(c);t.after(()=>clean(root));
+  const w=await set(true);c.send('开始执行',{workChallenge:w.work.challenge});
+  const jobs=await c.drain();assert.equal(jobs.length,3);assert.equal(jobs[0].directive,'failure-review');
+  assert.match(jobs[0].reason,/停止自动推进/);
+});
 for(const pattern of ['only','last','first','all']){
   test('派工遇阻仅向总设计师回报一次，不重放工程工具或越过失败阶段 · '+pattern,async t=>{
     const calls=[];

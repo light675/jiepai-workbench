@@ -3,6 +3,7 @@
 // https://antigravity.google/docs/permissions/
 // One request on stdin, one terminal result. The CLI manages its own account.
 const Roles=require('./role-models.cjs');
+const Network=require('./cli-network.cjs');
 const {noCredentials}=require('./contracts.cts');
 const {hash}=require('./database.cjs');
 const {stripVTControlCharacters}=require('node:util');
@@ -29,8 +30,10 @@ function loginRequired(text){
   return /(?:\b(?:not (?:currently )?(?:logged|signed) in|logged out|signed out|not authenticated|unauthenticated|unauthorized|no (?:valid )?credentials|(?:login|authentication|sign[- ]?in) (?:is )?required|(?:please|must) (?:log|sign)[ -]?in|(?:expired|invalid) (?:access |refresh )?token|(?:access |refresh )?token (?:is |has )?expired|401)\b|未登录|尚未登陆|请先登录|登录(?:失效|已过期))/i.test(stripVTControlCharacters(text));
 }
 function catalogIssue(text){
-  if(loginRequired(text))return 'LOGIN';
   const plain=stripVTControlCharacters(text);
+  if(Network.invalidAuth.test(plain))return 'LOGIN';
+  if(Network.offline.test(plain))return 'OFFLINE';
+  if(loginRequired(plain))return 'LOGIN';
   if(/\b(?:fall(?:ing|s)? back|fallback (?:list|models?|catalog)|(?:showing|using|returning) (?:the )?(?:offline|cached|default|fallback|built[- ]?in|static) (?:list|models?|catalog)|(?:failed|unable) to (?:fetch|load|retrieve) (?:the )?(?:available |account )?models?)\b|(?:回退|退回)(?:到|至)|(?:显示|使用)(?:默认|缓存|离线)模型/i.test(plain))return 'OFFLINE';
   return '';
 }
@@ -45,13 +48,14 @@ function models(stdout){
   }
   return [...names];
 }
-function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=>{},direct=false}){
-  let session,observedModel=null,stats=null,output,reason='',progress=false,answer='',stepIndex;
+function observer({emit,reportTool,parse,metrics,failure,classify,diagnostic,expectedModel,publish=()=>{},direct=false}){
+  let session,observedModel=null,stats=null,output,reason='',progress=false,answer='',stepIndex,earlyFailure,frames=0;
   function stop(code=direct?'BAD_STREAM':'INVALID_OUTPUT'){
     reason=code;
     throw failure(code);
   }
   function observe(line){
+    frames++;
     if(reason)return;
     let e;
     try{e=JSON.parse(line);}catch{stop();}
@@ -64,9 +68,11 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
       emit({name:'start',note:direct?'Antigravity 已进入授权工程目录':'Antigravity 已建立只读会话'});
       return;
     }
-    if(e.event==='error')stop(classify(e));
-    if(direct&&e.event==='result'&&e.result?.status==='ERROR'&&!session)
-      stop(loginRequired(line)?'LOGIN':classify(e.result));
+    if(e.event==='error'||!session&&e.event==='result'&&e.result?.status==='ERROR'){
+      const code=classify(e.event==='error'?e:e.result);
+      if(!session&&code==='OFFLINE'){reason=code;earlyFailure=e;return;}
+      stop(code==='EXIT'&&loginRequired(line)?'LOGIN':code);
+    }
     if(!session)stop();
     if(e.event==='step_update'){
       const step=e.step_update;
@@ -76,7 +82,8 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
         if(!direct||/unsandboxed|subagent|mcp|browser|_url/i.test(tool))stop(direct?'TOOL_DENIED':'INVALID_OUTPUT');
         // Tool updates may contain source, command output or model-looking JSON.
         // The terminal response is the only authoritative result.
-        if(step.state!=='ACTIVE')emit({name:'tool',note:'正在使用工程工具'});
+        reportTool(['ERROR','FAILED','DENIED','CANCELLED'].includes(step.state)||step.tool_info?.is_error===true,
+          step.step_index);
         return;
       }
       if(step.step_type==='agent_response'){
@@ -109,11 +116,15 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
   function result(exit){
     const receipt={code:exit.code,signal:exit.signal,stats,observedModel,sessionRef:session?hash(session):null};
     // The managed process labels an early stop requested by onLine as INVALID_OUTPUT.
-    const diagnosis=direct&&!output&&(!exit.stopReason||exit.stopReason==='INVALID_OUTPUT')&&
-      (loginRequired(exit.stderr||'')?'LOGIN':classify(exit.stderr||'')==='SANDBOX'?'SANDBOX':'');
+    const stderr=classify(exit.stderr||'');
+    const diagnosis=!output&&(!exit.stopReason||exit.stopReason==='INVALID_OUTPUT')&&
+      (!reason||['EXIT','LOGIN','BAD_STREAM','INVALID_OUTPUT'].includes(reason))&&
+      (['SANDBOX','LOGIN','OFFLINE'].includes(stderr)?stderr:loginRequired(exit.stderr||'')?'LOGIN':'');
     const error=!exit.confirmed?'UNCONFIRMED':
       diagnosis||(exit.stopReason==='INVALID_OUTPUT'&&reason)||exit.stopReason||exit.error||reason||
       (!output&&loginRequired(exit.stderr||'')?'LOGIN':exit.code!==0?classify(exit.stderr):!output?(direct?'NO_ANSWER':'INVALID_OUTPUT'):'');
+    if(error==='OFFLINE'&&frames===1&&earlyFailure&&
+        Network.beforeSend(earlyFailure,diagnostic(earlyFailure.result||earlyFailure),exit))receipt.safeReconnect=true;
     return error?{...receipt,error}:{...receipt,output};
   }
   return {observe,result};

@@ -15,7 +15,8 @@ const StudioUI=(()=>{
   // Keep the stored failure for the history panel but never count it as live.
   const marked=/^历史记录 · \d{2}-\d{2} \d{2}:\d{2}（北京时间） · /;
   const historical=j=>!active.has(j.state)&&(j.historical===true||marked.test(j.reason));
-  const labelFor=j=>j?.directive==='failure-review'&&reviewStates[j.state]||states[j?.state]||states.offline;
+  const fixing=j=>j?.directive==='failure-review'&&j.state==='done'&&j.reason?.includes('按复核方案修正');
+  const labelFor=j=>fixing(j)?['已安排修正','done']:j?.directive==='failure-review'&&reviewStates[j.state]||states[j?.state]||states.offline;
   function review(m){
     const latest=m.crew?.jobs?.find(j=>j.member===m.lead&&!historical(j)&&
       (j.directive==='failure-review'||j.directive==='step'||j.directive==='continuous'));
@@ -82,9 +83,10 @@ const StudioUI=(()=>{
     return [nodeName,modelName].filter(x=>typeof x==='string'&&x.length).join(' · ');
   }
   function summary(m,j){
+    if(fixing(j))return j.reason;
     if(j?.directive==='failure-review'&&!['failed','interrupted'].includes(j.state))
       return j.state==='done'?'复核结束，已停止自动推进':active.has(j.state)?'核对成员失败原因和工程改动':j.reason;
-    const hint=['failed','interrupted','waiting','paused'].includes(j?.state)?j?.reason:'';
+    const hint=['failed','interrupted','waiting','paused'].includes(j?.state)||j?.state==='running'&&j.direct?j?.reason:'';
     return hint||m.tasks.get(j?.taskId)?.title||j?.title||j?.text||j?.reason||'';
   }
   function history(m,member){
@@ -92,7 +94,7 @@ const StudioUI=(()=>{
     if(!entries.length)return '';
     const rows=entries.slice(0,member?6:120).map(j=>{
       const name=m.roster.find(r=>r.id===j.member)?.name||'已归档成员';
-      const label=j.directive==='failure-review'&&j.state==='done'?'已复核，推进受阻':labelFor(j)[0];
+      const label=j.directive==='failure-review'&&j.state==='done'&&!fixing(j)?'已复核，推进受阻':labelFor(j)[0];
       const time=Number(j.endedAt||j.startedAt||j.at);
       const at=time?new Date(time).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
       const text=summary(m,j)?.replace(marked,'')||label;

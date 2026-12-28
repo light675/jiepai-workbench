@@ -26,13 +26,17 @@ function spawnSsh(args,options={}){
   const relay=options.relay,listen=relay||options.hub;
   const proc=spawn(exe,[...shared,...(listen?['-v']:[]),...args],{shell:false,windowsHide:true,
     stdio:listen?['ignore','ignore','pipe']:'ignore',env,cwd:relay||path.dirname(exe)});
-  // Consume only the fixed readiness message. SSH diagnostics are never forwarded or written.
-  let confirmed=false,tail='';
+  // Retain fixed error classes only. Never forward or save raw SSH diagnostics.
+  let confirmed=false,tail='',issue='';
   const success=relay?/remote forward success for: listen 127\.0\.0\.1:17648\b/:
     /Local forwarding listening on 127\.0\.0\.1 port 17646\b/;
   if(listen)proc.stderr.on('data',data=>{
     if(confirmed)return;
     const s=tail+data.toString('ascii');
+    if(/host key verification failed|remote host identification has changed|no matching host key/i.test(s))issue='SSH_TRUST';
+    else if(/permission denied|authentication failed|bad permissions|no more authentication methods/i.test(s))issue='SSH_AUTH';
+    else if(/address already in use|cannot listen to port|could not request local forwarding/i.test(s))issue='PORT';
+    else if(!issue&&/timed out|timeout during|network is unreachable|connection (?:refused|reset|aborted)|no route to host|could not resolve hostname/i.test(s))issue='NETWORK';
     if(success.test(s)){confirmed=true;tail='';}
     else tail=s.slice(-160);
   });
@@ -41,7 +45,7 @@ function spawnSsh(args,options={}){
     const end=()=>{ended=true;resolve();};
     proc.once('exit',end);proc.once('error',end);
   });
-  return {alive:()=>!ended,confirmed:()=>confirmed&&!ended,done,
+  return {alive:()=>!ended,confirmed:()=>confirmed&&!ended,issue:()=>issue,done,
     close:async()=>{if(!ended){proc.kill();await Promise.race([done,pause(2800,null,{ref:false})]);}}};
 }
 async function available(port){
@@ -80,7 +84,7 @@ async function open(profile,notify){
       }
       await pause(30);
     }
-    throw fail('CONNECT');
+    throw fail(link.issue()||(link.alive()?'NETWORK':'CONNECT'));
   }catch(e){await link.close();throw e;}
 }
 async function reverse(profile,port,signal){

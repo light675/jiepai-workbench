@@ -12,6 +12,7 @@ const Checks=require('./crew-check.cjs');
 const Intake=require('./intake.cjs');
 const Work=require('./direct-work.cjs');
 const Feedback=require('./crew-feedback.cjs');
+const Watch=require('./crew-watch.cjs');
 const {safeText}=require('./workbox.cjs');
 const terminal=new Set(['failed','interrupted','stopped','done']);
 const chooseScope=fields=>Object.fromEntries(names.map(k=>[k,fields[k]]));
@@ -413,13 +414,41 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       return [{from:r.member,taskId:r.task_id,state:r.state,reply:(text||r.reason).slice(0,520)}];
     });
   }
+  // A check has no write permissions. Its only possible follow-up is one
+  // separate correction under the original owner's still-current grant.
+  function correctionAllowed(req,j){
+    if(j.directive!=='failure-review'||!j.parent)return false;
+    const key=j.scope,original=find(j.parent),p=projectFor(key);
+    if(!original||original.scope!==key||p?.revision!==j.revision||original.revision!==p.revision||
+      original.member!==j.member||T.roster(db,key).lead!==j.member||dirty(original)||
+      !Work.active(original.directive)||!Work.jobStamp(db,key,original.id))return false;
+    const failed=db.prepare("SELECT * FROM crew_jobs WHERE scope=? AND parent=? AND member<>? AND state<>'done'").all(key,j.parent,j.member);
+    const confirmed=db.prepare("SELECT 1 FROM crew_receipts WHERE scope=? AND id=?");
+    if(!failed.length||failed.some(x=>x.state!=='failed'||!confirmed.get(key,'correctable/'+x.id)||
+      dirty(x)||memberMode(key,x.member)!=='open'||!allowed(req,key,x.member)))return false;
+    try{return !!Work.forJob(req,original)&&failed.every(x=>!!Work.forJob(req,x));}catch{return false;}
+  }
+  function reviewResult(req,j,out){
+    const plan=Watch.note(out.repair);
+    if(plan&&out.decision==='repair'&&Array.isArray(out.actions)&&!out.actions.length&&correctionAllowed(req,j)){
+      const key=j.scope,parent=find(j.parent);
+      const id=schedule(key,{root:j.root,parent:parent.id,channel:parent.channel,message:parent.message,taskId:parent.task_id,
+        member:parent.member,directive:parent.directive,identity:'correction/'+parent.id,depth:j.depth});
+      if(id){
+        // The validated plan is kept with its review, never parsed out of prose.
+        db.prepare('INSERT INTO crew_receipts(scope,id,at) VALUES(?,?,?)').run(key,'correction/'+id+'/'+plan,now());
+        return ['总设计师将先核对已有改动，再按复核方案修正。'];
+      }
+    }
+    return ['成员执行受阻，已停止自动推进。请先核对工程改动。'];
+  }
   function complete(req,job,out,sources,candidate){
     const j=find(job.id);
     ensure(j?.state==='running','用户或秘书已停止此工作。');
     const key=j.scope,summary=Brain.clean(out.summary);
     if(!receipt(key,'complete/'+j.id))return;
     // Neither intake answers nor failure reviews can reach the action executor.
-    const results=j.directive==='failure-review'?['成员执行受阻，已停止自动推进。请先核对工程改动。']:
+    const results=j.directive==='failure-review'?reviewResult(req,j,out):
       Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed,record}):actions(req,j,out,sources,candidate);
     if(Work.jobStamp(db,key,j.id))results.unshift('工程 CLI 已返回');
     const extra=results.join(' · ').slice(0,480);
@@ -463,6 +492,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     if(state==='waiting')wake.set(j.id,now()+5000);
     write(()=>{
       transition(current,state,reason);
+      if(state==='failed'&&!h.target&&h.correctable&&j.parent&&h.directory)receipt(j.scope,'correctable/'+j.id);
       if((state==='failed'||state==='interrupted')&&!h.target&&j.parent&&Work.active(j.directive)){
         try{summarize(makeReq(projectFor(j.scope)),j);}
         catch{/* A stale team, private channel or grant must not undo the failure. */}
@@ -473,6 +503,54 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         panel().record(store,j.scope,{id:j.id+'/error',taskId:j.task_id,type:'failure',member:j.member,text:reason});
       }catch{/* Keep the failure visible even if the linked task was deleted. */}
     }
+  }
+  // Never use transition() to refresh a running reason. It resets started.
+  function progress(j,h,reason){
+    if(closed||active.get(j.id)!==h||h.controller.signal.aborted)return;
+    write(()=>{
+      if(db.prepare("UPDATE crew_jobs SET reason=? WHERE id=? AND state='running' AND reason<>?").run(reason,j.id,reason).changes)
+        touch(j.scope,j.id,'running');
+    });
+  }
+  async function inspect(j,h,req,input,signal){
+    const key=j.scope,team=gt(),lead=T.roster(db,key).lead;
+    const valid=()=>{
+      signal.throwIfAborted();
+      check(j,h);
+      ensure(active.get(j.id)===h&&projectFor(key)?.revision===j.revision&&T.roster(db,key).lead===lead&&
+        memberMode(key,lead)==='open'&&allowed(req,key,lead)&&Chat.room(db,key,j.channel,{member:lead}).audience.includes(lead));
+    };
+    valid();
+    let result;
+    if(peer){
+      const r=Peer.remoteChoice(req,key,lead,team);
+      result=await peer.run(r,randomUUID(),input,signal);
+      valid();
+      const current=Peer.remoteChoice(req,key,lead,team);
+      ensure(current.s===r.s&&current.model===r.model&&r.packet.adapter===current.packet.adapter&&r.packet.policy===current.packet.policy);
+    }else{
+      const auth=await team.chatAuth(req,key,lead);
+      valid();
+      ensure(auth.textOnly&&auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth));
+      const deadline=Math.min(now()+auth.resource.timeoutSec*1000,auth.cfg.expiresAt);
+      result=await Peer.freeAttempt({resource:auth.resource,signal,deadline,current:()=>{valid();return team.recheckChat(req,key,auth);}},async()=>{
+        valid();
+        ensure(auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth));
+        const dir=fs.mkdtempSync(path.join(store.folder,'crew-'));
+        try{
+          return await local.driver.start({resource:auth.resource,version:auth.check,dir,input,signal,
+            timeoutMs:Math.max(1,deadline-now()),emit:()=>{},onPid:()=>{}}).done;
+        }finally{
+          try{if(!fs.lstatSync(dir).isSymbolicLink())fs.rmSync(dir,{recursive:true,force:true,maxRetries:2});}catch{}
+        }
+      });
+      valid();
+      ensure(team.recheckChat(req,key,auth));
+      if(!result.error)require('./role-models.cjs').confirm({...auth.resource,roleSelected:true},result.observedModel);
+    }
+    if(result.error)throw Object.assign(Error(),{waiting:result.error==='BUSY'});
+    safeText(JSON.stringify(result.output));
+    return result.output;
   }
   async function execute(j,h){
     const privateDirs=[];
@@ -513,7 +591,9 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         candidate.staticCheck=await Checks.inspect(candidate,h.controller.signal);
         candidate.programs=Checks.approved(store,key,candidate.files)?.programs.map(({key,label})=>({key,label}));
       }
-      async function run(again){
+      const planTag='correction/'+j.id+'/';
+      const repair=workspace&&db.prepare('SELECT id FROM crew_receipts WHERE scope=? AND id GLOB ?').get(key,planTag+'*')?.id.slice(planTag.length);
+      async function run(again,correction=''){
         check(j,h);
         // A research follow-up consumes public results in a text-only turn.
         const work=again?null:workspace;
@@ -536,31 +616,54 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         };
         if(again){clearTimeout(h.timer);h.timer=null;onText('');}
         const input=write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),
-          sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!work));
+          sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!work,correction,correctionAllowed(req,j)));
         h.phase=again?'汇总公开资料':'调用角色工具';
-        let result;
+        let result,fix='';
+        const attempt=new AbortController(),inspection=new AbortController();
+        const signal=AbortSignal.any([h.controller.signal,attempt.signal]);
+        const checking=AbortSignal.any([signal,inspection.signal]);
+        const onActivity=kind=>{if(!checking.aborted&&h.round===token)h.watch?.activity(kind);};
+        if(work){
+          h.watch=Watch.watch({role:member.kind,at:now(),now,signal:checking,canFix:!correction,
+            inspect:input=>inspect(j,h,req,input,checking),
+            update:text=>{if(!checking.aborted)progress(j,h,text);},
+            intervene:plan=>{check(j,h);fix=plan;attempt.abort();}});
+          progress(j,h,correction?'总设计师已调整方案，正在核对已有改动并修正。':'工程执行中 · 总设计师每 10 分钟检查进度');
+        }
+        try{
         if(remote){
           // Each user-requested resume is a new packet. The logical job keeps its
           // own id so the worker can reject replays without rejecting a resume.
-          const call=peer.run(again?Peer.remoteChoice(req,key,j.member,team):remote,randomUUID(),input,h.controller.signal,{onText,...work?{work:work.work}:{}});
+          const call=peer.run(again||correction?Peer.remoteChoice(req,key,j.member,team):remote,randomUUID(),input,signal,{onText,...work?{work:work.work,onActivity}:{}});
           h.sent=true;result=await call;
         }else{
           const resource=work&&!auth.resource.roleSelected?{...auth.resource,fixedRoleSelected:true}:auth.resource;
-          const signal=h.controller.signal;
-          const deadline=Math.min(now()+Math.max(resource.timeoutSec*1000,work?600000:0),auth.cfg.expiresAt);
-          result=await Peer.freeAttempt({resource,workDir:work?.dir,deadline,signal,current:()=>{check(j,h);return true;}},async()=>{
+          const deadline=work?auth.cfg.expiresAt:Math.min(now()+resource.timeoutSec*1000,auth.cfg.expiresAt);
+          result=await Peer.freeAttempt({resource,workDir:work?.dir,deadline,signal,current:()=>{check(j,h);return true;},
+            reconnect:()=>progress(j,h,'网络连接不稳定，正在重连原模型。')},async()=>{
             check(j,h);
             const dir=fs.mkdtempSync(path.join(store.folder,'crew-'));
             privateDirs.push(dir);
             h.sent=true;
-            return local.driver.start({resource,version:auth.check,dir,input,onText,signal,
-              ...(work?{workDir:work.dir}:{}),timeoutMs:Math.max(1,deadline-now()),emit:()=>{},
+            return local.driver.start({resource,version:auth.check,dir,input,onText:text=>{onActivity('text');onText(text);},signal,
+              ...(work?{workDir:work.dir}:{}),timeoutMs:work?Peer.workTimeout(deadline):Math.max(1,deadline-now()),emit:e=>onActivity(e.name),
               onPid:pid=>{if(!closed)write(()=>db.prepare('UPDATE crew_jobs SET pid=? WHERE id=?').run(pid,j.id));}}).done;
           });
         }
-        if(result.error==='BUSY'&&remote&&!again)
+        }finally{
+          inspection.abort();h.watch=null;
+        }
+        if(fix&&!correction&&result.error==='CANCELLED'){
+          check(j,h);
+          ensure(projectFor(key)?.revision===j.revision&&memberMode(key,T.roster(db,key).lead)==='open');
+          return run(false,fix);
+        }
+        if(result.error==='BUSY'&&remote&&!again&&!correction)
           throw Object.assign(transient('BUSY','工作端忙，等待空闲。'),{waiting:true});
-        if(result.error)throw transient(result.error,CLI.messages[result.error]||'没有获得有效模型答复。');
+        if(result.error){
+          h.correctable=!!work&&!correction&&['TOOL_ERROR','NO_ANSWER','BAD_ANSWER','EXIT','OFFLINE'].includes(result.error);
+          throw transient(result.error,CLI.messages[result.error]||'没有获得有效模型答复。');
+        }
         check(j,h);
         h.phase='核对角色输出';
         if(auth)require('./role-models.cjs').confirm({...auth.resource,roleSelected:true},result.observedModel);
@@ -568,7 +671,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         safeText(JSON.stringify(result.output));
         return result.output;
       }
-      let out=await run(false);
+      let out=await run(false,repair||'');
       const research=member.kind==='researcher'&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='search');
       if(research&&permits(j,'search')){
         h.phase='检索公开资料';
@@ -641,7 +744,10 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       occupied.add(j.scope+'/'+j.member);
       if(h.directory)writing.add(h.directory);
       if(h.controller.signal.aborted)continue;
-      try{check(j,h);}catch(e){write(()=>stopJob(j,h.target||'failed',readable(e)));}
+      try{
+        check(j,h);
+        h.watch?.pulse(at).catch(()=>{});
+      }catch(e){write(()=>stopJob(j,h.target||'failed',readable(e)));}
     }
     if(active.size>=8)return;
     const jobs=db.prepare("SELECT * FROM crew_jobs WHERE state IN ('queued','waiting') ORDER BY created,rowid").all();

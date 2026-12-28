@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {ensure}=require('./contracts.cts');
 const Roles=require('./role-models.cjs');
+const Network=require('./cli-network.cjs');
 const maxBytes=2*1024*1024;
 const safeId=id=>typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,79}$/.test(id)&&!['__proto__','constructor','prototype'].includes(id);
 const loopback=h=>['localhost','[::1]','127.0.0.1'].includes(h);
@@ -144,6 +145,9 @@ async function list(id,p,signal){
   const url=endpoint(p.endpoint)+'/models';
   const headers={Accept:'application/json'};
   if(p.key!==undefined)headers.Authorization='Bearer '+key(p.key);
+  return Network.probe(signal,()=>readList(id,p,url,headers,signal));
+}
+async function readList(id,p,url,headers,signal){
   const timeout=AbortSignal.timeout(8500);
   let res;
   try{
@@ -151,7 +155,9 @@ async function list(id,p,signal){
       signal:signal?AbortSignal.any([signal,timeout]):timeout});
     if(!res.ok){
       await res.body?.cancel();
-      throw warning([401,403].includes(res.status)?'UPSTREAM_AUTH':'UPSTREAM_UNAVAILABLE');
+      const issue=warning([401,403].includes(res.status)?'UPSTREAM_AUTH':'UPSTREAM_UNAVAILABLE');
+      issue.retryProbe=[408,502,503,504].includes(res.status);
+      throw issue;
     }
     const bytes=[];let size=0;
     for await(const chunk of res.body){
@@ -174,7 +180,10 @@ async function list(id,p,signal){
     return [...names];
   }catch(e){
     if(signal?.aborted)throw Object.assign(Error('Cancelled'),{reason:'CANCELLED'});
-    throw e.catalogWarning?e:warning('UPSTREAM_UNAVAILABLE');
+    if(e.catalogWarning)throw e;
+    const issue=warning('UPSTREAM_UNAVAILABLE');
+    issue.retryProbe=timeout.aborted||e.name==='TimeoutError'||Network.offline.test(e.cause?.code||e.code||e.message);
+    throw issue;
   }
 }
 async function discover(source,base,signal){

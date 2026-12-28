@@ -101,6 +101,10 @@ namespace Jiepai {
 
     internal sealed partial class WorkspacePane {
         Timer testTimer;
+        Timer warmRetry;
+        int warmAttempts,linkGeneration;
+        bool linkDown;
+        static readonly int[] warmBackoff={1000,3000,7000,15000,30000};
         internal bool offline,testing,cancelling,choosing,windowsLinked;
         string windowsProject="";
         internal string statusText="";
@@ -121,6 +125,10 @@ namespace Jiepai {
         }
         void WorkspaceLoaded(){
             startup.Stop();
+            if(opt.Cloud){
+                if(linkDown)return;
+                warmAttempts=0;
+            }
             if(!testing)SetStatus("ready",opt.Cloud?"甲骨文已连接":"本机工作区");
             ActivateCloud();
             host.WorkspaceReady(this);
@@ -170,7 +178,19 @@ namespace Jiepai {
         }
         bool CloudSignal(string line){
             if(offline||closing)return true;
-            if(line=="VERIFY"){
+            if(line=="LINK WAIT"){
+                // Keep the current document and every open conversation. No API
+                // requests reach a replacement listener until both pins pass.
+                if(!loaded){CloudOffline("甲骨文连接中断，正在重试。",true);return true;}
+                linkGeneration++;
+                linkDown=true;ready=false;activated=false;
+                testing=cancelling=windowsLinked=false;
+                testTimer.Stop();
+                SetStatus("starting","甲骨文网络中断，正在恢复原会话。未发送的内容已保留。");
+                host.UpdateRemoteState();
+            }else if(line=="LINK OK"){
+                if(linkDown)VerifyReconnected(serviceEpoch,linkGeneration);
+            }else if(line=="VERIFY"){
                 if(ready||session!=null||verifiedAt!=null){
                     CloudOffline("甲骨文连接状态异常，请重新连接。");return true;
                 }
@@ -196,14 +216,27 @@ namespace Jiepai {
                 splash.Text="正在打开甲骨文项目…";
                 cloudLogin.TrySetResult(true);
             }else if(line.StartsWith("TEST ",StringComparison.Ordinal)){
-                TestSignal(line);
+                if(!linkDown)TestSignal(line);
             }else if(line.StartsWith("ERROR ",StringComparison.Ordinal)){
                 CloudOffline(line=="ERROR PORT"?"甲骨文连接端口 17646 已被占用。":
+                    line=="ERROR SSH_TRUST"?"甲骨文 SSH 主机验证失败，请核对主机指纹。":
+                    line=="ERROR SSH_AUTH"?"甲骨文 SSH 登录失败，请检查本机登录配置。":
+                    line=="ERROR SESSION"?"甲骨文会话未通过验证，请重新连接。":
+                    line=="ERROR RETRY_LIMIT"?"网络暂未恢复，已保留当前页面。请检查网络后重试。":
                     line=="ERROR UPGRADE"?"甲骨文主控与桌面版协议不匹配，请更新为配套版本。":
                     line=="ERROR PACKAGE"?"本机界面文件不完整，请重新解压可信的完整桌面包。":
-                    "无法连接甲骨文，请检查网络和连接配置。");
+                    "无法连接甲骨文，请检查网络和连接配置。",line=="ERROR NETWORK");
             }
             return true;
+        }
+        async void VerifyReconnected(int epoch,int generation){
+            long stamp=await VerifyEndpoint(fingerprint);
+            if(epoch!=serviceEpoch||generation!=linkGeneration||!linkDown||offline||closing||ended)return;
+            if(stamp==0){CloudOffline("无法验证重新连接的甲骨文服务。");return;}
+            linkDown=false;ready=true;
+            SetStatus("ready","甲骨文连接已恢复。请核对断线时的操作结果。");
+            ActivateCloud();
+            host.UpdateRemoteState();
         }
         void EndCloudConnection(){
             serviceEpoch++;
@@ -224,10 +257,29 @@ namespace Jiepai {
             testing=cancelling=windowsLinked=false;
             stopped=true;
         }
-        void CloudOffline(string message){
+        // A warm connection has no user document yet. Only retry known network
+        // failures here. An open page must never be replaced by a timer.
+        void ScheduleWarmRetry(){
+            if(warmAttempts>=warmBackoff.Length||loaded||closing||ended)return;
+            if(warmRetry==null){
+                warmRetry=new Timer();
+                warmRetry.Tick+=(s,e)=>{
+                    if(ended||closing||host.shuttingDown||!offline||loaded){warmRetry.Stop();return;}
+                    if(initializing||requesting||host.delivering||choosing||host.bootCancel)return;
+                    warmRetry.Stop();
+                    offline=false;retry.Visible=false;
+                    splash.Text="正在重新连接甲骨文…";
+                    StartAsync();
+                };
+            }
+            warmRetry.Interval=warmBackoff[warmAttempts++];
+            warmRetry.Start();
+        }
+        void CloudOffline(string message,bool network=false){
             if(ended||closing)return;
             if(!offline){
                 offline=true;
+                linkDown=false;
                 startup.Stop();
                 EndCloudConnection();
                 // A disconnect can arrive while the user is still reviewing a form.
@@ -235,15 +287,19 @@ namespace Jiepai {
                 retry.Visible=true;
                 SetStatus("offline",message);
                 host.UpdateRemoteState();
+                if(network&&!loaded)ScheduleWarmRetry();
             }
             // If the renderer later exits too, expose the native recovery controls.
             // A still-readable offline view keeps its draft and always offers a way back.
             if(loaded&&Alive(view))return;
-            splash.Text=message+"\n可以返回本地工作区，或重新连接。";
+            splash.Text=message+(warmRetry!=null&&warmRetry.Enabled?
+                "\n将在 "+(warmRetry.Interval/1000)+" 秒后重试，也可返回本地工作区。":"\n可以返回本地工作区，或重新连接。");
             cover.Visible=true;cover.BringToFront();
         }
         async void RetryCloud(){
             if(!offline||initializing||requesting||closing||ended||!selected||host.delivering)return;
+            if(warmRetry!=null)warmRetry.Stop();
+            warmAttempts=0;
             reconnecting=true;
             bool leave=await MayLeave(true);
             reconnecting=false;

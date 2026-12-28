@@ -7,6 +7,14 @@ const {smoke}=require('./windows-test.cjs');
 const engine=path.resolve(__dirname,'../app');
 const problem=code=>Object.assign(Error(code),{code});
 const codeOf=e=>/^[A-Z_0-9]{2,42}$/.test(e?.code||'')?e.code:'CHECK';
+const backoff=[1000,3000,7000,15000,30000];
+function connectionCode(e){
+  // An HTTP rejection (including an expired/revoked session) is authoritative.
+  if(e?.status)return 'SESSION';
+  const code=codeOf(e);
+  return ['ECONNRESET','ETIMEDOUT','ECONNABORTED','ECONNREFUSED','ENETDOWN','EHOSTUNREACH',
+    'ENETUNREACH','EAI_AGAIN','EPIPE','DEADLINE','NETWORK'].includes(code)?'NETWORK':code;
+}
 function context(encoded){
   if(encoded.length>16384||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))throw problem('BAD_TASK');
   const d=JSON.parse(Buffer.from(encoded,'base64').toString('utf8'));
@@ -33,12 +41,14 @@ function main(){
   process.env.NODE_DISABLE_COMPILE_CACHE='1';
   let endRelay,watch,timer,claiming=false,serverVersion,activation;
   let started=false,ready=false,ending=false,gone=false,c,link,profile,device,test,approval;
+  let repairing=false,retries=0,connectedAt=0,wake;
   const send=s=>{if(!gone&&!process.stdout.destroyed)process.stdout.write('JP1 '+s+'\n');};
   const lines=readline.createInterface({input:process.stdin,terminal:false,crlfDelay:Infinity});
   const watchdog=setTimeout(()=>fail('CONNECT'),48000);
   async function stop(){
     if(ending)return;
     ending=true;clearTimeout(watchdog);
+    wake?.();
     lines.close();process.stdin.pause();process.stdin.unref?.();
     approval?.abort();
     watch=null;clearInterval(timer);
@@ -51,6 +61,50 @@ function main(){
   function fail(code){
     if(!ending){send('ERROR '+code);process.exitCode=1;void stop();}
   }
+  function observeLink(active){
+    connectedAt=Date.now();
+    active.done.then(()=>{
+      if(ending||active!==link)return;
+      if(!ready){fail('NETWORK');return;}
+      repair().catch(e=>fail(connectionCode(e)));
+    });
+  }
+  // Rebuild only transport, retaining the original nonce and pinned session.
+  // A new tunnel never authorizes a test or replays an in-flight user request.
+  async function repair(){
+    if(ending||repairing)return;
+    repairing=true;
+    if(Date.now()-connectedAt>=60000)retries=0;
+    if(watch||approval)disarm();
+    send('LINK WAIT');
+    while(!ending&&retries<backoff.length){
+      await new Promise(resolve=>{
+        const timeout=setTimeout(resolve,backoff[retries++]);
+        wake=()=>{clearTimeout(timeout);resolve();};
+      });
+      wake=null;
+      if(ending)return;
+      let candidate;
+      try{
+        candidate=await open(profile,p=>{link=p;if(ending)void p.close();});
+        if(ending){await candidate.close();return;}
+        const health=await c.api('/health',undefined,8000);
+        if(ending)return;
+        if(!health?.ready||!health.hub||health.version!==serverVersion)throw problem('HUB');
+        if(!candidate.alive())throw problem('NETWORK');
+        repairing=false;
+        observeLink(candidate);
+        send('LINK OK');
+        return;
+      }catch(e){
+        if(ending)return;
+        if(candidate)await candidate.close();
+        const code=connectionCode(e);
+        if(code!=='NETWORK'){fail(code);return;}
+      }
+    }
+    if(!ending)fail('RETRY_LIMIT');
+  }
   async function launch(first){
     started=true;
     if(process.platform!=='win32'||process.argv.length!==3||!/^LOGIN [a-f0-9]{64}$/.test(first))throw problem('CONFIG');
@@ -59,7 +113,7 @@ function main(){
     c=client(profile.ca);
     const live=await open(profile,p=>{link=p;if(ending)void p.close();});
     if(ending){await live.close();return;}
-    live.done.then(()=>{if(!ending)fail('CONNECT');});
+    observeLink(live);
     // Authenticate in parallel with the independent native certificate check.
     send('VERIFY');
     const login=await c.loginLocal(first.slice(6));first='';
@@ -137,12 +191,13 @@ function main(){
   lines.on('line',line=>{
     if(ending)return;
     if(line.length>16400)return fail('CONFIG');
-    if(!started)return void launch(line).catch(e=>fail(codeOf(e)));
+    if(!started)return void launch(line).catch(e=>fail(connectionCode(e)));
     if(line==='CLOSE'||line==='EXIT'||line==='DETACH'){
       if(test&&line!=='EXIT')return send('KEEP ACTIVE');
       send('CLOSING');return void stop();
     }
     if(!ready)return;
+    if(repairing&&line!=='CANCELTEST'&&line!=='STATUS')return;
     if(line==='ACTIVATE'){
       activation??=activate().catch(e=>fail(codeOf(e)));
       return;

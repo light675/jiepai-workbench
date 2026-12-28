@@ -101,6 +101,38 @@ test('桌面隧道 · 等待 OpenSSH 自身监听，无诊断时仅做回环 TCP
   assert.equal(started,2);assert.equal(http.mock.callCount(),0);
 });
 
+test('桌面隧道 · 只把明确的网络超时判为可重连，身份和端口错误优先且不输出原始诊断',
+  {skip:process.platform!=='win32'},async t=>{
+  const {EventEmitter}=require('node:events'),net=require('node:net');
+  t.mock.method(net,'createServer',()=>Object.assign(new EventEmitter(),{
+    listen(_,ready){ready();},close(cb){cb();}
+  }));
+  let lines;
+  t.mock.method(require('node:child_process'),'spawn',()=>{
+    const proc=Object.assign(new EventEmitter(),{stderr:new EventEmitter()});
+    queueMicrotask(()=>{
+      for(const msg of lines)proc.stderr.emit('data',Buffer.from(msg));
+      proc.emit('exit',255);
+    });
+    return proc;
+  });
+  const id=require.resolve('../../ops/oracle/tunnel.cjs'),old=require.cache[id];
+  delete require.cache[id];
+  t.after(()=>{if(old)require.cache[id]=old;else delete require.cache[id];});
+  const {open}=require(id);
+  for(const [code,...messages] of [
+    ['NETWORK','Connection to example.invalid port 22 timed ','out'],
+    ['NETWORK','connect: Connection reset by peer'],
+    ['SSH_AUTH','connection refused\n','Permission denied (publickey).'],
+    ['SSH_TRUST','Host key verification failed.'],
+    ['PORT','bind: Address already in use'],
+    ['CONNECT','unknown diagnostic']
+  ]){
+    lines=messages;
+    await assert.rejects(open({alias:'fixture-only'}),{code,message:code});
+  }
+});
+
 // Optional Windows-only integration with the same .NET dependencies as Build.ps1.
 // SHELL_QA_SDK points to an isolated extract of the three WebView2 runtime DLLs.
 const sdk=process.env.SHELL_QA_SDK;
@@ -154,6 +186,8 @@ test('桌面本地界面 · 真 WebView2 加载本地包，远端仅认证和 AP
   try{
     const {stdout}=await child;
     assert.match(stdout,/LOCAL_UI_AND_PINNED_API_OK/);
+    assert.ok(!calls.includes('/api/agent/never-send'));
+    assert.equal(calls.filter(x=>x==='/hub/login').length,1);
     assert.ok(calls.includes('/hub/sessions'));assert.ok(calls.includes('/api/agent/health'));
     assert.ok(upgrades.length>0&&upgrades.every(Boolean));
     assert.ok(calls.every(route=>route==='/hub/login'||route==='/hub/sessions'||route.startsWith('/api/agent/')),calls.join(', '));

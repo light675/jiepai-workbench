@@ -59,6 +59,24 @@ namespace Jiepai {
                 if(i==99||value!="\"pending\"")throw new Exception("API check failed "+value);
                 await Task.Delay(60);
             }
+            // Transport repair preserves the complete JS context and does not
+            // render a new page or let any request through the disconnected tab.
+            await core.ExecuteScriptAsync("window.linkProbe=document.createElement('textarea');"+
+                "linkProbe.value='unsent';document.body.append(linkProbe)");
+            CloudSignal("LINK WAIT");
+            if(ready||!loaded||!linkDown||offline)throw new Exception("No repair gate.");
+            await core.ExecuteScriptAsync("window.writeTest=0;fetch('/api/agent/never-send',{method:'POST'})"+
+                ".then(r=>window.writeTest=r.status)");
+            for(int n=0;n<50&&await core.ExecuteScriptAsync("window.writeTest")=="0";n++)await Task.Delay(20);
+            if(await core.ExecuteScriptAsync("window.writeTest")!="403")throw new Exception("Offline write escaped.");
+            CloudSignal("LINK OK");
+            for(int n=0;n<90&&linkDown;n++)await Task.Delay(50);
+            if(!ready||offline||!loaded||linkDown||core!=view.CoreWebView2||
+               await core.ExecuteScriptAsync("linkProbe.isConnected && linkProbe.value==='unsent'")!="true")
+                throw new Exception("Lost document on link recovery.");
+            await core.ExecuteScriptAsync("window.linkReady=false;AgentClient.request('/health').then(h=>window.linkReady=h.ready)");
+            for(int n=0;n<50&&await core.ExecuteScriptAsync("window.linkReady")!="true";n++)await Task.Delay(30);
+            if(await core.ExecuteScriptAsync("window.linkReady")!="true")throw new Exception("Session was not preserved.");
             // A bad desktop asset must fail closed, even after a successful load.
             string app=Path.Combine(Program.Bin,"app");
             File.AppendAllText(Path.Combine(app,"dist","data.js")," ");

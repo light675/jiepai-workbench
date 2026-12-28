@@ -1,6 +1,16 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const Peer=require('../../agent/crew-peer.cjs'),W=require('../../agent/direct-work.cjs'),{tmp,clean}=require('../../qa/lab.cjs');
+test('网络退避只重试只读或明确未发送的请求，取消和不确定写入均不重放',async t=>{
+  const waits=[];
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{waits.push(ms);});
+  let n=0;
+  const run=(workDir,safeReconnect)=>Peer.freeAttempt({resource:{channel:'codex'},signal:new AbortController().signal,
+    deadline:Date.now()+60000,current:()=>true,workDir},async()=>{n++;return {error:'OFFLINE',safeReconnect};});
+  await run('demo',false);assert.equal(n,1);
+  await run('demo',true);assert.equal(n,4);assert.deepEqual(waits,[1500,4500]);
+  await run(undefined,false);assert.equal(n,7);
+});
 test('只有工程免费模型的启动前临时限流能退避一次，等待期间重验连接和目录',async t=>{
   const state=tmp(),cwd=path.join(state,'demo');
   const before={root:process.env.JIEPAI_CREW_ROOT,work:process.env.JIEPAI_CREW_WORK};

@@ -5,6 +5,7 @@ const {launch,alive}=require('./managed-process.cjs');
 const {executable}=require('./permit.cjs');
 const Roles=require('./role-models.cjs');
 const Agy=require('./agy.cjs');
+const Network=require('./cli-network.cjs');
 const {safeText,folder,inside}=require('./workbox.cjs');
 const {hash}=require('./database.cjs');
 const {stable}=require('../dist/project-access.js');
@@ -18,7 +19,8 @@ const messages={
   SANDBOX:'工作端无法启动工程沙箱。请核对系统沙箱、命名空间和文件权限。',
   NO_CLI:'未找到获准的 CLI，请检查节点安装。',SPAWN:'执行端无法启动该程序。',PIPE:'无法传递输入。',
   OUTPUT_LIMIT:'输出超过安全上限，已停止。',TIMEOUT:'超过本次运行时限。',CANCELLED:'已确认进程退出，任务取消。',
-  PROFILE:'请核对工作端 OpenCode 专用账号配置与文件权限。',LOGIN:'未登录或当前登录失效。请在节点使用 CLI 完成登录。',NO_MODEL:'所选模型不可用，请核对节点模型清单。',
+  PERMIT_EXPIRED:'工作端执行许可已到期。请检查已有改动，续期后再继续。',
+  PROFILE:'请核对工作端 OpenCode 专用账号配置与文件权限。',LOGIN:'CLI 未能确认登录。请先检查网络和自动续签状态，如凭据已失效，请在工作端重新登录。',NO_MODEL:'所选模型不可用，请核对节点模型清单。',
   CAPABILITY:'当前版本缺少必要参数，已拒绝运行。',EXIT:'命令行程序异常退出。请检查节点状态。',
   INVALID_OUTPUT:'输出不符合约定或有未授权工具调用，没有生成可信产物。',UNCONFIRMED:'无法确认进程停止。请在节点核对，不要重复派发。',
   TOOL_DENIED:'CLI 请求了工程授权范围外的工具，本轮已停止。',
@@ -27,7 +29,7 @@ const messages={
   NO_ANSWER:'CLI 已结束，但没有返回最终答复。',
   BAD_ANSWER:'模型返回的结构化答复或操作格式不完整，未执行其中的操作。',
   UNSAFE_ANSWER:'最终答复含敏感信息或内部字段，已阻止传回。',
-  QUOTA:'服务商限制了这次调用。请核对所选账号的额度和速率限制，未自动换模型。',MODEL_MISMATCH:'CLI 回报的模型与角色指定的模型不符，结果未采纳。',OFFLINE:'服务暂时无法连接。',TERMS:'本次受权范围不允许该类模型。',
+  QUOTA:'服务商限制了这次调用。请核对所选账号的额度和速率限制，未自动换模型。',MODEL_MISMATCH:'CLI 回报的模型与角色指定的模型不符，结果未采纳。',OFFLINE:'工作端连接服务超时或中断。请检查网络和服务可用性。',TERMS:'本次受权范围不允许该类模型。',
   PERSIST_FAILED:'无法保存进程标识，已请求停止。',CHANGE:'CLI 已更新，须重新检查版本。'
 };
 function failure(code){return Object.assign(Error(messages[code]||messages.EXIT),{reason:code});}
@@ -37,7 +39,7 @@ function diagnostic(value,depth=0){
   if(typeof value==='string')return value.slice(0,4000);
   if(!value||typeof value!=='object'||depth>=5)return '';
   const lines=[];
-  for(const key of ['status','statusCode','status_code','httpStatus','http_status','code','error','message','name','reason','data','details','response','responseBody']){
+  for(const key of ['status','statusCode','status_code','httpStatus','http_status','code','error','message','name','reason','data','details','response','responseBody','cause']){
     const v=value[key];
     if(v===undefined)continue;
     if(['status','statusCode','status_code','httpStatus','http_status','code'].includes(key)&&
@@ -58,10 +60,11 @@ function transientRefusal(e){
 function classify(value){
   const text=diagnostic(value);
   if(/(?:bwrap|bubblewrap|create (?:a )?user namespace|sandbox (?:initialization|setup|creation)|windows sandbox|failed to (?:initialize|create|start) (?:the )?sandbox).{0,130}(?:not permitted|denied|not found|failed|error|not supported)|(?:could not|cannot|failed to|unable to) (?:create|start|initialize|launch) (?:a |the )?(?:sandbox|user namespace)/i.test(text))return 'SANDBOX';
-  if(/(?:^\s*|(?:\bHTTP(?:\/[\d.]+)?|\bstatus(?:[ _-]?code)?|\bcode)["']?[\s:=]+["']?)401\b|unauthorized|not logged|login required|invalid.{0,10}(api.?key|token)|authentication required|expired token/im.test(text))return 'LOGIN';
+  if(Network.invalidAuth.test(text))return 'LOGIN';
   if(rateLimit.test(text)||/usage[ _-]limit|insufficient[ _-]?(?:credit|quota)|(?:exceed(?:ed)?|exhausted).{0,24}quota|(?<!disk )\bquota[ _-]?(?:exceeded|exhausted|depleted|limit)|额度不足/i.test(text))return 'QUOTA';
+  if(Network.offline.test(text))return 'OFFLINE';
+  if(/not logged|login required|invalid.{0,10}(api.?key|token)|authentication required|expired token/i.test(text))return 'LOGIN';
   if(/model.{0,50}(not found|not installed|not available|unavailable|not supported|unknown|does not exist)|unknown model|provider.{0,20}not found/i.test(text))return 'NO_MODEL';
-  if(/econnrefused|enotfound|eai_again|could not resolve host|connect.{0,15}failed|error sending request|network error|could not connect|connection refused/i.test(text))return 'OFFLINE';
   return 'EXIT';
 }
 // These are CLI permission rules, not a substitute for an OS sandbox.
@@ -211,11 +214,21 @@ function preview(onText){
 function observer(channel,emit,expectedModel,onText,direct=false){
   const publish=preview(onText);
   const answer=direct?projectAnswer:parse;
-  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse:answer,classify,failure,publish,direct});
+  // A single failing command can be reported in multiple snapshots. The
+  // director needs one incident per tool call, without seeing the raw IDs.
+  const failedCalls=new Set();
+  function reportTool(failed,id){
+    if(failed&&(Number.isSafeInteger(id)||typeof id==='string'&&id)){
+      if(failedCalls.has(id))return;
+      failedCalls.add(id);
+    }
+    emit(failed?{name:'tool-error',note:'工程工具发生错误'}:{name:'tool',note:'正在使用工程工具'});
+  }
+  if(channel==='agy')return Agy.observer({emit,reportTool,expectedModel,metrics,parse:answer,classify,diagnostic,failure,publish,direct});
   let status='',end=false,stats=null,error='',observedModel=null,sessionRef=null,doneText='',count=0;
-  let lastPartID='',lastPartText='',toolError=false,frames=0,earlyThrottle=false;
+  let lastPartID='',lastPartText='',toolError=false,frames=0,earlyThrottle=false,earlyFailure,reconnecting=false;
   const malformed=direct?'BAD_STREAM':'INVALID_OUTPUT';
-  function event(name,note){if(count++<140)emit({name,note});}
+  function event(name,note){if(count++<140||direct&&name==='start')emit({name,note});}
   function observe(line){
     frames++;
     if(error)return;
@@ -237,10 +250,12 @@ function observer(channel,emit,expectedModel,onText,direct=false){
         throw failure(error);
       }
       const state=part.state?.status||part.status;
-      if(['failed','error','denied','cancelled'].includes(state))toolError=true;
-      if(['success','completed'].includes(state))toolError=false;
+      const failed=['failed','error','denied','cancelled'].includes(state);
+      if(failed)toolError=true;
+      else if(['success','completed'].includes(state))toolError=false;
       doneText='';lastPartID='';lastPartText='';
-      event('tool','正在使用工程工具');
+      reportTool(failed||part.type==='command_execution'&&Number.isInteger(part.exit_code)&&part.exit_code!==0,
+        part.callID??part.id);
       return;
     }
     const model=e.modelID||e.model?.id||part.modelID||e.model;
@@ -250,9 +265,18 @@ function observer(channel,emit,expectedModel,onText,direct=false){
     }
     if(kind==='error'||kind==='turn.failed'){
       error=classify(e);
+      // Codex emits an "error" for each automatic transport reconnect.
+      // It retains the same turn. Keep listening for its terminal outcome.
+      if(channel==='codex'&&kind==='error'&&!end&&['EXIT','OFFLINE'].includes(error)&&
+          typeof e.message==='string'&&/^Reconnecting(?:\.{3}|…)?\s*\d+\s*\/\s*\d+\b/i.test(e.message.trim())){
+        reconnecting=true;error='';event('reconnect','CLI 正在重新连接');return;
+      }
+      if(reconnecting&&error==='EXIT')error='OFFLINE';
+      if(frames===1&&error==='OFFLINE')earlyFailure=e;
       earlyThrottle=direct&&channel==='opencode'&&kind==='error'&&frames===1&&error==='QUOTA'&&transientRefusal(e);
       return;
     }
+    if(kind==='item.started'||kind==='item.updated'||kind==='item.completed'||kind==='turn.completed')reconnecting=false;
     if(kind==='thread.started'||kind==='turn.started'||kind==='step_start'){
       if(direct&&end){error=malformed;return;}
       event('start',kind==='thread.started'?(direct?'已进入授权工程目录':'已建立只读会话'):'模型开始处理');status='running';
@@ -300,8 +324,11 @@ function observer(channel,emit,expectedModel,onText,direct=false){
     try{Roles.confirm({roleSelected:true,model:expectedModel},model);return true;}catch{return false;}
   }
   function result(exit){
-    const reason=!exit.confirmed?'UNCONFIRMED':(exit.stopReason==='INVALID_OUTPUT'&&error)||exit.stopReason||exit.error||error||(exit.code!==0?classify(exit.stderr):'');
+    const stderr=classify(exit.stderr);
+    const reason=!exit.confirmed?'UNCONFIRMED':(exit.stopReason==='INVALID_OUTPUT'&&error)||exit.stopReason||exit.error||
+      (error==='EXIT'&&stderr!=='EXIT'?stderr:error)||(reconnecting&&['EXIT','OFFLINE'].includes(stderr)?'OFFLINE':exit.code!==0?stderr:'');
     const receipt={code:exit.code,signal:exit.signal,stats,observedModel,sessionRef};
+    if(reason==='OFFLINE'&&frames===1&&Network.beforeSend(earlyFailure,diagnostic(earlyFailure),exit))receipt.safeReconnect=true;
     if(earlyThrottle&&frames===1&&reason==='QUOTA'&&!exit.signal&&!exit.error&&!exit.stopReason&&
       Number.isInteger(exit.code)&&!noRetry.test(exit.stderr||''))receipt.rateLimitedBeforeStart=true;
     if(reason)return {...receipt,error:reason};
@@ -324,10 +351,16 @@ async function capture(spec,args,signal,stdoutOnly=false,diagnose){
   const chunks=[];
   const p=launch({...spec,args,signal,timeoutMs:24000,limit:12*1024*1024,onLine:l=>chunks.push(l)});
   const exit=await p.done,output=chunks.join('\n');
-  if(exit.stopReason||exit.error)throw failure(exit.stopReason||exit.error);
-  const issue=diagnose?.(exit.stderr+'\n'+output);
-  if(issue)throw failure(issue);
-  if(exit.code!==0)throw failure(classify(exit.stderr+output));
+  if(!exit.confirmed)throw failure('UNCONFIRMED');
+  if(exit.stopReason||exit.error)throw Object.assign(failure(exit.stopReason||exit.error),
+    {retryProbe:exit.stopReason==='TIMEOUT'&&!exit.error});
+  const text=exit.stderr+'\n'+output;
+  const issue=diagnose?.(text)||(exit.code!==0?classify(text):'');
+  // agy may report "Not logged in" if account refresh lost the network.
+  // A fresh "models" lets the CLI renew its own session, without handling
+  // credentials here. A definitive rejection must not enter this branch.
+  if(issue)throw Object.assign(failure(issue),{retryProbe:issue==='OFFLINE'||
+    !!diagnose&&issue==='LOGIN'&&!Network.invalidAuth.test(text)});
   return stdoutOnly?output:output+'\n'+exit.stderr;
 }
 async function installed(resource,signal){
@@ -337,7 +370,7 @@ async function installed(resource,signal){
     if(!res.ok)return false;
     const data=await res.json();
     return data.models?.some(x=>'ollama/'+x.name===resource.model)===true;
-  }catch{throw failure('OFFLINE');}
+  }catch{throw Object.assign(failure(signal?.aborted?'CANCELLED':'OFFLINE'),{retryProbe:!signal?.aborted});}
 }
 function cli({fixture=null}={}){
   const fake=!!fixture;
@@ -351,7 +384,7 @@ function cli({fixture=null}={}){
   async function probe(resource,dir,signal){
     const x=spec(resource,dir),codex=resource.channel==='codex',agy=resource.channel==='agy';
     let catalog,catalogWarning;
-    const ask=(args,stdoutOnly=false)=>capture(x,mapped(resource,args),signal,stdoutOnly);
+    const ask=(args,stdoutOnly=false,diagnose)=>Network.probe(signal,()=>capture(x,mapped(resource,args),signal,stdoutOnly,diagnose));
     const out=await ask(['--version']);
     const version=(agy?/^(\d+\.\d+\.\d+)\s*$/m:codex?/codex-cli\s+(\d+\.\d+\.\d+)/i:/opencode\s+v?(\d+\.\d+\.\d+)/i).exec(out)?.[1];
     if(!version)throw failure('CAPABILITY');
@@ -362,7 +395,7 @@ function cli({fixture=null}={}){
     if(!need.every(k=>help.includes(k)))throw failure('CAPABILITY');
     if(agy){
       if(!Roles.agyRole(resource)||resource.mode!=='read'||resource.endpoint)throw failure('TERMS');
-      catalog=Agy.models(await capture(x,mapped(resource,['models']),signal,true,Agy.catalogIssue));
+      catalog=Agy.models(await ask(['models'],true,Agy.catalogIssue));
       if(!catalog.length||catalog.length>8192||Buffer.byteLength(JSON.stringify(catalog))>512*1024)throw failure('NO_MODEL');
     }else if(codex){
       const login=await ask(['login','status']);
@@ -376,7 +409,7 @@ function cli({fixture=null}={}){
         if(!catalog.length||catalog.length>8192)throw failure('NO_MODEL');
       }else if(!entries.some(m=>m?.slug===resource.model))throw failure('NO_MODEL');
     }else if(resource.terms==='local'&&!fake){
-      if(!await installed(resource,signal))throw failure('NO_MODEL');
+      if(!await Network.probe(signal,()=>installed(resource,signal)))throw failure('NO_MODEL');
     }else{
       const list=await ask(['models','--standalone'],true);
       if(Roles.dynamic(resource)){
@@ -427,7 +460,8 @@ function cli({fixture=null}={}){
     const reader=observer(resource.channel,emit,resource.model,onText,direct);
     const proc={exe:x.exe,args:mapped(resource,argsFor(resource,direct)),cwd:direct?workDir:dir,env:x.env};
     const options=direct&&!fake?require('./direct-sandbox.cjs').wrap({...proc,dir}):proc;
-    const handle=launch({...options,stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,onLine:reader.observe});
+    const handle=launch({...options,stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,
+      timeoutReason:direct?'PERMIT_EXPIRED':'TIMEOUT',onLine:reader.observe});
     return {cancel:handle.cancel,pid:handle.pid,done:handle.done.then(reader.result).then(exit=>{
       if(!exit.error&&resource.roleSelected){
         try{Roles.confirm(resource,exit.observedModel);}catch(e){return {...exit,error:e.reason};}

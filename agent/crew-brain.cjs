@@ -60,7 +60,7 @@ function history(db,job){
   }
   return {summary,turns:rows.slice(0,-1).map(m=>({from:m.speaker,text:m.body.slice(0,620)})),last:rows.at(-1)};
 }
-function prompt(store,job,md,project,sources=[],summary='',candidate=null,imported='',direct=false){
+function prompt(store,job,md,project,sources=[],summary='',candidate=null,imported='',direct=false,correction='',correctable=false){
   const {db}=store;
   const whom=role(db,job.scope,job.member),team=T.roster(db,job.scope);
   const {summary:memory,turns,last}=history(db,job);
@@ -103,11 +103,16 @@ function prompt(store,job,md,project,sources=[],summary='',candidate=null,import
   if(whom.kind==='secretary'||whom.kind==='director')instructions.push('已明确的待办由项目秘书记录，无需用户逐项确认。涉及开工、改变目标或扩大权限仍须用户明确指令。');
   if(job.directive==='failure-review'){
     instructions.length=3;
-    instructions.push('成员执行受阻，本轮仅复核 delegatedResults。原指令只作背景，禁止重放、派工、写入或进入下一阶段。actions 必须为空。说明失败角色、失败原因、已知结果与待核实的工程改动，给出避免重复写入的调整建议，明确自动执行已停止。');
+    instructions.push('成员执行受阻，本轮仅复核 delegatedResults。原指令只作背景，禁止重放、派工、写入或进入下一阶段。actions 必须为空。说明失败角色、失败原因、已知结果与待核实的工程改动。');
+    instructions.push(correctable?'能在当前授权内修正问题时，返回 {"summary":"复核结论","decision":"repair","repair":"先核对现有改动和进程，再做最小修复和验证的具体方案，最多 480 字","actions":[]}。平台将单独交给你处理一次。不得重复原命令、跨阶段或改账号、权限与系统设置。依据不足或需用户决定时不要求修正，说明原因。':'目前不能自动修正，说明下一步需核对的问题，明确自动执行已停止。');
   }
   const data={role:whom.kind,memberId:job.member,mode:job.directive,roleMd:md,projectMd:project,members,imported:imported||undefined,
     taskId:job.task_id,memory,turns,question:{from:last.speaker,text:last.body},quoted:quote||null,
     delegatedResults:summary||undefined,publicSearch:sources.length?sources:undefined,candidate:candidate?{...candidate}:undefined};
+  if(direct&&correction){
+    instructions.push('总设计师在检查中发现工程工具故障。先检查已有差异、运行中的子进程和已完成结果。结合 correction 仅修正本轮故障并验证，禁止重放整个任务、覆盖用户修改、重复提交或扩大权限。不确定时停止并说明原因。');
+    data.correction=correction;
+  }
   const build=()=>instructions.join('\n')+'\n'+JSON.stringify(data);
   let input=build();
   if(Buffer.byteLength(input)>maxBytes){

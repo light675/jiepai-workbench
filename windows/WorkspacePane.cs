@@ -52,7 +52,7 @@ namespace Jiepai {
             startup.Tick+=(s,e)=>{
                 startup.Stop();
                 if(ended||closing)return;
-                if(opt.Cloud&&!loaded)CloudOffline("甲骨文连接超时，请检查网络。");
+                if(opt.Cloud&&!loaded)CloudOffline("甲骨文连接超时，请检查网络。",!ready);
                 else if(!ready)Abort("服务启动超时。请稍后再试，或检查工作目录是否可写。");
             };
         }
@@ -75,7 +75,7 @@ namespace Jiepai {
             if(ended||closing)return;
             bool firstVisit=preconnecting;
             preconnecting=false;
-            if(firstVisit&&offline&&!initializing&&!loaded){RetryCloud();return;}
+            if(firstVisit&&offline&&warmRetry!=null&&warmRetry.Enabled&&!initializing&&!loaded){RetryCloud();return;}
             if(!started)StartAsync();
             else if(ready&&!loaded&&view==null&&!offline)RestoreContent();
             if(loaded){
@@ -154,6 +154,7 @@ namespace Jiepai {
                 if(cloudLogin!=null)cloudLogin.TrySetResult(false);
                 if(themeTimer!=null)themeTimer.Dispose();
                 if(testTimer!=null)testTimer.Dispose();
+                if(warmRetry!=null)warmRetry.Dispose();
                 if(startup!=null)startup.Dispose();
                 try{if(control!=null)control.Dispose();}catch(IOException){}
             }

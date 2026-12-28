@@ -3,6 +3,23 @@ const {spawn}=require('node:child_process');
 const {reject}=require('./contracts.cts');
 const {StringDecoder}=require('node:string_decoder');
 const path=require('node:path');
+// Node treats a timeout larger than signed int32 as ~1 ms. A device permit
+// can last much longer. Keep one timer, and re-check the absolute deadline
+// after each slice, including after the machine wakes from sleep.
+const MAX_TIMER=0x7fffffff;
+function deadlineTimer(deadline,expire,unref=false){
+  let timer;
+  function arm(){
+    const left=deadline-Date.now();
+    timer=setTimeout(()=>{
+      if(Date.now()<deadline)arm();
+      else expire();
+    },Math.max(1,Math.min(MAX_TIMER,left)));
+    if(unref)timer.unref();
+  }
+  arm();
+  return ()=>clearTimeout(timer);
+}
 function alive(pid) {
   if(!Number.isSafeInteger(pid)||pid<1)return false;
   try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}
@@ -19,19 +36,19 @@ function terminate(child) {
     try{process.kill(-child.pid,'SIGKILL');}catch{try{child.kill('SIGKILL');}catch{/* Report uncertainty. */}}
   }
 }
-function launch({exe,args,cwd,env,stdin='',timeoutMs,onLine=()=>{},onPid=()=>{},signal,limit=2*1024*1024}){
+function launch({exe,args,cwd,env,stdin='',timeoutMs,timeoutReason='TIMEOUT',onLine=()=>{},onPid=()=>{},signal,limit=2*1024*1024}){
   if(signal?.aborted)reject(409,'CANCELLED','已取消启动。');
   const cp=spawn(exe,args,{env,cwd,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe'],detached:process.platform!=='win32'});
   const decode=new StringDecoder('utf8');
   let pending='',stderr='',bytes=0,stopReason='',ended=false,uncertain,spawnError='',seenExit=false;
   let finish;
   const done=new Promise(resolve=>{finish=resolve;});
-  const abort=()=>cancel(signal.reason==='timeout'?'TIMEOUT':'CANCELLED');
-  const timer=setTimeout(()=>cancel('TIMEOUT'),timeoutMs);
+  const abort=()=>cancel(signal.reason==='timeout'?'TIMEOUT':signal.reason==='PERMIT_EXPIRED'?'PERMIT_EXPIRED':'CANCELLED');
+  const stopTimer=deadlineTimer(Date.now()+timeoutMs,()=>cancel(timeoutReason));
   function settle(code,exitSignal,confirmed){
     if(ended)return;
     ended=true;
-    clearTimeout(timer);clearTimeout(uncertain);signal?.removeEventListener('abort',abort);
+    stopTimer();clearTimeout(uncertain);signal?.removeEventListener('abort',abort);
     finish({code,signal:exitSignal||null,confirmed,stopReason,error:spawnError,stderr});
     stderr='';pending='';
   }
@@ -72,4 +89,4 @@ function launch({exe,args,cwd,env,stdin='',timeoutMs,onLine=()=>{},onPid=()=>{},
   cp.stdin.end(stdin,'utf8');
   return {pid:cp.pid,cancel,done};
 }
-module.exports={launch,alive,terminate};
+module.exports={launch,alive,terminate,deadlineTimer,MAX_TIMER};
