@@ -10,12 +10,14 @@ const {names,scope}=require('./records.cjs');
 const kinds=['director','architect','engineer','tester','auditor','secretary','researcher'];
 const copies=['architect','engineer','tester','researcher'];
 const fs=require('node:fs'),path=require('node:path'),F=require('./workbox.cjs');
-const actions={
-  director:{task:'建立任务',assign:'安排分工',hire:'增派成员'},
-  engineer:{release:'归档候选版本'},
-  tester:{test:'隔离版本检查','windows-test':'申请 Windows 验证'},
-  researcher:{search:'公开资料检索',knowledge:'提交知识库草稿'}
-};
+// All members can use the same helpers during authorized work. Keep the
+// pre-work defaults and the original meaning of saved opt-outs separately.
+const coordination={task:'建立任务',assign:'安排分工',hire:'增派成员'};
+const shared={search:'公开资料检索',knowledge:'提交知识库草稿',release:'归档候选版本',
+  test:'隔离版本检查','windows-test':'申请 Windows 验证'};
+const originalTools={director:Object.keys(coordination),engineer:['release'],
+  tester:['test','windows-test'],researcher:['search','knowledge']};
+const actions=Object.fromEntries(kinds.map(kind=>[kind,kind==='director'?{...coordination,...shared}:shared]));
 const permissions=kind=>Object.keys(actions[kind]||{});
 function toolsFor(role){
   return role?.permissions??permissions(role?.kind);
@@ -55,49 +57,49 @@ function resolveRole(db,key,id){
   const active=bound&&read(db,bound.library).roles.find(r=>r.kind===kind);
   return {m,kind,bound,active};
 }
-function allows(db,key,id,action){
-  const {kind,active}=resolveRole(db,key,id);
+function allows(db,key,id,action,active=false){
+  const {kind,active:role}=resolveRole(db,key,id);
   if(!kinds.includes(kind)||!permissions(kind).includes(action))return false;
-  return !active||toolsFor(active).includes(action);
+  if(active!==true&&!originalTools[kind]?.includes(action))return false;
+  return !role||toolsFor(role).includes(action);
 }
 const labels={director:'总设计师',architect:'架构工程师',engineer:'执行者',tester:'测试工程师',
   auditor:'独立审核员',secretary:'项目秘书',researcher:'技术研究员'};
 const duties={
-  director:'与用户确定目标和验收标准。开工后拆分任务、协调依赖、派工并核对成果。按用户选择执行当前阶段、连续推进或只做审查。',
+  director:'与用户确定目标和验收标准。开工后拆分任务、协调依赖、派工并核对成果。按用户选择执行当前阶段、连续推进或只做审查。需要时增派执行者、架构工程师、测试工程师和技术研究员。重大决策交给用户。',
   architect:'设计架构、接口和关键算法。说明取舍、依赖与待验证假设，交给执行者可落地的方案。技术路线有重大变动时联系总设计师。',
   engineer:'在分配的工程内实施、修复和自测。保留已有改动，报告改了哪些文件、怎样验证以及遗留风险，交给测试工程师独立验证。',
   tester:'按原始需求独立设计用例，运行功能、回归或性能测试。报告实际命令、结果、失败复现步骤和未验证项。日志很长时提炼关键证据。',
-  auditor:'独立核对需求、变更、测试证据和版本。指出风险和遗漏，保留异议，重大问题直接报告用户。保持独立，不替作者修改工程。',
+  auditor:'独立核对需求、变更、测试证据和版本。指出风险和遗漏，保留异议，重大问题直接报告用户。独立验证后交给作者落实修正。',
   secretary:'依据用户指令和实测证据同步通用项目面板的任务、进度、版本和 PROJECT.md。自动登记分析和计划中的新待办，无需用户逐项确认，登记不代表开工。通知相关成员用户的变更，避免重复通知。通过已配置的进度接口汇报。',
   researcher:'按需检索公开论文、开源项目和文档。核实来源、日期和适用范围，区分证据和推测，将结论与出处写入知识库。'
-};
-const permits={
-  director:'在用户已授权的项目内统筹、核对、亲自修正和验证。可增派执行者、架构工程师、测试工程师和技术研究员。重大决策由用户确认。',
-  architect:'读取资料、获准的联网研究和验证实验。',
-  engineer:'读取资料、修改已授权工程并运行必要命令和测试。',
-  tester:'读取原始资料、运行获准测试，提交证据。',
-  auditor:'只读复核和独立验证，允许使用所选模型。',
-  secretary:'读取项目、登记任务与进度、更新项目记录，按配置提交通知。',
-  researcher:'读取资料、检索公开来源，整理研究结论。'
 };
 function instructions(kind){
   const handoff=kind==='director'?
     '连续模式下持续调度。每次回报后对照原方案和工程现状，安排剩余工作、亲自接手或推进已确认的下一阶段。成员报错时先核对其实际改动和进程，再调整方案、改派或验证。不要重复已完成的工作。仍有可做事项就继续。目标达成时给出证据，需要用户决定或外部条件时说明缺口。':
-    '遇到问题先在职责内解决。交接时只汇报实际成果、证据、剩余问题和下一步建议。遇到无法独立解决的阻碍及时告知总设计师，由其调整分工。';
-  return '# '+labels[kind]+'\n\n## 任务\n'+duties[kind]+'\n\n## 权限\n'+permits[kind]+
-    '\n\n## 协作\n讨论时只交换意见。明确开工后在授权范围内执行。'+handoff;
+    '遇到问题主动处理，必要时请其他成员协助。交接时说明实际成果、证据、剩余问题和下一步建议。无法独立解决时及时告知总设计师，由其调整分工。';
+  return '# '+labels[kind]+'\n\n## 任务\n'+duties[kind]+
+    '\n\n## 权限\n讨论时只交换意见。明确开工后，在用户授权的项目和目标范围内按需选择工具。'+
+    '\n\n## 协作\n'+handoff;
 }
-// Exact fingerprints of the shipped v11.0–11.5.3 templates. A user edit,
+// Exact fingerprints of the prior built-in templates. A user edit,
 // even a single character, always wins. Never rewrite old ROLE.md snapshots.
 const shipped={
-  director:['663ecef92c5747e5ee8c45e5deada606a70a83fea5bb5269fed704d9bf457dfd'],
-  architect:['6302abd9dfab217c4cb7aa98b794e1026fda0a86c0d0dab148dfa381694fe45c'],
-  engineer:['deb15a8103da3c3f073080407297428d1015d10c0580560cfa8492e3beb2e0d7'],
-  tester:['6c51c0682c95b857688d35b42af06404698d65b0a1088f0b452a68264f544e66'],
-  auditor:['321e70072928faeab6d5ef6bdb4d7a017c9e954ffda3dd8f118da8c40b87744e'],
+  director:['663ecef92c5747e5ee8c45e5deada606a70a83fea5bb5269fed704d9bf457dfd',
+    '8af26a4800fbf523a7e644690c2fefd10fc541529405b9224808557f6f2c0495'],
+  architect:['6302abd9dfab217c4cb7aa98b794e1026fda0a86c0d0dab148dfa381694fe45c',
+    'cafc0cf05ad5cb6e17d32ab8bc77f49cb5e56652f788e8ec520ccd6e05c61740'],
+  engineer:['deb15a8103da3c3f073080407297428d1015d10c0580560cfa8492e3beb2e0d7',
+    'c678d3fbf076c2bd99811391ada2606b13ffe62b6e032320c1a3541bd45da64f'],
+  tester:['6c51c0682c95b857688d35b42af06404698d65b0a1088f0b452a68264f544e66',
+    'a3f50b2f35d735d18aa4a9312c4abfceac3c988c2f5a22aa6af4d1e38a5f36c9'],
+  auditor:['321e70072928faeab6d5ef6bdb4d7a017c9e954ffda3dd8f118da8c40b87744e',
+    '4a5ce367e2bfb0975a45533f95096bcc32bb898d2544b9c1278bcd4511e30a7c'],
   secretary:['bed26cca2702bc0665bbd68ceaac639515d000fbd23b8dbad967cca6542db1e2',
-    '072bbecc5e923191d7e6c8ebdc8a0c66b2133fb257587dc0fed31b899b797e24'],
-  researcher:['7d1e6dbd3dedf4ce32f359bed59657ec11e8f85fca1e9ad1e0f2c35eef823c7d']
+    '072bbecc5e923191d7e6c8ebdc8a0c66b2133fb257587dc0fed31b899b797e24',
+    'c2cf3454d7b7cd6213cf5521fbc164b55b25c2611a817e847d87a9688ff5a00b'],
+  researcher:['7d1e6dbd3dedf4ce32f359bed59657ec11e8f85fca1e9ad1e0f2c35eef823c7d',
+    '8b8481180dbe3cfe5d7d2260a1cf53afea88b8d0c3e11de3bff98bc9a8c970e0']
 };
 function effectiveMd(kind,md){
   return Object.hasOwn(shipped,kind)&&typeof md==='string'&&shipped[kind].includes(hash(md))?instructions(kind):md;
@@ -105,7 +107,7 @@ function effectiveMd(kind,md){
 const libraryId=actor=>hash(stable(['studio/v1',actor.owner,actor.source]));
 const baseId='eb48205d-cdef-4b00-b355-cd35cc191c56';
 function initial(){
-  return {revision:0,scans:[],chat:false,defaultTeam:baseId,
+  return {revision:0,toolVersion:2,scans:[],chat:false,defaultTeam:baseId,
     roles:kinds.map(kind=>({kind,name:R.roles[kind][2],md:instructions(kind),permissions:permissions(kind),models:[]})),
     teams:[{id:baseId,name:'标准团队',roles:[...kinds]}]};
 }
@@ -116,10 +118,16 @@ function read(db,id){
   const data=JSON.parse(row.data);
   data.scans=data.scans.map(Tools.confirmed);
   for(const role of data.roles){
+    // Legacy lists could only opt out of the tools that were shown. Do not
+    // re-enable a user's earlier choice or reset a new opt-out after a scan.
+    if(data.toolVersion===undefined&&Array.isArray(role.permissions)){
+      const prior=originalTools[role.kind]||[];
+      role.permissions=permissions(role.kind).filter(k=>!prior.includes(k)||role.permissions.includes(k));
+    }
     role.permissions??=permissions(role.kind);
     role.md=effectiveMd(role.kind,role.md);
   }
-  return {...data,revision:row.revision};
+  return {...data,toolVersion:2,revision:row.revision};
 }
 function library(req){return read(req.store.db,libraryId(req.actor));}
 function sameRevision(data,expected){
@@ -147,7 +155,7 @@ function validatePlan(data,input,{retainMissing=false}={}){
     string(role.name,40);F.safeText(string(role.md,2000));
     const granted=toolsFor(role);
     ensure(Array.isArray(granted)&&new Set(granted).size===granted.length&&
-      granted.every(k=>permissions(role.kind).includes(k)),'职责不允许使用所选工具。');
+      granted.every(k=>permissions(role.kind).includes(k)),'工具配置无效，请核对工具名称和团队分工。');
     ensure(Array.isArray(role.models)&&role.models.length<=48,'每个角色最多保留 48 个模型。');
     const seen=new Set();
     const prior=retainMissing&&data.roles.find(r=>r.kind===role.kind);
@@ -275,7 +283,7 @@ function roleMd(db,key,id){
   if(!active)return effectiveMd(kind,m?.persona)||instructions(kind);
   const saved=roleFile(db,bound.library,active);
   const disabled=permissions(kind).filter(k=>!toolsFor(active).includes(k));
-  return disabled.length?saved+'\n\n## 当前工具限制\n已关闭 '+disabled.map(k=>actions[kind][k]+' ('+k+')').join('、')+'。不要请求这些工具。':saved;
+  return disabled.length?saved+'\n\n## 用户设置\n已关闭 '+disabled.map(k=>actions[kind][k]+' ('+k+')').join('、')+'。':saved;
 }
 function expand(req,key,issuerId,kind,sourceId){
   const {db}=req.store;
@@ -451,6 +459,7 @@ async function route(req,path){
   if(path==='/global-team'){
     object(body,['expectedRevision','config']);
     validatePlan(data,body.config,{retainMissing:true});
+    for(const role of body.config.roles)role.permissions??=data.roles.find(r=>r.kind===role.kind)?.permissions??permissions(role.kind);
     save(req,{...data,...body.config});
     return present(req);
   }

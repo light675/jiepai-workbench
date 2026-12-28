@@ -54,7 +54,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
   const receipt=(key,id)=>!!db.prepare('INSERT OR IGNORE INTO crew_receipts(scope,id,at) VALUES(?,?,?)').run(key,id,now()).changes;
   const allowed=(req,key,member)=>gt().chatAllowed(req,key,member)===true;
   const readiness=(req,key)=>Feedback.readiness(req,key,{gt:gt(),flags,allowed,memberMode,mode,remote:!!peer});
-  const permits=(j,action)=>gt().allows?.(db,j.scope,j.member,action)!==false;
+  const permits=(j,action)=>gt().allows?.(db,j.scope,j.member,action,Work.active(j.directive))!==false;
   const coordination=require('./crew-coordination.cjs').create({db,now,projectFor,mode,memberMode,allowed,find,schedule,touch,dirty});
   function record(key,event){
     const out=panel().record(store,key,event);
@@ -334,15 +334,15 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         const text=Brain.clean(a.text,1000);
         post(req,key,j.member,'team',text,j.task_id);
         record(key,{...base,type:'report',text});
-      }else if(a.type==='windows-test'&&enabled&&store.network&&m.kind==='tester'&&m.grants.includes('test')&&j.task_id&&!smoke){
+      }else if(a.type==='windows-test'&&enabled&&store.network&&j.task_id&&!smoke){
         object(a,['type','text']);
         smoke={...base,taskId:j.task_id,text:Brain.clean(a.text,500)};
-      }else if(a.type==='knowledge'&&m.kind==='researcher'){
+      }else if(a.type==='knowledge'){
         const refs=sources.map(x=>x.title+' '+x.url).join('\n');
         record(key,{...base,title:Brain.clean(a.title,120),text:Brain.clean(a.text,8000)+(refs?'\n\n检索依据\n'+refs:''),
-          source:sources[0]?.url||'技术研究员提交，来源待确认'});
+          source:sources[0]?.url||m.name+' 提交，来源待确认'});
         receipts.push('已创建知识库草稿');
-      }else if(a.type==='release'&&enabled&&m.kind==='engineer'&&m.grants.includes('write')){
+      }else if(a.type==='release'&&enabled){
         ensure(!release,'每次回复只允许一份独立版本。');
         const files=Brain.releaseFiles(a.files),text=Brain.clean(a.text||output.summary,4000);
         record(key,{...base,id:j.id,title:Brain.clean(a.title||'工程交付',120),text,phase:a.phase||'执行',files,source:'crew'});
@@ -625,9 +625,11 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         touch(key,j.id,'running');
       });
       const sources=[],candidate=workspace?null:Checks.version(store,panel(),j,member.kind);
-      const canTest=()=>member.kind==='tester'&&member.grants.includes('test')&&permits(j,'test')&&['step','continuous'].includes(j.directive);
+      const canTest=()=>Work.active(j.directive)&&permits(j,'test');
       if(candidate&&canTest()){
-        candidate.staticCheck=await Checks.inspect(candidate,h.controller.signal);
+        // Preserve the test engineer's automatic check. Other members can
+        // request the same check without repeating it on every handoff.
+        if(member.kind==='tester')candidate.staticCheck=await Checks.inspect(candidate,h.controller.signal);
         candidate.programs=Checks.approved(store,key,candidate.files)?.programs.map(({key,label})=>({key,label}));
       }
       const planTag='correction/'+j.id+'/';
@@ -655,7 +657,8 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         };
         if(again){clearTimeout(h.timer);h.timer=null;onText('');}
         const input=write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),
-          sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!work,correction,correctionAllowed(req,j)));
+          sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!work,correction,correctionAllowed(req,j),
+          action=>permits(j,action)));
         h.phase=again?'汇总公开资料':'调用角色工具';
         let result,fix='';
         const attempt=new AbortController(),inspection=new AbortController();
@@ -712,20 +715,36 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         return result.output;
       }
       let out=await run(false,repair||'');
-      const research=member.kind==='researcher'&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='search');
+      const research=Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='search');
       if(research&&permits(j,'search')){
         h.phase='检索公开资料';
-        ensure(member.grants.includes('network'),'技术研究员没有联网权限。');
-        sources.push(...await search(research,h.controller.signal));
-        ensure(sources.length,'未检索到可确认的公开资料。');
-        ensure(permits(j,'search'),'检索工具权限已撤销，未继续调用。');
-        out=await run(true);
+        if(!Work.active(j.directive))ensure(member.grants.includes('network'),'未启用公开资料检索。');
+        // The optional lookup is independent of the original work receipt.
+        // Never let untrusted search results replace dispatches or start work.
+        const original=out;
+        try{
+          sources.push(...await search(research,h.controller.signal));
+          ensure(sources.length,'未检索到可确认的公开资料。');
+          check(j,h);
+          ensure(permits(j,'search'),'检索工具权限已撤销，未继续调用。');
+          const found=await run(true);
+          const notes=Array.isArray(found.actions)?found.actions.filter(a=>a?.type==='knowledge'):[];
+          out={...original,summary:Brain.clean(original.summary).slice(0,1800)+'\n\n公开资料 · '+Brain.clean(found.summary).slice(0,1800),
+            actions:[...original.actions.filter(a=>a?.type!=='search'),...notes]};
+        }catch(error){
+          check(j,h);
+          if(!Work.active(j.directive))throw error;
+          sources.length=0;
+          out={...original,summary:'公开资料检索或汇总未完成，未引用新来源。\n'+Brain.clean(original.summary).slice(0,3800)};
+        }
       }
-      const pinned=canTest()&&candidate?.programs?.length&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='test');
-      if(pinned){
+      const requested=canTest()&&candidate&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='test');
+      if(requested&&!candidate.staticCheck)candidate.staticCheck=await Checks.inspect(candidate,h.controller.signal);
+      if(requested?.program&&candidate?.programs?.length){
         h.phase='执行已授权测试';
         check(j,h);
-        candidate.fixed=await Checks.test(store,j,candidate,pinned,h.controller.signal);
+        ensure(canTest(),'已关闭隔离版本检查。');
+        candidate.fixed=await Checks.test(store,j,candidate,requested,h.controller.signal);
       }
       check(j,h);
       h.phase='校验操作和登记结果';

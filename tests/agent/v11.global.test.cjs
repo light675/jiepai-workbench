@@ -8,6 +8,57 @@ const Roles=require('../../agent/role-models.cjs'),{isolated}=require('../../qa/
 const Tools=require('../../agent/global-tools.cjs');
 const config=({roles,teams,chat,defaultTeam})=>({roles,teams,chat,defaultTeam});
 const roles=['director','architect','engineer','tester','auditor','secretary','researcher'];
+test('共用工程工具 · 七个角色同权，保留讨论时的原权限和用户主动关闭的选项',async t=>{
+  const store=storeFixture(t),db=store.db,actor={source:'http://127.0.0.1:1',owner:randomUUID()};
+  const body=scope(),key=keyOf(actor,body),req={store,actor,body};
+  const {hash}=require('../../agent/database.cjs'),{stable}=require('../../dist/project-access.js');
+  const {revision,toolVersion,...legacy}=GT.initial();
+  const common=['search','knowledge','release','test','windows-test'];
+  const original={director:['task','assign','hire'],engineer:['release'],tester:['test','windows-test'],researcher:['search','knowledge']};
+  for(const r of legacy.roles)r.permissions=original[r.kind]||[];
+  const previous=legacy.roles.find(r=>r.kind==='auditor');
+  previous.md='# 独立审核员\n\n## 任务\n独立核对需求、变更、测试证据和版本。指出风险和遗漏，保留异议，重大问题直接报告用户。保持独立，不替作者修改工程。\n\n## 权限\n只读复核和独立验证，允许使用所选模型。\n\n## 协作\n讨论时只交换意见。明确开工后在授权范围内执行。遇到问题先在职责内解决。交接时只汇报实际成果、证据、剩余问题和下一步建议。遇到无法独立解决的阻碍及时告知总设计师，由其调整分工。';
+  const id=hash(stable(['studio/v1',actor.owner,actor.source]));
+  const insert=()=>{const data=stable(legacy);db.prepare('INSERT OR REPLACE INTO global_team_libraries VALUES(?,?,?,?,?)')
+    .run(id,1,data,hash(data),Date.now());};
+  insert();
+  const team=store.write(()=>GT.apply(req,key));
+  for(const m of team.members){
+    assert.match(GT.roleMd(db,key,m.id),/按需选择工具/);
+    for(const k of common){
+      assert.equal(GT.allows(db,key,m.id,k,true),true);
+      assert.equal(GT.allows(db,key,m.id,k),!!original[m.kind]?.includes(k));
+    }
+    for(const k of original.director)assert.equal(GT.allows(db,key,m.id,k,true),m.id===team.lead);
+  }
+  assert.equal(GT.allows(db,key,randomUUID(),'search',true),false);
+  assert.equal(GT.allows(db,key,team.lead,'bogus',true),false);
+  const person=kind=>team.members.find(x=>x.kind===kind).id;
+  legacy.roles.find(r=>r.kind==='tester').permissions=['test'];
+  legacy.roles.find(r=>r.kind==='researcher').permissions=['knowledge'];
+  legacy.roles.find(r=>r.kind==='engineer').permissions=[];
+  previous.md+='。';
+  insert();
+  assert.equal(GT.roleMd(db,key,person('auditor')),previous.md);
+  assert.equal(GT.allows(db,key,person('tester'),'windows-test',true),false);
+  assert.equal(GT.allows(db,key,person('tester'),'knowledge',true),true);
+  assert.equal(GT.allows(db,key,person('researcher'),'search',true),false);
+  assert.equal(GT.allows(db,key,person('engineer'),'release',true),false);
+  assert.equal(db.prepare('SELECT data FROM global_team_libraries').get().data,stable(legacy));
+  const f=isolated(t),local=createLocal({store,driver:f.driver,policyFile:f.policyFile,flags:{real:true}});
+  t.after(()=>local.close());
+  const save=(cfg,expectedRevision)=>GT.route({...req,local,method:'POST',body:{config:cfg,expectedRevision}},'/global-team');
+  const cfg=config(GT.library(req));
+  cfg.roles.find(r=>r.kind==='secretary').permissions=[];
+  await save(cfg,1);
+  assert.equal(GT.allows(db,key,person('secretary'),'test',true),false);
+  delete cfg.roles.find(r=>r.kind==='secretary').permissions;
+  await save(cfg,2);
+  assert.equal(GT.allows(db,key,person('secretary'),'test',true),false);
+  assert.equal(GT.allows(db,key,person('tester'),'windows-test',true),false);
+  assert.equal(GT.allows(db,key,person('researcher'),'search',true),false);
+  assert.equal(db.prepare('SELECT count(*) n FROM crew_jobs').get().n,0);
+});
 test('项目内推理档位 · 只补齐已确认目录、跨项目隔离、并发保存、恢复默认及失效档位',async t=>{
   const f=isolated(t);
   let levels=[];
@@ -249,7 +300,12 @@ test('V11 角色模型 · 计费确认与候选顺序，拒绝重复单例和未
   a.teams[0].roles.push('secretary');assert.throws(()=>GT.validatePlan(a,config(a)));
   a.teams[0].roles.pop();
   const prev=first.permissions;
-  first.permissions=['windows-test'];assert.throws(()=>GT.validatePlan(a,config(a)));
-  first.permissions=prev;first.models[0].name='unknown/abc';
+  first.permissions=['windows-test'];GT.validatePlan(a,config(a));
+  first.permissions=['windows-test','windows-test'];assert.throws(()=>GT.validatePlan(a,config(a)));
+  first.permissions=['unknown-action'];assert.throws(()=>GT.validatePlan(a,config(a)));
+  first.permissions=prev;
+  a.roles[1].permissions=['assign'];assert.throws(()=>GT.validatePlan(a,config(a)));
+  a.roles[1].permissions=['windows-test'];GT.validatePlan(a,config(a));
+  first.models[0].name='unknown/abc';
   assert.throws(()=>GT.validatePlan(a,config(a)));
 });

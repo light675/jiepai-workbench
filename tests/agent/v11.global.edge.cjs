@@ -52,7 +52,15 @@ test('V11 Edge · 未建项目时发现 CLI、选模、调整 ROLE.md、保存�
   assert.equal(await ui.locator('[data-paid]').isVisible(),false);
   await ui.locator('[data-match]').selectOption({label:'opencode/fixture-free'});
   await click('add-model');await click('share');
+  await click('role','secretary');
+  const tools=ui.locator('[data-tool-status]');
+  assert.equal(await ui.locator('[data-permission=search]').isVisible(),false);
+  await tools.click();
+  assert.equal(await ui.locator('[data-permission]:checked').count(),5);
+  await ui.locator('[data-permission=test]').uncheck();
+  assert.match(await tools.innerText(),/已关闭 1 项/);
   await click('role','researcher');
+  await tools.click();
   await ui.locator('[data-permission=search]').uncheck();
   await ui.locator('[data-md]').fill('# 技术研究员\n检索公开论文并保留来源。');
   await click('tab','teams');await click('more','engineer');
@@ -70,7 +78,8 @@ test('V11 Edge · 未建项目时发现 CLI、选模、调整 ROLE.md、保存�
   assert.equal(data.chat,true);assert.equal(data.project.roster.length,8);
   assert.ok(data.roles.every(r=>r.models[0].name==='opencode/fixture-free'));
   assert.match(data.roles.find(r=>r.kind==='researcher').md,/公开论文/);
-  assert.deepEqual(data.roles.find(r=>r.kind==='researcher').permissions,['knowledge']);
+  assert.deepEqual(data.roles.find(r=>r.kind==='researcher').permissions,['knowledge','release','test','windows-test']);
+  assert.deepEqual(data.roles.find(r=>r.kind==='secretary').permissions,['search','knowledge','release','windows-test']);
   assert.deepEqual(fs.readdirSync(f.folder),[]);
   assert.ok(!f.calls.includes('run'));
 });

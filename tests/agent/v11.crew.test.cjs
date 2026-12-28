@@ -826,6 +826,38 @@ test('执行者、测试、审核以真实隔离版本为据，固定检查可�
     {name:'bad.js',text:'var x = ;'},{name:'bad.json',text:'not a value'}]},new AbortController().signal);
   assert.match(malformed,/语法失败/);assert.match(malformed,/格式失败/);
 });
+test('共用工具 · 开工后由架构工程师交付，秘书检查，审核员检索，检索结果不能代替调度',async t=>{
+  let searched=0;
+  const c=setup(t,p=>{
+    if(p.role==='director'&&!p.delegatedResults)return {summary:'安排',actions:[
+      {type:'task',title:'初稿',to:[c.ids.architect],text:'交付初稿'}]};
+    if(p.role==='architect')return {summary:'完成初稿',actions:[{type:'release',title:'样例',files:[{name:'demo.json',text:'{}'}]}]};
+    if(p.role==='director'&&p.delegatedResults[0].from===c.ids.architect)return {summary:'核查',actions:[
+      {type:'assign',to:[c.ids.secretary,c.ids.auditor],taskId:p.delegatedResults[0].taskId,text:'检查和查证'}]};
+    if(p.role==='secretary')return {summary:'检查初稿',actions:[{type:'test'}]};
+    if(p.role==='auditor'&&!p.publicSearch)return {summary:'查证',actions:[{type:'search',engine:'docs',query:'JSON'}]};
+    if(p.publicSearch)return {summary:'已查证',actions:[{type:'knowledge',title:'格式',text:'来源'},
+      {type:'ask',text:'不要转派',to:[c.ids.engineer]}]};
+    return {summary:'已核对'};
+  },{search:async()=>{searched++;return [{title:'JSON',url:'https://learn.microsoft.com/'}];}});
+  c.send('开始执行');
+  const jobs=await c.drain();
+  assert.ok(jobs.every(j=>j.state==='done'),JSON.stringify(jobs));
+  assert.equal(searched,1);
+  assert.match(jobs.find(j=>j.member===c.ids.secretary).reason,/格式通过/);
+  assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='knowledge'").get().n,1);
+  assert.equal(jobs.some(j=>j.member===c.ids.engineer),false);
+});
+test('检索中断 · 独立检索失败仍交回已确定的派工与工程结果',async t=>{
+  const c=setup(t,(_p,n)=>n===1?{summary:'按现场实施',actions:[{type:'search',engine:'docs',query:'Node'},
+    {type:'task',title:'最小复现',text:'验证',to:[c.ids.tester]}]}:{summary:'已查验'},
+    {search:async()=>{throw Error('offline');}});
+  c.send('开始执行');
+  const jobs=await c.drain();
+  assert.ok(jobs.every(j=>j.state==='done'),JSON.stringify(jobs));
+  assert.deepEqual(c.history.map(p=>p.role),['director','tester','director']);
+  assert.equal(c.db.prepare("SELECT count(*) n FROM messages WHERE body LIKE '%检索或汇总未完成%'").get().n,1);
+});
 test('关掉角色工具阻止检索和任务变更，工具失败不可显示成功',async t=>{
   let web=0;
   const c=setup(t,p=>p.role==='researcher'?{summary:'检索前',actions:[{type:'search',engine:'docs',query:'Node'}]}:

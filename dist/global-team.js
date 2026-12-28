@@ -156,11 +156,17 @@ window.GlobalTeam=(()=>{
       return message.length?'<div class="gt-warning"><span>'+esc(message.join(' · '))+'</span>'+
         (!lib.chat?btn('tab','设置对话授权','tools','gt-link'):missing.length&&tab==='teams'?btn('role','检查角色',(unresolved||missing[0]).kind,'gt-link'):'')+'</div>':'';
     }
+    function toolLabelForRole(r){
+      const off=Object.keys(lib.actions[r.kind]||{}).filter(k=>!r.permissions.includes(k)).length;
+      return '平台工具'+(off?' · 已关闭 '+off+' 项':'');
+    }
     function renderRoles(){
       const r=role(),sources=catalogues(),actions=Object.entries(lib.actions[kind]||{});
-      const permissions=actions.length?'<fieldset class="gt-permissions"><legend>角色工具</legend>'+
+      const permissions=actions.length?'<details><summary data-tool-status>'+toolLabelForRole(r)+'</summary>'+
+        '<fieldset class="gt-permissions"><legend>'+esc(lib.labels[kind])+'</legend>'+
         actions.map(([k,v])=>'<label class="gt-check"><input type="checkbox" data-permission="'+esc(k)+'"'+checked(r.permissions.includes(k))+'>'+esc(v)+'</label>').join('')+
-        '<p>保存后立即用于已关联的项目。关闭后，角色无法调用对应工具。</p></fieldset>':'';
+        (lib.toolVersion===2?'<p>开工后各角色可按需使用检索、知识库、候选版本和测试工具。建任务、分工和增派成员由总设计师统筹。Windows 验证沿用工作区开关。</p>':'')+
+        '<p>取消勾选会停用对应的平台操作，保存后对已关联的项目生效。工程目录访问需单独授权。</p></fieldset></details>':'';
       if(!sources.some(s=>s.id===toolId)){
         toolId=sources.find(s=>s===group(r.models[0]?.tool))?.id||sources[0]?.id||'';
         provider='';
@@ -184,11 +190,11 @@ window.GlobalTeam=(()=>{
         '<section class="gt-body"><div class="gt-headline"><h3>'+esc(lib.labels[kind])+'</h3>'+btn('tab','AI 工具','tools')+'</div>'+
         warning()+'<label>成员昵称<input data-nick value="'+esc(r.name)+'" maxlength="40"></label>'+picker+
         (choices?'<h4>模型优先级</h4>'+choices+
-          '<div class="gt-actions">'+btn('share','将首选模型用于所有未配置的角色','','',!!issue(r.models[0]))+'</div>':'<p>尚未配置模型，角色暂时无法应答。</p>')+permissions+
+          '<div class="gt-actions">'+btn('share','将首选模型用于所有未配置的角色','','',!!issue(r.models[0]))+'</div>':'<p>尚未配置模型，角色暂时无法应答。</p>')+
         '<div class="gt-sub"><div class="gt-headline"><h4>ROLE.md</h4><div class="gt-ops"><input type="file" accept=".md,text/markdown" data-file hidden>'+
         btn('import','导入')+btn('download','导出')+btn('default-md','恢复默认')+'</div></div>'+
-        '<textarea aria-label="角色任务和权限" maxlength="2000" rows="11" data-md spellcheck="false">'+esc(r.md)+'</textarea>'+
-        '<p>每个角色独立保存一份 ROLE.md，同一角色的职责由各个团队共享。保存后下次对话生效，各实例独立保留自己的记录。</p></div></section></div>';
+        '<textarea aria-label="角色职责与协作方式" maxlength="2000" rows="11" data-md spellcheck="false">'+esc(r.md)+'</textarea>'+
+        '<p>在 ROLE.md 里写明职责、目标和协作方式。各团队共享同一角色的文档，保存后从下次调用起生效。</p>'+permissions+'</div></section></div>';
     }
     function setCharge(){
       const {name,source:s}=pick()||{},pay=find('.gt-charge');
@@ -430,7 +436,7 @@ window.GlobalTeam=(()=>{
       if(x.matches('[data-permission]')){
         const perm=x.dataset.permission,r=role(),current=new Set(r.permissions);
         if(x.checked)current.add(perm);else current.delete(perm);
-        r.permissions=[...current];changedData();
+        r.permissions=[...current];find('[data-tool-status]').textContent=toolLabelForRole(r);changedData();
       }
       if(x.matches('[data-default]')){lib.defaultTeam=teamId;changedData();render();}
       if(x.matches('[data-file]')&&x.files[0])run(async()=>{

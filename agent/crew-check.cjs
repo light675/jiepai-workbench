@@ -10,7 +10,8 @@ const Git=require('./studio-git.cjs');
 const {releaseFiles,clean}=require('./crew-brain.cjs');
 const {execute}=require('./candidate-check.cjs');
 function version(store,panel,j,kind){
-  if(!['tester','auditor','engineer','architect'].includes(kind)||!['review','step','continuous'].includes(j.directive))return null;
+  if(!['step','continuous'].includes(j.directive)&&
+     !(j.directive==='review'&&['tester','auditor','engineer','architect'].includes(kind)))return null;
   const row=store.db.prepare("SELECT v.id,v.digest,v.title,e.task_id AS sourceTask FROM studio_events e INNER JOIN studio_versions v ON v.scope=e.scope AND e.id=v.id INNER JOIN crew_jobs j ON j.scope=e.scope AND j.id=v.id AND j.member=e.author AND j.state='done' WHERE e.scope=? AND e.kind='release' ORDER BY (e.task_id=? AND e.task_id<>'') DESC,e.seq DESC LIMIT 1")
     .get(j.scope,j.task_id);
   if(!row)return null;
