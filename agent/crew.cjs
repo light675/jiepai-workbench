@@ -674,7 +674,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         '当前无任务时只熟悉职责，等待用户。任务期间只处理已授权目标。普通问答后发送 ready，工程中用 report 报进度，做完发 finish。'+
         '总设计师验收时按 projectMd 中的任务编号向秘书报告 accepted 和验收依据，收到回执再推进下一阶段。只验收有证据的具体任务。'+
         '总设计师派工后发 ready 等待成员回报，收到后读 context 接续。连续模式下，所有约定目标达成才发 finish。遇到故障检查产物，修复、接手或改派。'};
-    if(r.work&&r.workJob&&r.roleRevision!==r.workJob.revision&&data.roleMd?.trim()){
+    if(r.work&&r.workJob&&r.roleRevision!==r.workJob.revision&&r.briefingDelivered!==r.workJob.revision&&data.roleMd?.trim()){
       const person=roster.team.config.members.find(m=>m.id===member);
       data.roleBriefing={name:person.name,role:person.role||require('../dist/agent-roster.js').roles[person.kind]?.[0]||person.kind,
         message:'开工点名。请读取自己的 roleMd，在终端用一行说明姓名、角色与职责。'+
@@ -755,6 +755,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       if(r.state==='failed'||r.state==='closed')return [id,{state:r.state,reason:r.reason}];
       if(r.state==='starting')return [id,{state:'starting',reason:'正在启动角色终端'}];
       return [id,r.roleRevision===round.job.revision?{state:'read',reason:'角色终端已获取职责文档并回报'}:
+        r.briefingDelivered===round.job.revision?{state:'delivered',reason:r.hint||'角色说明已传到终端。无需等候待命回报即可派工。'}:
         r.briefingSent===round.job.revision?{state:'sent',reason:r.hint||'已提供角色说明，等待终端回报'}:
         {state:'connected',reason:r.hint||'终端已连接，等待读取职责'}];
     }));

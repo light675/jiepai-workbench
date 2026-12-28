@@ -231,6 +231,23 @@ function invoke(dir,mail,packet,custom={}){
     p.once('close',code=>resolve({code,out,err}));
   });
 }
+test('角色消息 · 终端助手写出角色说明后单独确认送达，隐藏回执且不代发待命',async t=>{
+  const dir=tmp(t),id=randomUUID(),seen=[],roleBriefing={name:'甲'};
+  const mail=await openMailbox({dir,request:packet=>{
+    seen.push(packet);
+    if(packet.type==='context')return seen.length===1?{roleBriefing,briefingReceipt:id}:{mode:'discuss'};
+    return {ok:true};
+  }});
+  try{
+    for(const expected of [{roleBriefing},{mode:'discuss'}]){
+      const result=await invoke(dir,mail,{type:'context'});
+      assert.equal(result.code,0,result.err);
+      assert.deepEqual(JSON.parse(result.out),expected);
+      assert.ok(!result.err.includes(id));
+    }
+    assert.deepEqual(seen,[{type:'context'},{type:'briefing-received',id},{type:'context'}]);
+  }finally{mail.close();}
+});
 test('角色消息 · 本机回环信箱隔离角色，关闭后不再接收',async t=>{
   let seen=0;
   const dir=tmp(t),mail=await openMailbox({dir,loopback:true,request:()=>({seen:++seen})});

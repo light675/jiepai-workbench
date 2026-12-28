@@ -285,6 +285,10 @@ test('私聊终端 · 按需打开，真实 xterm 输入输出，重绘、重连
   await refresh(p);
   await p.locator('.role-state [data-briefing=sent]').waitFor();
   assert.equal(await p.locator('.role-state [data-briefing]').innerText(),'等待回执');
+  checks[lead]={state:'delivered',reason:'已送达终端'};
+  await refresh(p);
+  await p.locator('.role-state [data-briefing=delivered]').waitFor();
+  assert.equal(await p.locator('.role-state [data-briefing]').innerText(),'职责已送达');
   checks[lead]={state:'read',reason:'已获取角色说明'};
   await refresh(p);await p.locator('[data-role-status]').filter({hasText:'已连接'}).waitFor();
   await p.locator('.role-state [data-briefing=read]').waitFor();

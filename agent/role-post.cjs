@@ -16,7 +16,19 @@ async function main(){
   if(!packet||typeof packet!=='object'||Array.isArray(packet))throw Error();
   if(!['context','list','read'].includes(packet.type)&&packet.id===undefined)packet.id=randomUUID();
   const local=/^loopback:([0-9]{1,5})$/.exec(address);
-  const socket=net.createConnection(local?{host:'127.0.0.1',port:Number(local[1])}:address);
+  const connect=()=>net.createConnection(local?{host:'127.0.0.1',port:Number(local[1])}:address);
+  const socket=connect();
+  // The command has actually written the briefing. Report transport delivery
+  // only. This is not the model's ready signal and never completes a job.
+  const received=id=>{
+    try{
+      const ack=connect();
+      ack.setTimeout(2500,()=>ack.destroy());
+      ack.once('error',()=>ack.destroy());
+      ack.once('connect',()=>ack.write(JSON.stringify({nonce,packet:{type:'briefing-received',id}})+'\n'));
+      ack.resume();
+    }catch{}
+  };
   socket.setEncoding('utf8');
   let output='';
   // Windows named pipes do not implement socket half-close.
@@ -31,7 +43,10 @@ async function main(){
     try{
       const response=JSON.parse(output);
       if(!response.ok)process.exitCode=1;
-      process.stdout.write(JSON.stringify(response.ok?response.value:{error:response.error,id:packet.id})+'\n');
+      const value=response.ok?response.value:{error:response.error,id:packet.id};
+      const receipt=packet.type==='context'&&value?.roleBriefing&&value.briefingReceipt;
+      if(receipt)delete value.briefingReceipt;
+      process.stdout.write(JSON.stringify(value)+'\n',err=>{if(!err&&receipt)received(receipt);});
     }catch{unknown();}
   });
 }

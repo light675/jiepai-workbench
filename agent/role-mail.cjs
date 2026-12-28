@@ -271,7 +271,9 @@ async function openMailbox({dir,request,shortcuts=false,loopback=false}){
         object(envelope,['nonce','packet']);
         if(typeof envelope.nonce!=='string'||!/^[0-9a-f]{64}$/.test(envelope.nonce)||
             !timingSafeEqual(Buffer.from(envelope.nonce,'hex'),nonce))return socket.destroy();
-        validate(envelope.packet);
+        if(envelope.packet?.type==='briefing-received'){
+          object(envelope.packet,['type','id']);uuid(envelope.packet.id);
+        }else validate(envelope.packet);
         const value=await request(envelope.packet);
         if(!closed&&!socket.destroyed)socket.end(JSON.stringify({ok:true,value}));
       }catch(e){

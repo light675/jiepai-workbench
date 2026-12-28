@@ -516,6 +516,14 @@ test('开工集合 · 上下文异常、回包丢失、无效回报不会误报�
   assert.throws(()=>call({type:'dispatch',to:'',text:''}));
   assert.equal(status(),'sent');
   assert.deepEqual(call({type:'context'}).roleBriefing,first.roleBriefing);
+  assert.throws(()=>call({type:'briefing-received',id:randomUUID()}));
+  assert.equal(status(),'sent');
+  const ack={type:'briefing-received',id:first.briefingReceipt};
+  assert.throws(()=>c.current(c.ids.engineer).opt.request(ack));
+  assert.deepEqual(call(ack),{delivered:true});
+  assert.equal(status(),'delivered');
+  assert.equal(c.list().jobs[0].state,'running');
+  assert.equal(call({type:'context'}).roleBriefing,undefined);
   call({type:'report',text:'已读取开工职责'});
   assert.equal(status(),'read');
   assert.equal(call({type:'context'}).roleBriefing,undefined);
@@ -552,6 +560,11 @@ for(const command of ['开始执行','自动下一阶段'])test('开工集合 ·
     assert.equal(ctx.question,undefined);
     assert.equal(ctx.roundId,undefined);
     assert.equal(c.list().terminal.briefing[id].state,'sent');
+    if(id===engineer){
+      opt.request({type:'briefing-received',id:ctx.briefingReceipt});
+      assert.equal(c.list().terminal.briefing[id].state,'delivered');
+      continue; // The model did not send ready. Dispatch should still wake this PTY.
+    }
     opt.request({type:'ready'});
     assert.equal(c.list().terminal.briefing[id].state,'read');
   }

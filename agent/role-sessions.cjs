@@ -118,13 +118,23 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
   }
   function mail(r,packet){
     validate(r);
+    if(packet.type==='briefing-received'){
+      object(packet,['type','id']);
+      ensure(!!r.briefingReceipt&&packet.id===r.briefingReceipt&&r.workJob?.revision===r.briefingSent);
+      if(r.briefingDelivered!==r.briefingSent){
+        r.briefingDelivered=r.briefingSent;
+        changed(r.key,r.member,r.state);
+      }
+      return {delivered:true};
+    }
     if(packet.type==='context'){
       object(packet,['type']);
       const result=context(r);r.lastRead=Date.now();
-      // Keep returning the briefing until this session actually replies.
+      // A new role context stays available until the terminal confirms delivery.
       // A failed context build or a lost reply is not an acknowledgement.
       if(result.roleBriefing&&r.workJob&&r.briefingSent!==r.workJob.revision){
         r.briefingSent=r.workJob.revision;
+        r.briefingReceipt=randomUUID();
         changed(r.key,r.member,r.state);
       }
       r.tail=null;setHint(r,'');
@@ -132,7 +142,7 @@ function create({store,local,enabled,authorize,changed,context,onEvent}){
         r.pending.seen=true;
         r.pending.notice?.('角色已读取本轮任务，等待回报。');
       }
-      return {...result,roundId:r.pending?.job.id};
+      return {...result,roundId:r.pending?.job.id,...(result.roleBriefing?{briefingReceipt:r.briefingReceipt}:{})};
     }
     // A late ready from initialization must never finish a newly queued job.
     if(r.pending&&['ready','finish','blocked','dispatch','task','progress','report','knowledge','release','hire','windows-test'].includes(packet.type)){
