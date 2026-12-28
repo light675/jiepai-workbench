@@ -21,16 +21,47 @@ const messages={
   PROFILE:'请核对工作端 OpenCode 专用账号配置与文件权限。',LOGIN:'未登录或当前登录失效。请在节点使用 CLI 完成登录。',NO_MODEL:'所选模型不可用，请核对节点模型清单。',
   CAPABILITY:'当前版本缺少必要参数，已拒绝运行。',EXIT:'命令行程序异常退出。请检查节点状态。',
   INVALID_OUTPUT:'输出不符合约定或有未授权工具调用，没有生成可信产物。',UNCONFIRMED:'无法确认进程停止。请在节点核对，不要重复派发。',
+  TOOL_DENIED:'CLI 请求了工程授权范围外的工具，本轮已停止。',
+  TOOL_ERROR:'工程工具报错，未获得可核验的收尾结果。请检查工作目录和执行环境。',
+  BAD_STREAM:'CLI 事件缺失、乱序或无法解析，未采纳本轮结果。',
+  NO_ANSWER:'CLI 已结束，但没有返回最终答复。',
+  BAD_ANSWER:'模型返回的结构化答复或操作格式不完整，未执行其中的操作。',
+  UNSAFE_ANSWER:'最终答复含敏感信息或内部字段，已阻止传回。',
   QUOTA:'服务商限制了这次调用。请核对所选账号的额度和速率限制，未自动换模型。',MODEL_MISMATCH:'CLI 回报的模型与角色指定的模型不符，结果未采纳。',OFFLINE:'服务暂时无法连接。',TERMS:'本次受权范围不允许该类模型。',
   PERSIST_FAILED:'无法保存进程标识，已请求停止。',CHANGE:'CLI 已更新，须重新检查版本。'
 };
 function failure(code){return Object.assign(Error(messages[code]||messages.EXIT),{reason:code});}
-function classify(text){
+// IDs, clock values, request bodies and rate-limit headers are not errors.
+// Only inspect diagnostic fields, never a whole tool/agent event.
+function diagnostic(value,depth=0){
+  if(typeof value==='string')return value.slice(0,4000);
+  if(!value||typeof value!=='object'||depth>=5)return '';
+  const lines=[];
+  for(const key of ['status','statusCode','status_code','httpStatus','http_status','code','error','message','name','reason','data','details','response','responseBody']){
+    const v=value[key];
+    if(v===undefined)continue;
+    if(['status','statusCode','status_code','httpStatus','http_status','code'].includes(key)&&
+      ['number','string'].includes(typeof v)&&/^\d{3}$/.test(v))lines.push('HTTP '+v);
+    else lines.push(diagnostic(v,depth+1));
+  }
+  return lines.filter(Boolean).join('\n').slice(0,4000);
+}
+const rateLimit=/(?:^\s*|(?:\bHTTP(?:\/[\d.]+)?|\bstatus(?:[ _-]?code)?|\bcode)["']?[\s:=]+["']?)429\b|too many requests|rate[_ -]?limit(?:ed|error|[_ -]?exceeded)|^rate[ _-]?limit$|请求过于频繁|触发限流/im;
+const noRetry=/quota|balance|credit|billing|budget|insufficient|exhaust|deplet|usage[_ -]?limit|(?:request|daily|monthly|weekly|spend)[ _-]?limit|out of funds|payment|required plan|额度|用尽|次数|余额|付费|账单|配额|上限/i;
+function transientRefusal(e){
+  // A generic quota failure is never an invitation to resend project work.
+  // Check all fields for disqualifiers, including nested provider diagnostics.
+  const raw=JSON.stringify(e);
+  return rateLimit.test(diagnostic(e))&&!noRetry.test(raw)&&
+    !/"(?:is_?)?retryable"\s*:\s*false|"(?:part|item|content|text|output|tool(?:_use|_calls?)?|step|usage|tokens|partial)"\s*:/i.test(raw);
+}
+function classify(value){
+  const text=diagnostic(value);
   if(/(?:bwrap|bubblewrap|create (?:a )?user namespace|sandbox (?:initialization|setup|creation)|windows sandbox|failed to (?:initialize|create|start) (?:the )?sandbox).{0,130}(?:not permitted|denied|not found|failed|error|not supported)|(?:could not|cannot|failed to|unable to) (?:create|start|initialize|launch) (?:a |the )?(?:sandbox|user namespace)/i.test(text))return 'SANDBOX';
-  if(/quota|rate.limit|too many requests|usage limit|insufficient.credit|429\b|额度不足/i.test(text))return 'QUOTA';
-  if(/unauthorized|not logged|login required|invalid.{0,10}(api.?key|token)|401\b|authentication required|expired token/i.test(text))return 'LOGIN';
+  if(/(?:^\s*|(?:\bHTTP(?:\/[\d.]+)?|\bstatus(?:[ _-]?code)?|\bcode)["']?[\s:=]+["']?)401\b|unauthorized|not logged|login required|invalid.{0,10}(api.?key|token)|authentication required|expired token/im.test(text))return 'LOGIN';
+  if(rateLimit.test(text)||/usage[ _-]limit|insufficient[ _-]?(?:credit|quota)|(?:exceed(?:ed)?|exhausted).{0,24}quota|(?<!disk )\bquota[ _-]?(?:exceeded|exhausted|depleted|limit)|额度不足/i.test(text))return 'QUOTA';
   if(/model.{0,50}(not found|not installed|not available|unavailable|not supported|unknown|does not exist)|unknown model|provider.{0,20}not found/i.test(text))return 'NO_MODEL';
-  if(/econnrefused|connect.{0,15}failed|error sending request|network error|could not connect|connection refused/i.test(text))return 'OFFLINE';
+  if(/econnrefused|enotfound|eai_again|could not resolve host|connect.{0,15}failed|error sending request|network error|could not connect|connection refused/i.test(text))return 'OFFLINE';
   return 'EXIT';
 }
 // These are CLI permission rules, not a substitute for an OS sandbox.
@@ -54,6 +85,7 @@ function minimal(resource,privateDir,meta={},direct=false){
       env[k]=path.join(privateDir,k);fs.mkdirSync(env[k],{recursive:true,mode:0o700});
     }
   }
+  if(direct&&process.platform==='win32')require('./windows-build.cjs').configure(env,privateDir);
   if(agy)return env;
   if(codex){
     if(process.env.CODEX_HOME)env.CODEX_HOME=process.env.CODEX_HOME;
@@ -84,6 +116,8 @@ const codexOptions=direct=>['exec','--ignore-user-config','--ignore-rules','--sa
   // No interactive approval transport exists inside a role process. Keep the
   // workspace sandbox and refuse any request that would need elevation.
   ...(direct?['-c','approval_policy=never',...(process.platform==='win32'?['-c','windows.sandbox=unelevated']:[])]:[]),
+  ...(direct&&(process.platform==='win32'||process.platform==='linux'&&process.env.JIEPAI_CREW_WORK==='1'&&process.env.JIEPAI_CREW_NETWORK==='1')?
+    ['-c','sandbox_workspace_write.network_access=true']:[]),
   '--web-search','disabled','--no-read-memories','--no-subagents','--reasoning-summary','none','--json','--color','never',
   ...['shell_tool','shell_snapshot','apps','plugins','hooks','memories','multi_agent','multi_agent_v2'].flatMap(k=>[k==='shell_tool'&&direct?'--enable':'--disable',k])];
 const argsFor=(x,direct=false)=>x.channel==='agy'?Agy.argsFor(x.model,direct):x.channel==='codex'?[...codexOptions(direct),'--model',x.model,'-']:
@@ -123,6 +157,36 @@ function parse(text){
     return result;
   }catch{throw failure('INVALID_OUTPUT');}
 }
+function checkVisible(text){
+  const decoded=text.replace(/\\u([0-9a-f]{4})|\\(["\\/])/gi,(_,hex,ch)=>hex?String.fromCharCode(parseInt(hex,16)):ch);
+  if(/<(?:think(?:ing)?|analysis|reasoning|tool_call|system|developer)\b|"(?:thoughts?|thinking|reasoning|chain_of_thought|instructions?|prompt|tool_calls?)"\s*:|\b(?:sk-|gh[pousr]_|github_pat_|Bearer\s+|AKIA)|(?:token|password|secret|api[_ -]?key|authorization|密码|密钥)["']?\s*[:=]/i.test(decoded))throw failure('UNSAFE_ANSWER');
+  try{safeText(text);if(decoded!==text)safeText(decoded);}catch{throw failure('UNSAFE_ANSWER');}
+}
+// Direct project work is already on disk. A final prose reply can describe it
+// but cannot schedule actions. Never extract executable instructions from prose.
+function projectAnswer(text){
+  const raw=text.trim();
+  if(!raw)throw failure('NO_ANSWER');
+  if(raw.length>64000)throw failure('OUTPUT_LIMIT');
+  checkVisible(raw);
+  const fenced=/^\x60{3}(?:json)?\s*(\{[\s\S]*\})\s*\x60{3}$/i.exec(raw);
+  const body=fenced?fenced[1]:raw;
+  let data;
+  if(body.startsWith('{')){
+    try{data=JSON.parse(body);}catch{throw failure('BAD_ANSWER');}
+    if(!data||typeof data.summary!=='string'||!data.summary.trim()||data.error||
+      (data.actions!==undefined&&(!Array.isArray(data.actions)||data.actions.length>4||
+        data.actions.some(a=>!a||typeof a.type!=='string'||!a.type.trim()))))throw failure('BAD_ANSWER');
+    checkVisible(JSON.stringify(data));
+    checkVisible(data.summary);
+    data={summary:data.summary.trim(),actions:data.actions||[]};
+  }else{
+    if(/^\[\s*(?:\{|\[|\])|^\x60{3}json\b|["'](?:summary|actions)["']\s*:|^\x60{3}\s*\{/i.test(body))throw failure('BAD_ANSWER');
+    data={summary:body,actions:[]};
+  }
+  if(data.summary.length>4000||Buffer.byteLength(JSON.stringify(data))>98304)throw failure('OUTPUT_LIMIT');
+  return data;
+}
 function metrics(x){
   if(!x)return null;
   const n=k=>Number.isSafeInteger(k)&&k>=0?k:null;
@@ -138,11 +202,7 @@ function preview(onText){
     // All supported tasks request a JSON object. Ignore prose, control events
     // and hidden reasoning. Check escaped JSON too, including incomplete strings.
     if(!/^\s*(?:\x60{3}(?:json)?\s*)?\{/i.test(text))return;
-    try{
-      const decoded=text.replace(/\\u([0-9a-f]{4})|\\(["\\/])/gi,(_,hex,ch)=>hex?String.fromCharCode(parseInt(hex,16)):ch);
-      if(/<(?:think(?:ing)?|analysis|reasoning|tool_call|system|developer)\b|"(?:thoughts?|thinking|reasoning|chain_of_thought|instructions?|prompt|tool_calls?)"\s*:|\b(?:sk-|gh[pousr]_|github_pat_|Bearer\s+|AKIA)|(?:token|password|secret|api[_ -]?key|authorization|密码|密钥)["']?\s*[:=]/i.test(decoded))throw Error();
-      safeText(text);if(decoded!==text)safeText(decoded);
-    }catch{blocked=true;return;}
+    try{checkVisible(text);}catch{blocked=true;return;}
     last=text;
     // A disconnected preview must not cancel a real job or invalidate its receipt.
     try{Promise.resolve(onText(text)).catch(()=>{});}catch{}
@@ -150,15 +210,18 @@ function preview(onText){
 }
 function observer(channel,emit,expectedModel,onText,direct=false){
   const publish=preview(onText);
-  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse,classify,failure,publish,direct});
+  const answer=direct?projectAnswer:parse;
+  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse:answer,classify,failure,publish,direct});
   let status='',end=false,stats=null,error='',observedModel=null,sessionRef=null,doneText='',count=0;
-  let lastPartID='',lastPartText='';
+  let lastPartID='',lastPartText='',toolError=false,frames=0,earlyThrottle=false;
+  const malformed=direct?'BAD_STREAM':'INVALID_OUTPUT';
   function event(name,note){if(count++<140)emit({name,note});}
   function observe(line){
+    frames++;
     if(error)return;
     let e;
-    try{e=JSON.parse(line);}catch{error='INVALID_OUTPUT';return;}
-    if(!e||typeof e.type!=='string'){error='INVALID_OUTPUT';return;}
+    try{e=JSON.parse(line);}catch{error=malformed;return;}
+    if(!e||typeof e.type!=='string'){error=malformed;return;}
     const kind=e.type,part=e.part||e.item||{};
     const id=e.sessionID||e.thread_id||part.sessionID;
     if(id&&typeof id==='string')sessionRef=hash(id);
@@ -169,7 +232,13 @@ function observer(channel,emit,expectedModel,onText,direct=false){
         (['command_execution','file_change'].includes(part.type)||part.type==='tool_call'&&
           ['exec','exec_command','write_stdin','shell','shell_command','apply_patch','update_plan'].includes(part.tool||part.name)):
         kind==='tool_use'&&part.type==='tool'&&['read','list','glob','grep','edit','write','apply_patch','bash','shell'].includes(part.tool);
-      if(!direct||!status||end||!native){error='INVALID_OUTPUT';throw failure(error);}
+      if(!direct||!status||end||!native){
+        error=direct&&!native?'TOOL_DENIED':malformed;
+        throw failure(error);
+      }
+      const state=part.state?.status||part.status;
+      if(['failed','error','denied','cancelled'].includes(state))toolError=true;
+      if(['success','completed'].includes(state))toolError=false;
       doneText='';lastPartID='';lastPartText='';
       event('tool','正在使用工程工具');
       return;
@@ -180,14 +249,20 @@ function observer(channel,emit,expectedModel,onText,direct=false){
       try{observedModel=safeText(model);}catch{error='INVALID_OUTPUT';}
     }
     if(kind==='error'||kind==='turn.failed'){
-      error=classify(JSON.stringify(e).slice(0,4000));return;
+      error=classify(e);
+      earlyThrottle=direct&&channel==='opencode'&&kind==='error'&&frames===1&&error==='QUOTA'&&transientRefusal(e);
+      return;
     }
     if(kind==='thread.started'||kind==='turn.started'||kind==='step_start'){
+      if(direct&&end){error=malformed;return;}
       event('start',kind==='thread.started'?(direct?'已进入授权工程目录':'已建立只读会话'):'模型开始处理');status='running';
     }
     if(error)return;
     const canPublish=status&&!end&&(!observedModel||!expectedModel||matchesModel(observedModel));
     const codexMessage=channel==='codex'&&part.type==='agent_message';
+    if(direct&&(!status||end)&&(codexMessage||kind==='text'||kind==='step_finish'||kind==='turn.completed')){
+      error=malformed;return;
+    }
     if(codexMessage&&part.phase!=null&&part.phase!=='final_answer')return;
     if(codexMessage&&kind==='item.updated'&&part.phase==='final_answer'&&typeof part.text==='string'&&canPublish){
       publish(part.text); // item.updated contains the current item, not a delta.
@@ -196,7 +271,7 @@ function observer(channel,emit,expectedModel,onText,direct=false){
       if(channel==='opencode'&&(part.type&&part.type!=='text'||part.synthetic||part.ignored||
           (part.role||e.role)&&(part.role||e.role)!=='assistant'))return;
       const partText=part.text??e.text;
-      if(typeof partText!=='string'){error='INVALID_OUTPUT';return;}
+      if(typeof partText!=='string'){error=malformed;return;}
       if(channel==='codex')doneText=partText;
       else{
         // A repeated ID can carry an expanded snapshot. Distinct JSONL text
@@ -213,7 +288,7 @@ function observer(channel,emit,expectedModel,onText,direct=false){
         doneText='';lastPartID='';lastPartText='';
         return;
       }
-      if(channel==='opencode'&&part.reason&&part.reason!=='stop')error=part.reason==='length'?'OUTPUT_LIMIT':'INVALID_OUTPUT';
+      if(channel==='opencode'&&part.reason&&part.reason!=='stop')error=part.reason==='length'?'OUTPUT_LIMIT':malformed;
       // Older Codex releases omit phase. Only the last completed agent message
       // is authoritative at turn end; preceding messages may be commentary.
       if(channel==='codex'&&canPublish)publish(doneText);
@@ -225,11 +300,15 @@ function observer(channel,emit,expectedModel,onText,direct=false){
     try{Roles.confirm({roleSelected:true,model:expectedModel},model);return true;}catch{return false;}
   }
   function result(exit){
-    const reason=!exit.confirmed?'UNCONFIRMED':exit.stopReason||exit.error||error||(exit.code!==0?classify(exit.stderr):'');
+    const reason=!exit.confirmed?'UNCONFIRMED':(exit.stopReason==='INVALID_OUTPUT'&&error)||exit.stopReason||exit.error||error||(exit.code!==0?classify(exit.stderr):'');
     const receipt={code:exit.code,signal:exit.signal,stats,observedModel,sessionRef};
+    if(earlyThrottle&&frames===1&&reason==='QUOTA'&&!exit.signal&&!exit.error&&!exit.stopReason&&
+      Number.isInteger(exit.code)&&!noRetry.test(exit.stderr||''))receipt.rateLimitedBeforeStart=true;
     if(reason)return {...receipt,error:reason};
-    if(!status||!end||!doneText.trim())return {...receipt,error:'INVALID_OUTPUT'};
-    try{return {...receipt,output:parse(doneText)};}catch(e){return {...receipt,error:e.reason||'INVALID_OUTPUT'};}
+    if(direct&&toolError)return {...receipt,error:'TOOL_ERROR'};
+    if(!status||!end)return {...receipt,error:malformed};
+    if(!doneText.trim())return {...receipt,error:direct?'NO_ANSWER':'INVALID_OUTPUT'};
+    try{return {...receipt,output:answer(doneText)};}catch(e){return {...receipt,error:e.reason||'INVALID_OUTPUT'};}
   }
   return {observe,result};
 }

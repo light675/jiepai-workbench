@@ -1,0 +1,10 @@
+[Unit]
+Description=Jiepai research IPC
+[Socket]
+ListenStream=/run/jiepai-search.sock
+SocketUser=jiepai-hub
+SocketMode=0600
+Accept=no
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

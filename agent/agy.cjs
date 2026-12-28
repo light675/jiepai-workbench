@@ -47,7 +47,7 @@ function models(stdout){
 }
 function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=>{},direct=false}){
   let session,observedModel=null,stats=null,output,reason='',progress=false,answer='',stepIndex;
-  function stop(code='INVALID_OUTPUT'){
+  function stop(code=direct?'BAD_STREAM':'INVALID_OUTPUT'){
     reason=code;
     throw failure(code);
   }
@@ -64,16 +64,16 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
       emit({name:'start',note:direct?'Antigravity 已进入授权工程目录':'Antigravity 已建立只读会话'});
       return;
     }
-    if(e.event==='error')stop(classify(line.slice(0,4000)));
+    if(e.event==='error')stop(classify(e));
     if(direct&&e.event==='result'&&e.result?.status==='ERROR'&&!session)
-      stop(loginRequired(line)?'LOGIN':classify(line.slice(0,4000)));
+      stop(loginRequired(line)?'LOGIN':classify(e.result));
     if(!session)stop();
     if(e.event==='step_update'){
       const step=e.step_update;
       if(step?.conversation_id!==session||step.subagent_info||typeof step.step_type!=='string')stop();
       if(step.tool_name||step.tool_info||!['user_input','agent_response','checkpoint'].includes(step.step_type)){
         const tool=[step.step_type,step.tool_name,step.tool_info?.name].join(' ');
-        if(!direct||/unsandboxed|subagent|mcp|browser|_url/i.test(tool))stop();
+        if(!direct||/unsandboxed|subagent|mcp|browser|_url/i.test(tool))stop(direct?'TOOL_DENIED':'INVALID_OUTPUT');
         // Tool updates may contain source, command output or model-looking JSON.
         // The terminal response is the only authoritative result.
         if(step.state!=='ACTIVE')emit({name:'tool',note:'正在使用工程工具'});
@@ -96,7 +96,7 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
     }
     const result=e.result;
     if(e.event!=='result'||result?.conversation_id!==session)stop();
-    if(result.status!=='SUCCESS')stop(classify(line.slice(0,4000)));
+    if(result.status!=='SUCCESS')stop(classify(result));
     if(result.model!==undefined&&result.model!==observedModel)stop('MODEL_MISMATCH');
     if(typeof result.response!=='string'||(result.num_turns!==undefined&&
         !(direct?Number.isSafeInteger(result.num_turns)&&result.num_turns>0:result.num_turns===1)))stop();
@@ -113,7 +113,7 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
       (loginRequired(exit.stderr||'')?'LOGIN':classify(exit.stderr||'')==='SANDBOX'?'SANDBOX':'');
     const error=!exit.confirmed?'UNCONFIRMED':
       diagnosis||(exit.stopReason==='INVALID_OUTPUT'&&reason)||exit.stopReason||exit.error||reason||
-      (!output&&loginRequired(exit.stderr||'')?'LOGIN':exit.code!==0?classify(exit.stderr):!output?'INVALID_OUTPUT':'');
+      (!output&&loginRequired(exit.stderr||'')?'LOGIN':exit.code!==0?classify(exit.stderr):!output?(direct?'NO_ANSWER':'INVALID_OUTPUT'):'');
     return error?{...receipt,error}:{...receipt,output};
   }
   return {observe,result};

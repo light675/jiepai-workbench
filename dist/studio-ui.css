@@ -88,7 +88,7 @@ dialog.intake-dialog{width:min(520px,94vw);max-height:88vh;padding:22px;backgrou
 .studio-node[data-tone=error]{border-color:color-mix(in srgb,var(--rose) 50%,var(--control))}
 .studio-monitor [data-tone=busy],.studio-dot[data-tone=busy]{--signal:var(--accent)}
 .studio-monitor [data-tone=done]{--signal:var(--mint)}
-.studio-monitor [data-tone=wait],.studio-dot[data-tone=wait]{--signal:var(--amber)}
+.studio-monitor [data-tone=wait],.studio-dot[data-tone=wait],.studio-monitor [data-tone=blocked]{--signal:var(--amber)}
 .studio-monitor [data-tone=error],.studio-dot[data-tone=error]{--signal:var(--rose)}
 .studio-status{font-size:12px;gap:5px;color:var(--signal,var(--muted))}
 .studio-status i,.studio-metrics i,.studio-dot{width:7px;height:7px;border-radius:50%;background:var(--signal,var(--control-hover));flex:none}
@@ -97,6 +97,9 @@ dialog.intake-dialog{width:min(520px,94vw);max-height:88vh;padding:22px;backgrou
 .studio-job{margin:5px 0 7px;border-radius:4px;padding:5px 4px;width:100%;font-size:13px;text-align:left}
 .studio-job time{margin-left:auto;flex:none;font-variant-numeric:tabular-nums}
 .studio-idle{color:var(--faint)}
+.studio-event{display:block;width:100%;padding:10px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;line-height:1.6;font-size:13px;text-align:left}
+button.studio-event:hover{background:var(--hover)}
+.studio-event small{display:block;color:var(--muted);font-size:12px}
 button.studio-job:hover{background:var(--hover);color:var(--accent)}
 .studio-actions{border-top:1px solid var(--rule);padding-top:5px;gap:2px}
 .studio-actions small{margin-right:auto;padding-inline:4px}

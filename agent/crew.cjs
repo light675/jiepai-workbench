@@ -16,7 +16,20 @@ const {safeText}=require('./workbox.cjs');
 const terminal=new Set(['failed','interrupted','stopped','done']);
 const chooseScope=fields=>Object.fromEntries(names.map(k=>[k,fields[k]]));
 const waitMs=300000;
-const readable=(e, fallback='本轮未得到可用回复。')=>e?.expose&&typeof e.message==='string'?e.message.slice(0,300):CLI.messages[e?.reason]||fallback;
+function readable(e,phase='处理本轮请求'){
+  if(e?.expose&&typeof e.message==='string'&&e.message!=='请求参数无效。'){
+    try{return safeText(e.message).slice(0,300);}catch{/* Never forward private diagnostics. */}
+  }
+  if(Object.hasOwn(CLI.messages,e?.reason))return CLI.messages[e.reason];
+  const code=e?.cause?.code||e?.code;
+  if(['ENOTFOUND','EAI_AGAIN'].includes(code))return phase+'时无法解析域名，请核对 DNS。';
+  if(['ECONNRESET','ECONNREFUSED','ENETUNREACH','EHOSTUNREACH'].includes(code))return phase+'时连接失败，请核对服务与网络。';
+  if(e?.name==='TimeoutError'||['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(code))return phase+'超时。';
+  if(e?.name==='SyntaxError')return phase+'时无法解析返回数据。';
+  if(code==='ERR_SQLITE_ERROR')return phase+'时数据库操作失败。';
+  if(e?.expose)return phase+'时参数校验失败，请核对操作与任务编号。';
+  return phase+'失败，未确认本轮结果。请核对工作端和任务记录。';
+}
 const transient=(e,msg)=>Object.assign(Error(msg),{expose:true,reason:e});
 function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.research}){
   const {db}=store;
@@ -153,9 +166,17 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     req={...req,local:req.local||local};
     const p=projectFor(key);
     const members=Object.fromEntries(db.prepare('SELECT member,mode FROM crew_members WHERE scope=?').all(key).map(v=>[v.member,v.mode]));
-    const jobs=db.prepare("SELECT j.id,j.message AS messageId,j.channel,j.member,j.state,j.reason,j.created AS at,j.started AS startedAt,j.ended AS endedAt,j.task_id AS taskId,j.model,j.node,j.result,j.directive,substr(m.body,1,100) AS text FROM crew_jobs j JOIN messages m ON m.scope=j.scope AND m.id=j.message WHERE j.scope=? ORDER BY j.created DESC,j.rowid DESC LIMIT 120")
+    const jobs=db.prepare("SELECT j.id,j.message AS messageId,j.channel,j.member,j.state,j.reason,j.revision,j.created AS at,j.started AS startedAt,j.ended AS endedAt,j.task_id AS taskId,j.model,j.node,j.result,j.directive,substr(m.body,1,100) AS text FROM crew_jobs j JOIN messages m ON m.scope=j.scope AND m.id=j.message WHERE j.scope=? ORDER BY j.created DESC,j.rowid DESC LIMIT 120")
       .all(key);
-    for(const job of jobs)if(job.state==='running')job.preview=active.get(job.id)?.preview||'';
+    for(const job of jobs){
+      if(job.state==='running')job.preview=active.get(job.id)?.preview||'';
+      if(job.revision<p?.revision)job.historical=true;
+      if(['failed','interrupted'].includes(job.state)&&job.revision<p?.revision){
+        const at=new Date((job.endedAt||job.at)+28800000).toISOString().slice(5,16).replace('T',' ');
+        job.reason='历史记录 · '+at+'（北京时间） · '+job.reason;
+      }
+      delete job.revision;
+    }
     const direct=db.prepare("SELECT substr(id,10,36) job FROM crew_receipts WHERE scope=? AND id GLOB 'work/job/*'").all(key);
     const stamps=new Set(direct.map(x=>x.job));
     for(const job of jobs)if(stamps.has(job.id))job.direct=true;
@@ -356,7 +377,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     return receipts;
   }
   function summarize(req,j){
-    if(!j.parent||j.depth>5)return;
+    if(!j.parent)return;
     const original=find(j.parent);
     if(!original||original.scope!==j.scope||original.state!=='done')return;
     const children=db.prepare('SELECT * FROM crew_jobs WHERE scope=? AND parent=?').all(j.scope,j.parent);
@@ -366,22 +387,30 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     // The director only sees what was sent to an exchange the director participated in.
     // No direct member-to-user history is copied into another conversation.
     if(!children.every(x=>Chat.room(db,key,x.channel,{member:lead}).audience.includes(lead)))return;
-    if(!children.some(x=>x.state==='done'))return;
+    const failed=children.some(x=>x.state==='failed'||x.state==='interrupted');
+    if(failed){
+      // A failed delegation gets a single text review, never another writable
+      // invocation. Never replay an old failure or propagate a superseded grant.
+      if(!Work.active(original.directive)||original.revision!==projectFor(key)?.revision||
+          dirty(original)||memberMode(key,lead)!=='open'||children.some(x=>x.state==='stopped'))return;
+      if(Work.jobStamp(db,key,original.id))Work.forJob(req,original);
+    }else if(j.depth>5||!children.some(x=>x.state==='done'))return;
     schedule(key,{root:j.root,parent:j.parent,member:lead,channel:original.channel,message:original.message,
-      taskId:original.task_id,directive:original.directive,identity:'return/'+original.id,depth:j.depth+1});
+      taskId:original.task_id,directive:failed?'failure-review':original.directive,
+      identity:'return/'+original.id,depth:Math.min(6,j.depth+1)});
   }
   function delegated(j){
     if(!j.parent)return '';
     const p=find(j.parent);
     if(!p||p.scope!==j.scope||p.member!==j.member)return '';
-    const rows=db.prepare("SELECT j.id,j.channel,j.state,j.member,j.result,j.reason FROM crew_jobs j WHERE j.scope=? AND j.parent=? AND j.member<>? ORDER BY j.created LIMIT 12")
+    const rows=db.prepare("SELECT j.id,j.channel,j.state,j.member,j.task_id,j.result,j.reason FROM crew_jobs j WHERE j.scope=? AND j.parent=? AND j.member<>? ORDER BY j.created LIMIT 24")
       .all(j.scope,j.parent,j.member);
     return rows.flatMap(r=>{
       let visible=false;
       try{visible=Chat.room(db,j.scope,r.channel,{member:j.member}).audience.includes(j.member);}catch{}
       if(!visible)return [];
       const text=db.prepare('SELECT body FROM messages WHERE scope=? AND id=? AND channel=? AND speaker=?').get(j.scope,r.result,r.channel,r.member)?.body;
-      return [{from:r.member,state:r.state,reply:(text||r.reason).slice(0,520)}];
+      return [{from:r.member,taskId:r.task_id,state:r.state,reply:(text||r.reason).slice(0,520)}];
     });
   }
   function complete(req,job,out,sources,candidate){
@@ -389,14 +418,15 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     ensure(j?.state==='running','用户或秘书已停止此工作。');
     const key=j.scope,summary=Brain.clean(out.summary);
     if(!receipt(key,'complete/'+j.id))return;
-    // Intake answers never reach the action executor, even if a repository tries to inject instructions.
-    const results=Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed,record}):actions(req,j,out,sources,candidate);
+    // Neither intake answers nor failure reviews can reach the action executor.
+    const results=j.directive==='failure-review'?['成员执行受阻，已停止自动推进。请先核对工程改动。']:
+      Intake.analysis(j)?Intake.finish(req,j,out,{schedule,allowed,record}):actions(req,j,out,sources,candidate);
     if(Work.jobStamp(db,key,j.id))results.unshift('工程 CLI 已返回');
     const extra=results.join(' · ').slice(0,480);
     const text=extra?summary.slice(0,3990-extra.length)+'\n\n'+extra:summary;
     const msg=post(req,key,j.member,j.channel,text,j.task_id,j.message,local?.driver?.fixture?'fixture':'model');
     transition(j,'done',extra||'已回复',msg);
-    if(!Intake.analysis(j))summarize(req,j);
+    if(!Intake.analysis(j)&&j.directive!=='failure-review')summarize(req,j);
   }
   function dirty(j){
     for(const {k,m} of store.studio?.notices?.values()||[]){
@@ -428,10 +458,16 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     const uncertain=error?.reason==='UNCONFIRMED';
     const wait=error?.waiting&&(!h.sent||error.reason==='BUSY');
     const state=uncertain?'interrupted':h.target||(wait?'waiting':'failed');
-    const reason=(uncertain?CLI.messages.UNCONFIRMED:h.reason||readable(error))+
+    const reason=(uncertain?CLI.messages.UNCONFIRMED:h.reason||readable(error,h.phase))+
       (h.directory&&h.sent&&!wait?' 工程可能已有改动，重试前请核对。':'');
     if(state==='waiting')wake.set(j.id,now()+5000);
-    write(()=>transition(current,state,reason));
+    write(()=>{
+      transition(current,state,reason);
+      if((state==='failed'||state==='interrupted')&&!h.target&&j.parent&&Work.active(j.directive)){
+        try{summarize(makeReq(projectFor(j.scope)),j);}
+        catch{/* A stale team, private channel or grant must not undo the failure. */}
+      }
+    });
     if(state==='failed'||state==='interrupted'){
       try{
         panel().record(store,j.scope,{id:j.id+'/error',taskId:j.task_id,type:'failure',member:j.member,text:reason});
@@ -442,6 +478,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     const privateDirs=[];
     try{
       check(j,h);
+      h.phase='核对角色与工作端';
       const key=j.scope,req=makeReq(projectFor(key)),team=gt(),member=role(db,key,j.member);
       const workspace=Work.forJob(req,j);
       const remote=peer?Peer.remoteChoice(req,key,j.member,team):null;
@@ -478,6 +515,9 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       }
       async function run(again){
         check(j,h);
+        // A research follow-up consumes public results in a text-only turn.
+        const work=again?null:workspace;
+        h.phase='准备会话上下文';
         const token=h.round=Symbol();
         const onText=raw=>{
           if(closed||active.get(j.id)!==h||h.controller.signal.aborted||h.round!==token)return;
@@ -496,27 +536,33 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         };
         if(again){clearTimeout(h.timer);h.timer=null;onText('');}
         const input=write(()=>Brain.prompt(store,j,team.roleMd(db,key,j.member),panel().context(store,key,j.member,j.task_id,remote?.node.id||auth.node.id),
-          sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!workspace));
+          sources,Intake.analysis(j)?Intake.feedback(db,j):delegated(j),candidate,Intake.context(store,j),!!work));
+        h.phase=again?'汇总公开资料':'调用角色工具';
         let result;
         if(remote){
           // Each user-requested resume is a new packet. The logical job keeps its
           // own id so the worker can reject replays without rejecting a resume.
-          const call=peer.run(again?Peer.remoteChoice(req,key,j.member,team):remote,randomUUID(),input,h.controller.signal,{onText,...workspace?{work:workspace.work}:{}});
+          const call=peer.run(again?Peer.remoteChoice(req,key,j.member,team):remote,randomUUID(),input,h.controller.signal,{onText,...work?{work:work.work}:{}});
           h.sent=true;result=await call;
         }else{
-          const dir=fs.mkdtempSync(path.join(store.folder,'crew-'));
-          privateDirs.push(dir);
-          check(j,h);
-          h.sent=true;
-          result=await local.driver.start({resource:workspace&&!auth.resource.roleSelected?{...auth.resource,fixedRoleSelected:true}:auth.resource,version:auth.check,dir,input,onText,signal:h.controller.signal,
-            ...(workspace?{workDir:workspace.dir}:{}),
-            timeoutMs:Math.max(1,Math.min(Math.max(auth.resource.timeoutSec*1000,workspace?600000:0),auth.cfg.expiresAt-now())),emit:()=>{},
-            onPid:pid=>{if(!closed)write(()=>db.prepare('UPDATE crew_jobs SET pid=? WHERE id=?').run(pid,j.id));}}).done;
+          const resource=work&&!auth.resource.roleSelected?{...auth.resource,fixedRoleSelected:true}:auth.resource;
+          const signal=h.controller.signal;
+          const deadline=Math.min(now()+Math.max(resource.timeoutSec*1000,work?600000:0),auth.cfg.expiresAt);
+          result=await Peer.freeAttempt({resource,workDir:work?.dir,deadline,signal,current:()=>{check(j,h);return true;}},async()=>{
+            check(j,h);
+            const dir=fs.mkdtempSync(path.join(store.folder,'crew-'));
+            privateDirs.push(dir);
+            h.sent=true;
+            return local.driver.start({resource,version:auth.check,dir,input,onText,signal,
+              ...(work?{workDir:work.dir}:{}),timeoutMs:Math.max(1,deadline-now()),emit:()=>{},
+              onPid:pid=>{if(!closed)write(()=>db.prepare('UPDATE crew_jobs SET pid=? WHERE id=?').run(pid,j.id));}}).done;
+          });
         }
         if(result.error==='BUSY'&&remote&&!again)
           throw Object.assign(transient('BUSY','工作端忙，等待空闲。'),{waiting:true});
         if(result.error)throw transient(result.error,CLI.messages[result.error]||'没有获得有效模型答复。');
         check(j,h);
+        h.phase='核对角色输出';
         if(auth)require('./role-models.cjs').confirm({...auth.resource,roleSelected:true},result.observedModel);
         ensure(result.output&&typeof result.output.summary==='string','上游模型缺少会话摘要。');
         safeText(JSON.stringify(result.output));
@@ -524,18 +570,22 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       }
       let out=await run(false);
       const research=member.kind==='researcher'&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='search');
-      if(!workspace&&research&&permits(j,'search')){
+      if(research&&permits(j,'search')){
+        h.phase='检索公开资料';
         ensure(member.grants.includes('network'),'技术研究员没有联网权限。');
         sources.push(...await search(research,h.controller.signal));
         ensure(sources.length,'未检索到可确认的公开资料。');
+        ensure(permits(j,'search'),'检索工具权限已撤销，未继续调用。');
         out=await run(true);
       }
       const pinned=canTest()&&candidate?.programs?.length&&Array.isArray(out.actions)&&out.actions.find(a=>a?.type==='test');
       if(pinned){
+        h.phase='执行已授权测试';
         check(j,h);
         candidate.fixed=await Checks.test(store,j,candidate,pinned,h.controller.signal);
       }
       check(j,h);
+      h.phase='校验操作和登记结果';
       write(()=>complete(req,j,out,sources,candidate));
     }catch(e){failure(j,h,e);}
     finally{

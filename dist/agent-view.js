@@ -154,7 +154,7 @@ const AgentViews=(()=>{
     const work=window.Crew?.workButton?.(m);
     const hint=work?'和总设计师讨论方案，或询问执行进度…':lead?'先讨论方案。可用「开始执行」「自动下一阶段」或「请审查」开头。':
       r?'给 '+r.name+' 发消息…':'输入消息，用「点名」选择需要回复的成员。';
-    const status=({discuss:'讨论方案',step:'按阶段执行',continuous:'自动下一阶段',review:'等待审查'})[m.crew?.directive];
+    const status=StudioUI.review(m)||({discuss:'讨论方案',step:'按阶段执行',continuous:'自动下一阶段',review:'等待审查'})[m.crew?.directive];
     const live=window.Crew&&m.scope&&!m.issue&&!m.health?.capabilities?.simulate;
     const note=m.sample?'仅在样例中记录。':!m.scope?'保存项目后可开始对话。':m.issue?'连接中断，草稿保留在当前窗口。':
       !live?'消息只记入会话。':!r?'仅点名的成员会被邀请回复。':work?
@@ -202,16 +202,17 @@ const AgentViews=(()=>{
       '<dt>模型</dt><dd>'+esc(r.effective?.models?.map(x=>x.name).join('、')||'未绑定模型')+'</dd>'+
       '<dt>工作端</dt><dd>'+esc(r.effective?.nodes?.map(x=>x.name).join('、')||(m.sample?'独立样例':'尚未分配'))+'</dd></dl>'+
       (m.sample?'':act('team','角色与工具','agent','',idAttr(r.id))+(window.Crew&&m.scope?window.Crew.controls(m,r.id):''))+
-      (StudioUI.team(m).find(row=>row.person.id===r.id)?.owned||[]).filter(job=>job.source==='crew').slice(0,6).map(job=>StudioUI.formatRow(m,job)).join('')+
+      StudioUI.history(m,r.id)+
       act('talk','发起私聊','chat','ag-primary',idAttr(r.id))+'<h3>关联任务</h3>'+
       (assigned(m,r.id).map(t=>taskButton(m,t)).join('')||'<p>暂无关联任务</p>')+'</div></section>';
   }
   function history(m){
+    const crew=StudioUI.history(m);
     return '<section class="ag-side"><header class="ag-subhead ag-line">'+title('运行记录')+mini('tasks','返回任务','left')+'</header>'+
-      '<div class="ag-scroll ag-details">'+(m.records.map(r=>'<button class="ag-task" data-ag="run" '+idAttr(r.id)+'>'+
+      '<div class="ag-scroll ag-details">'+crew+(m.records.map(r=>'<button class="ag-task" data-ag="run" '+idAttr(r.id)+'>'+
         '<span class="ag-line"><small>'+time(r.createdAt)+' · 修订 '+r.revision+'</small>'+tag(m,{id:r.taskId},r)+'</span>'+
         '<strong>'+esc(r.title)+'</strong><small>'+esc((r.generation!==m.scope?.generation?'历史绑定 · ':'')+(r.simulated?'模拟 · ':'')+r.id.slice(0,8))+'</small></button>').join('')||
-        '<p>当前项目暂无运行记录。</p>')+(m.moreRuns?act('more-runs','加载更早记录','clock'):'')+'</div></section>';
+        (crew?'':'<p>当前项目暂无运行记录。</p>'))+(m.moreRuns?act('more-runs','加载更早记录','clock'):'')+'</div></section>';
   }
   const eventNames={queued:'已排队',running:'执行中','simulation-input':'已冻结输入',artifact:'生成产物',failed:'执行失败',succeeded:'执行结束',
     paused:'用户暂停',cancelled:'已取消',interrupted:'服务中断',review:'已审核',applying:'准备回写',application:'回写结果','project-control':'项目控制',

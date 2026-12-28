@@ -29,25 +29,32 @@ if not acl or lib.acl_set_file(os.fsencode(sys.argv[1]),0x4000,acl)!=0:
 lib.acl_free(acl)
 PY
 units=/etc/systemd/system
-install -m 0644 jiepai-checkout.socket jiepai-checkout.service "$units/"
-for svc in hub roles worker checkout; do
+test -f "$release/agent/direct-search.cjs"
+install -m 0644 jiepai-checkout.socket jiepai-checkout.service jiepai-search.socket jiepai-search.service "$units/"
+for svc in hub roles worker checkout search; do
   if [[ $svc = roles ]] && ! systemctl cat jiepai-roles.service >/dev/null 2>&1; then continue; fi
   root="$units/jiepai-$svc.service.d"
   install -d -m0755 "$root"
   {
     echo '[Service]'
     echo "WorkingDirectory=$release"
-    if [[ $svc != checkout ]];then
+    if [[ $svc != checkout && $svc != search ]];then
       echo SupplementaryGroups=jiepai-work
       echo 'Environment=JIEPAI_CREW_WORK=1'
       echo "BindPaths=$base/jiepai-managed:/run/jiepai-work/jiepai-managed"
     fi
     if [[ $svc = hub ]];then
       echo 'Environment=JIEPAI_CREW_CHECKOUT=/run/jiepai-checkout.sock'
+      echo 'Environment=JIEPAI_CREW_SEARCH=/run/jiepai-search.sock'
+    elif [[ $svc = roles || $svc = worker ]];then
+      echo "CacheDirectory=jiepai-build-$svc"
+      echo 'CacheDirectoryMode=0700'
+      echo 'IPAddressDeny=link-local'
+      echo 'Environment=JIEPAI_CREW_NETWORK=1'
     fi
   } >"$root/80-direct-work.conf"
   chmod 0644 "$root/80-direct-work.conf"
 done
 systemctl daemon-reload
-systemctl enable --now jiepai-checkout.socket
+systemctl enable --now jiepai-checkout.socket jiepai-search.socket
 echo 'Configuration installed. Restart the idle checkout, controller and execution services to activate.'

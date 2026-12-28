@@ -297,6 +297,125 @@ function workControl(c){
   return {root,set:(enabled,challenge=c.list().work.challenge)=>c.store.crew.route(
     {...c.req,body:{...c.body,enabled,confirmed:true,challenge}},'/crew/work')};
 }
+for(const pattern of ['only','last','first','all']){
+  test('派工遇阻仅向总设计师回报一次，不重放工程工具或越过失败阶段 · '+pattern,async t=>{
+    const calls=[];
+    const c=setup(t,(p,n,o)=>{
+      calls.push({role:p.role,direct:!!o.workDir,mode:p.mode});
+      if(n===1)return {summary:'派工',actions:[{type:'task',title:'当前阶段',
+        to:pattern==='only'?[c.ids.tester]:[c.ids.engineer,c.ids.tester],text:'分工检查'}]};
+      if(p.role==='director')return {summary:'已核对失败原因',actions:[
+        {type:'task',title:'不要重复',to:[c.ids.tester]},{type:'next',text:'跳过失败'},{type:'ask',to:[c.ids.engineer],text:'循环'}]};
+      if(pattern==='first'&&p.role==='tester'||pattern==='last'&&p.role==='engineer')return {summary:'完成核对'};
+      return {error:p.role==='tester'?'INVALID_OUTPUT':'QUOTA'};
+    });
+    const {set,root}=workControl(c);
+    t.after(()=>clean(root));
+    const w=await set(true);
+    c.send(pattern==='only'?'开始执行':'自动下一阶段',{workChallenge:w.work.challenge});
+    const jobs=await c.drain();
+    assert.equal(jobs.length,pattern==='only'?3:4,JSON.stringify(jobs));
+    assert.equal(jobs[0].directive,'failure-review');
+    assert.equal(jobs[0].state,'done');
+    assert.match(jobs[0].reason,/停止自动推进/);
+    assert.deepEqual(calls.at(-1),{role:'director',mode:'failure-review',direct:false});
+    assert.ok(calls.slice(0,-1).every(x=>x.direct));
+    const results=c.history.at(-1).delegatedResults;
+    assert.equal(results.length,jobs.length-2);
+    assert.equal(results.filter(x=>x.state==='failed').length,pattern==='all'?2:1);
+    assert.ok(results.every(x=>x.taskId&&x.reply));
+    assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='task'").get().n,1);
+    c.store.crew.close();c.start();await c.drain();
+    assert.equal(c.history.length,jobs.length);
+    const old=jobs.find(j=>j.state==='failed');
+    c.send('只讨论');
+    const historical=c.list().jobs.find(j=>j.id===old.id);
+    assert.match(historical.reason,/^历史记录 · \d\d-\d\d \d\d:\d\d/);
+    assert.ok(historical.reason.endsWith(old.reason));
+    assert.equal(c.db.prepare('SELECT reason FROM crew_jobs WHERE id=?').get(old.id).reason,old.reason);
+  });
+}
+test('总设计师复核失败时结束本轮，禁止递归和定时重放',async t=>{
+  const c=setup(t,(_p,n)=>n===1?{summary:'派工',actions:[{type:'task',title:'工作项',to:[c.ids.tester]}]}:{error:'QUOTA'});
+  c.send('自动下一阶段');
+  const jobs=await c.drain();
+  await c.pump(320000);
+  assert.equal(c.history.length,3);
+  assert.equal(jobs[0].directive,'failure-review');
+  assert.equal(jobs[0].state,'failed');
+});
+test('用户停止团队或替换开工指令后不安排失败复核',async t=>{
+  const c=setup(t,(_p,n,o)=>n===1?{summary:'派工',actions:[{type:'task',title:'检查',to:[c.ids.engineer]}]}:
+    n===2?new Promise(resolve=>o.signal.addEventListener('abort',()=>resolve({error:'UNCONFIRMED'}),{once:true})):{summary:'继续讨论'});
+  c.send('开始执行');
+  await c.pump();await c.pump();
+  c.send('只讨论');
+  const jobs=await c.drain();
+  assert.ok(!jobs.some(j=>j.directive==='failure-review'));
+  assert.equal(c.history.length,3);
+});
+test('工程研究员第二轮仅接收公开资料，不携带工程目录',async t=>{
+  const calls=[];
+  const c=setup(t,(p,n,o)=>{
+    calls.push({role:p.role,direct:!!o.workDir});
+    if(n===1)return {summary:'委托资料调研',actions:[{type:'task',title:'技术调研',to:[c.ids.researcher]}]};
+    if(n===2)return {summary:'准备检索',actions:[{type:'search',engine:'github',query:'SQLite Node'}]};
+    if(n===3)return {summary:'核对公开资料',actions:[{type:'knowledge',title:'检索结果',text:'资料待核实'}]};
+    return {summary:'收到研究员回报'};
+  },{search:async()=>[{title:'公开资料',url:'https://github.com/sqlite/sqlite',description:'说明'}]});
+  const {set,root}=workControl(c);
+  t.after(()=>clean(root));
+  const w=await set(true);
+  c.send('开始执行',{workChallenge:w.work.challenge});
+  const jobs=await c.drain();
+  assert.ok(jobs.every(j=>j.state==='done'),JSON.stringify(jobs));
+  assert.deepEqual(calls.filter(x=>x.role==='researcher').map(x=>x.direct),[true,false]);
+  assert.equal(c.history[2].publicSearch[0].title,'公开资料');
+  assert.equal(c.db.prepare("SELECT count(*) n FROM studio_events WHERE kind='knowledge'").get().n,1);
+});
+test('失败提示区分检索网络、限流、格式与操作校验，不泄露原始异常',async t=>{
+  const c=setup(t,()=>({summary:'检索',actions:[{type:'search',engine:'github',query:'SQLite Node'}]}),
+    {search:async()=>{throw Object.assign(Error('private-message'),{cause:{code:'ENOTFOUND'}});}});
+  c.send('核实公开索引',{channel:c.ids.researcher});
+  const j=(await c.drain())[0];
+  assert.equal(j.state,'failed');
+  assert.match(j.reason,/检索公开资料.*DNS/);
+  assert.doesNotMatch(j.reason,/private-message/);
+  const input={engine:'docs',query:'Node SQLite'};
+  await assert.rejects(Brain.research(input,null,async()=>new Response('private-message',{status:429})),{code:'SEARCH_ACCESS'});
+  await assert.rejects(Brain.research(input,null,async()=>new Response('private-message')),{code:'SEARCH_RESPONSE'});
+  const d=setup(t,()=>({summary:'无效操作',actions:[{type:'assign',taskId:null}]}));
+  d.send('开始执行');
+  assert.match((await d.drain())[0].reason,/操作|任务|字符串/);
+});
+test('公开资料独立套接字只接受固定索引，校验来源和错误，不降级连接',async t=>{
+  const net=require('node:net'),path=require('node:path'),{once}=require('node:events');
+  const {serve}=require('../../agent/direct-search.cjs');
+  const address=process.platform==='win32'?'\\\\.\\pipe\\jp-search-'+randomUUID():path.join(tmp(t),'lookup.sock');
+  let hits=0;
+  const server=net.createServer({allowHalfOpen:true},socket=>serve(socket,async url=>{
+    assert.equal(url.hostname,'api.github.com');
+    hits++;
+    return new Response(JSON.stringify({items:[
+      {full_name:'SQLite',html_url:'https://github.com/sqlite/sqlite'},
+      {full_name:'unsafe',html_url:'https://github.com@example.org/unsafe'}]}));
+  }));
+  const prev=process.env.JIEPAI_CREW_SEARCH;
+  t.after(()=>{
+    if(server.listening)server.close();
+    if(prev===undefined)delete process.env.JIEPAI_CREW_SEARCH;else process.env.JIEPAI_CREW_SEARCH=prev;
+  });
+  server.listen(address);await once(server,'listening');
+  process.env.JIEPAI_CREW_SEARCH=address;
+  const input={type:'search',engine:'github',query:'SQLite'};
+  const result=await Brain.research(input,AbortSignal.timeout(5000));
+  assert.deepEqual(result,[{title:'SQLite',url:'https://github.com/sqlite/sqlite',description:''}]);
+  await assert.rejects(Brain.research({...input,engine:'other'},AbortSignal.timeout(5000)));
+  await assert.rejects(Brain.research({...input,query:'https://localhost'},AbortSignal.timeout(5000)));
+  assert.equal(hits,1);
+  await new Promise(resolve=>server.close(resolve));
+  await assert.rejects(Brain.research(input,AbortSignal.timeout(5000)),{code:'SEARCH_IPC'});
+});
 test('工程授权与开工分离，私聊讨论不执行，派工、汇总继承同一目录，撤销使旧请求失效',async t=>{
   const runs=[];
   const c=setup(t,(p,n,o)=>{

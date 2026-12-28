@@ -2,6 +2,12 @@
 
 11.5 服务器包仅提供数据、实时流和执行服务。请先准备配套的 11.5 桌面端。升级已有主控时同步更新管理脚本 client.cjs，并在 jiepai-hub 的 systemd 服务设置 `Environment=JIEPAI_HUB_API_ONLY=1`，保留原有数据目录、证书和设备授权。重载服务配置后再启动。请勿用浏览器访问根路径验收，根路径返回 426。使用配套桌面端登录，核对工作区、项目和实时连接。服务器包的 dist 仅含三个业务数据校验模块，不含网页、样式或界面代码。
 
+### 11.5.1 服务端维护
+
+工程执行时，Codex 在工作区沙盒内可以联网获取公开依赖。讨论和失败复核没有工程及命令权限。主控不需要开放外网。研究员的公开检索经过独立的 jiepai-search.socket，只传送公开关键词和资料源，限 GitHub、Microsoft Learn、OpenAlex，无法自定义目标地址。启用前请确认适用于可信工程和对应的联网政策。
+
+Linux 可选使用本机已安装的 ARM64 构建工具。将经核对且不含个人配置与签名的工具目录以只读方式挂载到 /run/jiepai-sdk 下，子目录分别为 rust、java、harmony 和可选的 pnpm。前两项指向 Rust 工具链根和 JDK 根，harmony 指向包含 bin、sdk 和 tool 的命令行工具目录，pnpm 指向只有包管理器程序的模块根。确认为两个工作端配置了这些挂载和 CacheDirectory 后，在对应 systemd 服务中启用 JIEPAI_CREW_SDK=1 并设置启动顺序。每个执行账号按工程隔离缓存。不要映射个人主目录、凭据、用户配置或整个缓存。缺少必需工具时，开启此选项的工程执行会停止并报告隔离环境异常。可用 JIEPAI_CREW_NETWORK=0 关闭 Codex 沙盒的工程联网能力。
+
 ### 开工后的工程访问
 
 1. 主控、两个工作端和桌面端一起升级。确认已无活动任务并备份原配置。保留原工作端账号、设备身份和数据目录。安装 Git、bubblewrap、Python 3 和 libacl，核验非特权用户命名空间可用。Codex 使用完整同版安装包，包含同目录的 codex-code-mode-host 与 codex-exec-server。服务账号应只能执行和读取这些程序。
@@ -62,12 +68,12 @@ sudo systemctl restart jiepai-hub.service
 
 本节只适用于**新装**。已有服务请跳至日常核对。目标环境是 Ubuntu 22.04 ARM64、systemd、OpenSSH、OpenSSL、Python 3、curl、tar、xz、sha256sum 和具有非交互 sudo 权限的独立部署账户。使用既有的、已核对主机指纹的 SSH 连接。主控仅监听服务器 `127.0.0.1:17646`。不要为应用开放公网入站端口。
 
-1. 从 [11.5 发行页](https://github.com/light675/jiepai-workbench/releases/tag/desktop-v11.5.0) 下载 `Jiepai-Server-11.5.0-Ubuntu-arm64.tar.gz` 和桌面包。核对发布页 SHA-256 后再解压。源码仓库可先在干净副本执行 `npm ci --ignore-scripts`，然后 `node qa/oracle/pack-server.cjs <新目录的绝对路径>` 生成同结构的服务包。
+1. 从 [11.5 发行页](https://github.com/light675/jiepai-workbench/releases/tag/desktop-v11.5.1) 下载 `Jiepai-Server-11.5.1-Ubuntu-arm64.tar.gz` 和桌面包。核对发布页 SHA-256 后再解压。源码仓库可先在干净副本执行 `npm ci --ignore-scripts`，然后 `node qa/oracle/pack-server.cjs <新目录的绝对路径>` 生成同结构的服务包。
 2. 在服务器的私有新目录解压服务包，进入内层目录。从 [Node.js 官方 v24.24.0 目录](https://nodejs.org/dist/v24.24.0/) 另取 `node-v24.24.0-linux-arm64.tar.xz` 放到这一层。脚本会再次核对内置摘要，安装私有运行时，保留系统 Node。
 
 ```bash
 umask 077
-cd Jiepai-Server-11.5.0-Ubuntu-arm64
+cd Jiepai-Server-11.5.1-Ubuntu-arm64
 chmod 700 .
 sha256sum --quiet -c SHA256SUMS
 bash setup.sh
@@ -82,7 +88,7 @@ bash setup.sh
 
 1. 在「团队与资源」确认服务器工作端与 OpenCode CLI，获取工作端的模型目录。为角色选择模型，再将团队应用到项目。服务器只使用服务账号获准的提供方，不会同步个人电脑的登录状态。
 2. 已有项目及服务器分别管理工作区、账号和对话授权。查看目录不会调用模型。开启角色对话前请确认服务商的费用和输入范围。
-3. 服务器使用专用服务账号。可选的工作端私有 JSON 路径由操作员放在资源 `profileFile`，或通过服务环境变量 `JIEPAI_OPENCODE_PROFILE` 指定。文件和父目录仅限账号本人读取，Linux 权限分别为 600 和 700。凭据请直接在工作端管理，不放在项目、聊天或 Git。Windows 本机可使用[独立项目配置](https://github.com/light675/jiepai-workbench/blob/desktop-v11.5.0/ops/local/README.md)，也可用 `--execution` 指定旧许可。使用 `channel: "opencode"`、`model: "@role"`、`terms: "role"`、空 endpoint，并保留原有文件和读写范围。旧版固定许可继续使用原模型。升级工作端时须重新核对工具授权。
+3. 服务器使用专用服务账号。可选的工作端私有 JSON 路径由操作员放在资源 `profileFile`，或通过服务环境变量 `JIEPAI_OPENCODE_PROFILE` 指定。文件和父目录仅限账号本人读取，Linux 权限分别为 600 和 700。凭据请直接在工作端管理，不放在项目、聊天或 Git。Windows 本机可使用[独立项目配置](https://github.com/light675/jiepai-workbench/blob/desktop-v11.5.1/ops/local/README.md)，也可用 `--execution` 指定旧许可。使用 `channel: "opencode"`、`model: "@role"`、`terms: "role"`、空 endpoint，并保留原有文件和读写范围。旧版固定许可继续使用原模型。升级工作端时须重新核对工具授权。
 4. 专用账号支持 `providers` 下以供应商 ID 为键的 `env` 对象，例如 deepseek 对应 DEEPSEEK_API_KEY。可为兼容接口指定 endpoint、models 数组和可选 key。另可指定仅限节拍服务账户的 `loginData` 绝对目录，末级须为 `jiepai-opencode`，用该专用 XDG_DATA_HOME 完成 CLI 登录。此选项会在专用目录保留 CLI 运行数据。未配置时仅使用临时隔离目录。以下是无凭据的回环示例，需要将模型名替换为已安装的实际名称。
 
 ```json

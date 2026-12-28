@@ -95,6 +95,54 @@ test('工程执行 · 浏览器开工对接本机队列，隔离 CLI 拒绝写�
   assert.equal(await draft.inputValue(),'未发送的讨论草稿');
   assert.equal(f.calls.filter(x=>x==='exec').length,1);
 });
+test('团队运行图 · 上轮失败保留原因与时间，本轮复核只显示真实状态',async t=>{
+  const {p}=await setup(t,true);
+  const current=await crew(p),lead=await p.locator('.ag-log').getAttribute('data-room');
+  const ids=await p.locator('.ag-peers button.ag-person[data-ag=talk]').evaluateAll(rows=>rows.map(el=>el.dataset.id));
+  const [old,legacy,last]=ids.filter(x=>x!==lead);
+  assert.ok(old&&legacy&&last);
+  const at=Date.now()-80000;
+  function job(id,member,state,overrides={}){
+    return {id,member,channel:member,at,text:'测试任务',startedAt:at+100,endedAt:at+20000,state,
+      directive:'step',direct:true,reason:'',...overrides};
+  }
+  current.work={enabled:true,available:true,granted:true,kind:'local',name:'example',challenge:'test'};
+  current.directive='continuous';
+  current.jobs=[
+    job('a',lead,'running',{directive:'failure-review',endedAt:null,direct:false,startedAt:at+30000}),
+    job('b',last,'failed',{reason:'本轮核对失败'}),
+    job('c',old,'failed',{historical:true,reason:'额度限制 <img src=test>'}),
+    job('d',legacy,'failed',{reason:'历史记录 · 12-28 00:42（北京时间） · 上轮无可用回复'})
+  ];
+  await p.route('**/api/agent/crew?*',r=>r.fulfill({json:current}));
+  await refresh(p);
+  await p.locator('.crew-work small').filter({hasText:'复核中'}).waitFor();
+  await click(p,'layout','org');
+  const card=id=>p.locator('.studio-node[data-member="'+id+'"]');
+  assert.equal(await card(lead).getAttribute('data-tone'),'busy');
+  assert.equal(await card(last).getAttribute('data-tone'),'error');
+  assert.match(await card(last).innerText(),/耗时/);
+  assert.equal(await p.locator('.studio-metrics [data-tone=error] b').innerText(),'1');
+  for(const id of [old,legacy]){
+    assert.equal(await card(id).getAttribute('data-tone'),'quiet');
+    assert.match(await card(id).innerText(),/空闲.*|本轮暂无任务/);
+  }
+  await card(old).locator('.studio-job').click();
+  const panel=p.locator('.ag-side .studio-events');
+  assert.match(await panel.innerText(),/\d\d:\d\d.*历史.*执行失败[\s\S]*额度限制/);
+  assert.equal(await panel.locator('img').count(),0);
+  await click(p,'hide-detail');
+  current.jobs[0].state='done';current.jobs[0].endedAt=Date.now();
+  await refresh(p);await card(lead).locator('.studio-status').filter({hasText:'推进受阻'}).waitFor();
+  assert.equal(await card(lead).getAttribute('data-tone'),'blocked');
+  assert.equal(await p.locator('.studio-metrics [data-tone=busy] b').innerText(),'0');
+  await click(p,'history');
+  if(await panel.locator('summary').count())await panel.locator('summary').click();
+  const history=await panel.innerText();
+  assert.match(history,/上轮无可用回复/);
+  assert.match(history,/复核结束，已停止自动推进/);
+  assert.match(history,/本轮核对失败/);
+});
 test('工程执行 · 服务器协议交互，独立目标、连续开工、权限变更与旧端兼容',async t=>{
   const {p,dialog,draft,accept,revoke}=await setup(t,true);
   // HTTP fixtures for remote UI states. No model or external service is contacted.

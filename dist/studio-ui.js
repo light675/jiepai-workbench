@@ -9,6 +9,18 @@ const StudioUI=(()=>{
     review:['待验收','wait'],accepted:['已验收','done'],idle:['空闲','quiet'],offline:['状态未知','quiet']
   };
   const active=new Set(['running','queued','waiting','paused','pausing','stopping']);
+  const reviewStates={queued:['复核排队','wait'],waiting:['等待复核','wait'],running:['复核中','busy'],
+    failed:['复核失败','error'],interrupted:['复核中断','error'],done:['推进受阻','blocked']};
+  // The first server patch marked historical failures only in the reason.
+  // Keep the stored failure for the history panel but never count it as live.
+  const marked=/^历史记录 · \d{2}-\d{2} \d{2}:\d{2}（北京时间） · /;
+  const historical=j=>!active.has(j.state)&&(j.historical===true||marked.test(j.reason));
+  const labelFor=j=>j?.directive==='failure-review'&&reviewStates[j.state]||states[j?.state]||states.offline;
+  function review(m){
+    const latest=m.crew?.jobs?.find(j=>j.member===m.lead&&!historical(j)&&
+      (j.directive==='failure-review'||j.directive==='step'||j.directive==='continuous'));
+    return latest?.directive==='failure-review'?labelFor(latest)[0]:'';
+  }
   const rank={running:0,stopping:1,pausing:1,paused:2,queued:3,waiting:4};
   const attr=id=>'data-id="'+esc(id)+'"';
   const stamp=x=>Number(x.finishedAt||x.updatedAt||x.startedAt||x.createdAt||x.at||0);
@@ -24,10 +36,10 @@ const StudioUI=(()=>{
   }
   function describe(m,person,rows){
     const owned=rows.filter(j=>j.member===person.id);
-    const current=owned[0],memberMode=m.crew?.members?.[person.id];
+    const current=owned.find(j=>!historical(j)),memberMode=m.crew?.members?.[person.id];
     const live=owned.filter(j=>active.has(j.state)).length;
-    const state=m.issue?'offline':!live&&memberMode&&memberMode!=='open'?memberMode:current?.state||'idle';
-    const [label,tone]=states[state]||states.offline;
+    const status=m.issue?'offline':!live&&memberMode&&memberMode!=='open'?memberMode:!current?'idle':'';
+    const [label,tone]=status?(states[status]||states.offline):labelFor(current);
     return {person,current,owned,live,label,tone};
   }
   function team(m){
@@ -41,13 +53,13 @@ const StudioUI=(()=>{
   }
   function duration(j){
     if(!j?.startedAt||!Number.isFinite(+j.startedAt))return '';
-    if(j.finishedAt>=j.startedAt)return '<time>'+esc(clock((j.finishedAt-j.startedAt)/1000))+'</time>';
+    if(j.finishedAt>=j.startedAt)return '<time>耗时 '+esc(clock((j.finishedAt-j.startedAt)/1000))+'</time>';
     if(j.state!=='running')return '';
     return '<time data-elapsed="'+Number(j.startedAt)+'" aria-label="运行时长">--:--</time>';
   }
   function updateElapsed(root){
     for(const el of root.querySelectorAll('[data-elapsed]')){
-      const value=clock(Math.max(0,Date.now()-Number(el.dataset.elapsed))/1000);
+      const value='已用 '+clock(Math.max(0,Date.now()-Number(el.dataset.elapsed))/1000);
       if(value!==el.textContent)el.textContent=value;
     }
   }
@@ -70,8 +82,29 @@ const StudioUI=(()=>{
     return [nodeName,modelName].filter(x=>typeof x==='string'&&x.length).join(' · ');
   }
   function summary(m,j){
+    if(j?.directive==='failure-review'&&!['failed','interrupted'].includes(j.state))
+      return j.state==='done'?'复核结束，已停止自动推进':active.has(j.state)?'核对成员失败原因和工程改动':j.reason;
     const hint=['failed','interrupted','waiting','paused'].includes(j?.state)?j?.reason:'';
     return hint||m.tasks.get(j?.taskId)?.title||j?.title||j?.text||j?.reason||'';
+  }
+  function history(m,member){
+    const entries=(m.crew?.jobs||[]).filter(j=>!member||j.member===member);
+    if(!entries.length)return '';
+    const rows=entries.slice(0,member?6:120).map(j=>{
+      const name=m.roster.find(r=>r.id===j.member)?.name||'已归档成员';
+      const label=j.directive==='failure-review'&&j.state==='done'?'已复核，推进受阻':labelFor(j)[0];
+      const time=Number(j.endedAt||j.startedAt||j.at);
+      const at=time?new Date(time).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
+      const text=summary(m,j)?.replace(marked,'')||label;
+      const status=(historical(j)?'历史 · ':'')+label;
+      const canOpenTask=j.taskId&&m.tasks.has(j.taskId);
+      const action=canOpenTask?'task':j.channel?'talk':'';
+      const body='<small>'+esc([at,member?'':name,status].filter(Boolean).join(' · '))+'</small><span>'+esc(text)+'</span>';
+      return action?'<button type="button" class="studio-event" data-ag="'+action+'" '+attr(canOpenTask?j.taskId:j.channel)+'>'+body+'</button>':
+        '<div class="studio-event">'+body+'</div>';
+    }).join('');
+    return !member&&m.records?.length?'<details class="studio-events"><summary>近期角色记录</summary>'+rows+'</details>':
+      '<section class="studio-events"><h3>近期角色记录</h3>'+rows+'</section>';
   }
   function formatRow(m,j){
     const title=summary(m,j);
@@ -94,7 +127,9 @@ const StudioUI=(()=>{
       '<div class="studio-owner"><button type="button" class="ag-person" data-ag="member" '+attr(p.id)+' title="查看'+esc(p.name)+'的资料">'+
         avatar(p)+'<span><strong>'+esc(p.name)+'</strong><small>'+esc(role(p))+'</small></span></button>'+
         '<span class="studio-status"><i></i>'+esc(label)+(live>1?' ×'+live:'')+'</span></div>'+
-      (j?formatRow(m,j):'<span class="studio-job studio-idle">'+esc(p.temporary?'项目临时成员':p.id===m.lead?'等待你的指令':parent?'向 '+parent.name+' 汇报':'暂无活动任务')+'</span>')+
+      (j?formatRow(m,j):line.owned.some(historical)?
+        '<button type="button" class="studio-job studio-idle" data-ag="member" '+attr(p.id)+'>本轮暂无任务 · 查看历史</button>':
+        '<span class="studio-job studio-idle">'+esc(p.temporary?'项目临时成员':p.id===m.lead?'等待你的指令':parent?'向 '+parent.name+' 汇报':'暂无活动任务')+'</span>')+
       '<div class="studio-actions"><small title="'+esc(address)+'">'+esc(address)+'</small>'+
       mini('talk','与 '+p.name+' 私聊','chat',attr(p.id))+
       (m.sample?'':mini('team','配置 '+p.name,'sliders',attr(p.id)))+'</div></article>';
@@ -183,5 +218,5 @@ const StudioUI=(()=>{
     for(const card of tree.querySelectorAll('[data-member]'))observer.observe(card);
     draw(tree);
   }
-  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow});
+  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor});
 })();

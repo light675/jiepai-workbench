@@ -41,7 +41,19 @@ function boundSelection(m,tool,check){
   ensure(tool.type!=='agy'&&r.model===m.model&&r.terms===m.terms&&!Roles.codexRole(r));
   return r;
 }
-async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onText}={}){
+// Only an explicit rate limit from a free provider before the first event
+// can be retried. Never replay a partial answer, command, charge or write.
+async function freeAttempt({resource,workDir,deadline,signal,current},call){
+  const first=await call();
+  if(!workDir||resource.channel!=='opencode'||resource.terms!=='free'||!Roles.free(resource.model)||
+     first.error!=='QUOTA'||first.rateLimitedBeforeStart!==true||deadline-Date.now()<=30000||!current?.())return first;
+  await require('node:timers/promises').setTimeout(15000,undefined,{signal});
+  signal.throwIfAborted();
+  if(!current()||Date.now()>=deadline)return {error:'CANCELLED'};
+  return call();
+}
+async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onText,current}={}){
+  const deadline=Date.now()+timeoutMs;
   const tool=tools.find(x=>x.id===packet.adapter);
   const check=details.get(packet.adapter);
   ensure(tool&&check);
@@ -52,21 +64,26 @@ async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onT
   // A legacy fixed adapter has no role catalog. Preserve its original provider
   // profile and require the driver to verify the exact model probed on this host.
   const resource=workDir&&!selected.roleSelected?{...selected,fixedRoleSelected:true}:selected;
-  const dir=fs.mkdtempSync(path.join(state,'dialog-'));
-  try{
+  return freeAttempt({resource,workDir,deadline:Math.min(deadline,packet.expires||deadline),signal,
+    current:()=>current?.()&&details.get(packet.adapter)===check},async()=>{
     signal.throwIfAborted();
-    const result=await driver.start({resource,version:check,signal,dir,...(workDir?{workDir}:{}),
-      onPid:()=>{},input:packet.input,emit:()=>{},onText,
-      timeoutMs:Math.min(timeoutMs,Math.max(tool.timeout*1000,workDir?workTime:0))}).done;
-    if(result.error)return {error:workDir&&result.error==='BUSY'?'UNCONFIRMED':cleanCode(result.error)};
-    Roles.confirm({...resource,roleSelected:true},result.observedModel);
-    const payload=JSON.stringify(result.output);
-    ensure(Buffer.byteLength(payload)<=98304);
-    safeText(payload);
-    return {output:result.output};
-  }finally{
-    try{if(!fs.lstatSync(dir).isSymbolicLink())fs.rmSync(dir,{force:true,recursive:true,maxRetries:3});}catch{}
-  }
+    if(workDir&&workDirectory(packet.work)!==workDir)return {error:'WORKSPACE'};
+    const dir=fs.mkdtempSync(path.join(state,'dialog-'));
+    try{
+      const result=await driver.start({resource,version:check,signal,dir,...(workDir?{workDir}:{}),
+        onPid:()=>{},input:packet.input,emit:()=>{},onText,
+        timeoutMs:Math.max(1,Math.min(deadline-Date.now(),Math.max(tool.timeout*1000,workDir?workTime:0)))}).done;
+      if(result.error)return {error:workDir&&result.error==='BUSY'?'UNCONFIRMED':cleanCode(result.error),
+        ...(result.rateLimitedBeforeStart?{rateLimitedBeforeStart:true}:{})};
+      Roles.confirm({...resource,roleSelected:true},result.observedModel);
+      const payload=JSON.stringify(result.output);
+      ensure(Buffer.byteLength(payload)<=98304);
+      safeText(payload);
+      return {output:result.output};
+    }finally{
+      try{if(!fs.lstatSync(dir).isSymbolicLink())fs.rmSync(dir,{force:true,recursive:true,maxRetries:3});}catch{}
+    }
+  }).then(out=>out.error?{error:out.error}:out);
 }
 function worker({cfg,tools,can,meters,busy,connection}){
   const running=new Map(),seen=new Map(),directories=new Set();
@@ -266,4 +283,4 @@ function hub(network){
   }
   return {run,message,lost};
 }
-module.exports={runText,worker,remoteChoice,hub,boundSelection};
+module.exports={freeAttempt,runText,worker,remoteChoice,hub,boundSelection};
