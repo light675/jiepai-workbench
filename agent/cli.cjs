@@ -5,6 +5,7 @@ const {launch,alive}=require('./managed-process.cjs');
 const {executable}=require('./permit.cjs');
 const Roles=require('./role-models.cjs');
 const Agy=require('./agy.cjs');
+const Reasoning=require('./reasoning.cjs');
 const Network=require('./cli-network.cjs');
 const {safeText,folder,inside}=require('./workbox.cjs');
 const {hash}=require('./database.cjs');
@@ -15,6 +16,7 @@ const info={
   opencode:{name:'OpenCode CLI',modes:['read','patch'],session:'独立归档会话。讨论时只读，开工后可在授权工程内执行',network:'角色选择的 OpenCode 模型，按账号授权运行',pause:false,cancel:true,stream:'JSONL 事件'}
 };
 const messages={
+  EFFORT:'当前模型或 CLI 不支持所选推理强度，请刷新目录后重选。',
   WORKSPACE:'无法进入授权的工程目录。请核对工作端挂载、读写权限和项目授权。',
   SANDBOX:'工作端无法启动工程沙箱。请核对系统沙箱、命名空间和文件权限。',
   NO_CLI:'未找到获准的 CLI，请检查节点安装。',SPAWN:'执行端无法启动该程序。',PIPE:'无法传递输入。',
@@ -123,8 +125,16 @@ const codexOptions=direct=>['exec','--ignore-user-config','--ignore-rules','--sa
     ['-c','sandbox_workspace_write.network_access=true']:[]),
   '--web-search','disabled','--no-read-memories','--no-subagents','--reasoning-summary','none','--json','--color','never',
   ...['shell_tool','shell_snapshot','apps','plugins','hooks','memories','multi_agent','multi_agent_v2'].flatMap(k=>[k==='shell_tool'&&direct?'--enable':'--disable',k])];
-const argsFor=(x,direct=false)=>x.channel==='agy'?Agy.argsFor(x.model,direct):x.channel==='codex'?[...codexOptions(direct),'--model',x.model,'-']:
-  ['run','--standalone','--archived','--format','json','--model',x.model,'--title',direct?'Jiepai project task':'Jiepai isolated task'];
+function argsFor(x,direct=false,check){
+  const model=Reasoning.effectiveModel(x,check);
+  if(x.channel==='agy')return Agy.argsFor(model,direct,x.effort);
+  if(x.channel==='codex'){
+    const options=x.effort===undefined||x.effort==='default'?[]:check.effortFlag===true?
+      ['--effort',x.effort]:['-c','model_reasoning_effort='+JSON.stringify(x.effort)];
+    return [...codexOptions(direct),'--model',model,...options,'-'];
+  }
+  return ['run','--standalone','--archived','--format','json','--model',model,'--title',direct?'Jiepai project task':'Jiepai isolated task'];
+}
 function prompt(input,snapshot,write){
   const rule=write.length?
     'Prepare an exact source patch. edits must contain one or more replacements. before must quote a unique exact nonempty substring from the original file. after must be the corrected replacement. Only change these names: '+JSON.stringify(write):
@@ -347,9 +357,9 @@ function program(resource){
     return path;
   }catch(e){throw failure(e.code==='CHANGE'||e.reason==='CHANGE'?'CHANGE':'NO_CLI');}
 }
-async function capture(spec,args,signal,stdoutOnly=false,diagnose){
+async function capture(spec,args,signal,stdoutOnly=false,diagnose,timeoutMs=24000){
   const chunks=[];
-  const p=launch({...spec,args,signal,timeoutMs:24000,limit:12*1024*1024,onLine:l=>chunks.push(l)});
+  const p=launch({...spec,args,signal,timeoutMs,limit:12*1024*1024,onLine:l=>chunks.push(l)});
   const exit=await p.done,output=chunks.join('\n');
   if(!exit.confirmed)throw failure('UNCONFIRMED');
   if(exit.stopReason||exit.error)throw Object.assign(failure(exit.stopReason||exit.error),
@@ -383,7 +393,7 @@ function cli({fixture=null}={}){
   const mapped=(r,args)=>fake?fixture(r,args):args;
   async function probe(resource,dir,signal){
     const x=spec(resource,dir),codex=resource.channel==='codex',agy=resource.channel==='agy';
-    let catalog,catalogWarning;
+    let catalog,catalogWarning,reasoning;
     const ask=(args,stdoutOnly=false,diagnose)=>Network.probe(signal,()=>capture(x,mapped(resource,args),signal,stdoutOnly,diagnose));
     const out=await ask(['--version']);
     const version=(agy?/^(\d+\.\d+\.\d+)\s*$/m:codex?/codex-cli\s+(\d+\.\d+\.\d+)/i:/opencode\s+v?(\d+\.\d+\.\d+)/i).exec(out)?.[1];
@@ -397,6 +407,7 @@ function cli({fixture=null}={}){
       if(!Roles.agyRole(resource)||resource.mode!=='read'||resource.endpoint)throw failure('TERMS');
       catalog=Agy.models(await ask(['models'],true,Agy.catalogIssue));
       if(!catalog.length||catalog.length>8192||Buffer.byteLength(JSON.stringify(catalog))>512*1024)throw failure('NO_MODEL');
+      reasoning=Reasoning.agy(catalog,help);
     }else if(codex){
       const login=await ask(['login','status']);
       if(!/Logged in using ChatGPT/i.test(login))throw failure('LOGIN');
@@ -408,6 +419,7 @@ function cli({fixture=null}={}){
         catalog=[...new Set(entries.filter(m=>!m?.visibility||m.visibility==='list').map(m=>m?.slug).filter(Roles.codexId))];
         if(!catalog.length||catalog.length>8192)throw failure('NO_MODEL');
       }else if(!entries.some(m=>m?.slug===resource.model))throw failure('NO_MODEL');
+      reasoning=Reasoning.codex(entries,catalog||[resource.model],help);
     }else if(resource.terms==='local'&&!fake){
       if(!await Network.probe(signal,()=>installed(resource,signal)))throw failure('NO_MODEL');
     }else{
@@ -426,10 +438,25 @@ function cli({fixture=null}={}){
         }
         if(!catalog.length)throw failure('NO_MODEL');
       }else if(!list.split(/\s+/).includes(resource.model))throw failure('NO_MODEL');
+      if(/#variant\b/i.test(help)){
+        let rows=[];
+        try{
+          // This optional local metadata lookup must not exhaust the main catalog
+          // deadline or cause a second round of retries against the provider.
+          const args=mapped(resource,['api','--standalone','model.list']);
+          const data=JSON.parse(await capture(x,args,signal,true,undefined,4500))?.data;
+          if(Array.isArray(data))rows=data;
+        }catch(e){
+          // Optional metadata. Directory and default model remain usable on older builds.
+          if(signal?.aborted||['UNCONFIRMED','CANCELLED'].includes(e.reason))throw e;
+        }
+        reasoning=Reasoning.opencode(catalog||[resource.model],help,rows);
+      }
     }
     const st=fs.statSync(x.exe);
     return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])),auth:agy?'Antigravity':codex?'ChatGPT':resource.terms==='local'?'本机服务':catalog?'OpenCode · 按角色选择':'免费资源',
       ...(catalog?{catalog}:{fixedModel:resource.model}),...(catalog&&x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&!x.freeOnly&&x.env.OPENCODE_CONFIG_CONTENT?{localOnly:true}:{}),
+      ...(reasoning&&Object.keys(reasoning).length?{reasoning}:{}),...(codex&&/--effort\b/.test(help)?{effortFlag:true}:{}),
       ...catalogWarning?{catalogWarning}:{},verified:false,fixture:fake};
   }
   function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText,workDir}){
@@ -454,11 +481,12 @@ function cli({fixture=null}={}){
     }else if(Roles.dynamic(resource)||Roles.codexRole(resource)||resource.roleSelected&&
        (resource.channel==='codex'?(!Roles.codexId(resource.model)||!version.catalog?.includes(resource.model)):
         !Roles.listed(version.catalog,Roles.identifier(resource.model))))throw failure('NO_MODEL');
+    const actual=Reasoning.effectiveModel(resource,version);
     const x=spec(resource,dir,direct);
     const st=fs.statSync(x.exe);
     if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])))throw failure('CHANGE');
-    const reader=observer(resource.channel,emit,resource.model,onText,direct);
-    const proc={exe:x.exe,args:mapped(resource,argsFor(resource,direct)),cwd:direct?workDir:dir,env:x.env};
+    const reader=observer(resource.channel,emit,actual,onText,direct);
+    const proc={exe:x.exe,args:mapped(resource,argsFor(resource,direct,version)),cwd:direct?workDir:dir,env:x.env};
     const options=direct&&!fake?require('./direct-sandbox.cjs').wrap({...proc,dir}):proc;
     const handle=launch({...options,stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,
       timeoutReason:direct?'PERMIT_EXPIRED':'TIMEOUT',onLine:reader.observe});

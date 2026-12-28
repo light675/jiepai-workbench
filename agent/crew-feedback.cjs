@@ -35,6 +35,7 @@ function readiness(req,key,{gt,flags,allowed,memberMode,mode,remote}){
   const projectMode=mode(key),{team,ids}=T.roster(db,key);
   const library=team.enabled&&gt.library?.(req);
   const isStudio=team.enabled&&T.studio(db,key);
+  const efforts=require('./crew-effort.cjs').list(req,key,gt,team,library);
   const ready=library&&isStudio&&gt===require('./global-team.cjs')?gt.readyMembers(req,key,library,team):null;
   const byId=new Map(team.config?.members.map(m=>[m.id,m])||[]);
   function check(id){
@@ -58,6 +59,9 @@ function readiness(req,key,{gt,flags,allowed,memberMode,mode,remote}){
         return issue('MODEL_UNAVAILABLE',tool.reason+' 请刷新 AI 工具目录，或为该角色重新选模。');
       return issue('MODEL_UNAVAILABLE','当前账号不能使用该模型，请刷新 AI 工具目录，重新选模并应用团队。');
     }
+    const effort=efforts[id];
+    if(effort&&effort.value!=='default'&&!effort.levels.includes(effort.value))
+      return issue('EFFORT','推理档位已不可用，请重新选择或恢复「跟随模型」。');
     if(projectMode==='paused'||status==='paused')return issue('PAUSED','对话已暂停。发送后会排队，恢复后才会回复。');
     if(remote){
       if(store.remoteJobs?.enabled?.()===false)return issue('DISABLED','工作端当前停止派发，消息只会保存。');
@@ -77,6 +81,6 @@ function readiness(req,key,{gt,flags,allowed,memberMode,mode,remote}){
     }
     return {ready:true,code:'READY',message:''};
   }
-  return Object.fromEntries(ids.map(id=>[id,check(id)]));
+  return {efforts,readiness:Object.fromEntries(ids.map(id=>[id,check(id)]))};
 }
 module.exports={readiness,summaryPrefix};

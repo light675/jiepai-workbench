@@ -113,8 +113,9 @@ function resolve(resource,selected){
 }
 function confirm(resource,report){
   if(!resource.roleSelected||!report)return;
-  const target=base(resource.model),short=target.slice(target.indexOf('/')+1);
-  if(report!==resource.model&&report!==target&&report!==short&&report!==resource.model.slice(resource.model.indexOf('/')+1))
+  const selected=require('./reasoning.cjs').target(resource);
+  const target=base(selected),short=target.slice(target.indexOf('/')+1);
+  if(report!==selected&&report!==target&&report!==short&&report!==selected.slice(selected.indexOf('/')+1))
     throw Object.assign(Error('工作端回报的模型与角色选择不一致。'),{reason:'MODEL_MISMATCH'});
 }
 module.exports={marker,dynamic,codexRole,codexId,agyRole,agyId,subscription,subscriptionId,catalogRole,identifier,free,listed,parse,declaration,select,ordered,resolve,confirm};

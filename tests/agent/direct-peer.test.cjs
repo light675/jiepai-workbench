@@ -14,6 +14,8 @@ test('工程调用 · 不降级到旧端的文本协议，不能省去项目标�
   const sent=[],hub=Peer.hub({assertCurrent:x=>assert.equal(x,s),send:(s,type,m)=>!!sent.push({type,...m})});
   const packet={policy:'p',expires:Date.now()+15000},args={s,packet,scope},id=randomUUID();
   const run=(work,choice=args)=>hub.run(choice,id,'请求',new AbortController().signal,{work});
+  assert.deepEqual(await run(undefined,{...args,packet:{...packet,effort:'high'}}),{error:'EFFORT'});
+  assert.equal(sent.length,0);
   assert.deepEqual(await run(work),{error:'WORKSPACE'});
   s.crewWork=true;
   for(const invalid of [null,{...work,scope:''},{...work,parts:['..']},
@@ -53,7 +55,8 @@ test('回环工作端 · 角色模型、工程目录、流式输出、拒绝重�
   // Only the CLI boundary is substituted. Exercise real TLS, pairing, role
   // selection, project validation and child processes without a model account.
   t.mock.method(CLI,'cli',()=>({
-    async probe(r){return {version:'1.2.3',...(r.id==='legacy'?{fixedModel:r.model}:{catalog:['c-first','c-second']})};},
+    async probe(r){return {version:'1.2.3',...(r.id==='legacy'?{fixedModel:r.model}:{catalog:['c-first','c-second'],
+      reasoning:{'c-second':{levels:['low','high'],defaultLevel:'low'}}})};},
     start({resource,version,signal,dir,workDir,input,onText,timeoutMs,emit}){
       calls.push({resource,version,dir,workDir,timeoutMs});
       if(input==='wait')return {done:new Promise(resolve=>{
@@ -89,6 +92,8 @@ test('回环工作端 · 角色模型、工程目录、流式输出、拒绝重�
   const members=require('../../agent/teams.cjs').state(store.db,key).config.members;
   const choose=i=>Peer.remoteChoice({store,actor},key,members.find(x=>x.kind===roles[i].kind).id,GT);
   const choice=choose(0);
+  assert.equal(choice.s.crewEffort,true);
+  assert.deepEqual(choice.source.reasoning['c-second'].levels,['low','high']);
   assert.equal(choice.s.crewWork,true);
   assert.equal(choice.s.crewWatch,true);
   const st=fs.statSync(cwd,{bigint:true}),work={base:'Demo',parts:['src'],identity:st.dev+'/'+st.ino,scope:'c'.repeat(64)};
@@ -125,6 +130,17 @@ test('回环工作端 · 角色模型、工程目录、流式输出、拒绝重�
   const last=calls.at(-1);
   assert.equal(last.resource.fixedRoleSelected,true);
   assert.equal(last.resource.roleSelected,undefined);
+  const effort=require('../../agent/crew-effort.cjs');
+  const r={store,actor,body:{member:choice.member.id,model:'c-second',channel:'codex',expected:'default',value:'high'}};
+  store.write(()=>effort.change(r,key,GT));
+  const snap=effort.snapshot(store.db,key,choice.member.id,null,choice);
+  assert.equal(snap.value,'high');
+  assert.deepEqual(await hub.run(effort.bind(choice,snap),randomUUID(),'go',new AbortController().signal,{work}),{output:{summary:'完成'}});
+  assert.equal(calls.at(-1).resource.effort,'high');
+  assert.equal(choice.packet.effort,undefined);
+  const n=calls.length;
+  assert.deepEqual(await hub.run(effort.bind(choice,{value:'max'}),randomUUID(),'go',new AbortController().signal),{error:'EFFORT'});
+  assert.equal(calls.length,n);
   assert.equal(last.version.fixedModel,last.resource.model);
   assert.equal(last.workDir,fs.realpathSync.native(cwd));
 });

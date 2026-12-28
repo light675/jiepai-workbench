@@ -175,9 +175,9 @@ const AgentViews=(()=>{
       (r&&!m.sample&&window.Crew&&m.scope?window.Crew.controls(m,r.id):'')+
       (work||(status&&lead?'<small class="studio-mode">'+esc(status)+'</small>':''))+'</div>'+
       '<textarea name="text" maxlength="4000" aria-label="消息内容" rows="2" '+(m.loadingTeam?'disabled placeholder="正在读取团队…"':'placeholder="'+esc(hint)+'"')+'>'+esc(draft)+'</textarea>'+
-      '<div class="ag-line"><label '+(lead?'hidden':'')+'><input name="impact" type="checkbox" '+(m.impact&&!lead?'checked':'')+'> 抄送总设计师</label>'+
+      '<div class="ag-line">'+(window.Crew?.effort?.(m)||'')+'<label '+(lead?'hidden':'')+'><input name="impact" type="checkbox" '+(m.impact&&!lead?'checked':'')+'> 抄送总设计师</label>'+
         '<div>'+(!m.sample && t && t.status==='todo' && !isLive(m.latest.get(t.id))?act('preview','委派预览','agent','ag-quiet',idAttr(t.id)):'')+
-        '<button type="submit" class="ag-btn ag-primary" title="Ctrl + Enter" '+(m.loadingTeam||!draft.trim()?'disabled':'')+'>发送'+icon('send')+'</button></div></div></form>')+
+        '<button type="submit" class="ag-btn ag-primary" title="Ctrl + Enter" '+(m.loadingTeam||window.Crew?.savingEffort?.(m)||!draft.trim()?'disabled':'')+'>发送'+icon('send')+'</button></div></div></form>')+
       '<small class="ag-footnote"><span data-connection="'+(m.live?'live':'poll')+'">'+(m.live?'实时连接':m.scope?'定期刷新':'本机会话')+'</span> · '+esc(note)+'</small></div></div>';
   }
   function phasePick(m){
@@ -196,11 +196,13 @@ const AgentViews=(()=>{
   }
   function personInfo(m,r){
     if(!r)return '';
+    const preference=window.Crew?.effort?.(m,r);
     return '<section class="ag-side"><header class="ag-subhead ag-line">'+title('成员资料')+mini('hide-detail','收起详情','close')+'</header>'+
       '<div class="ag-scroll ag-details"><div class="ag-person">'+avatar(r)+'<div><strong>'+esc(r.name)+'</strong><small>'+esc(StudioUI.role(r))+'</small></div></div>'+
       '<p>'+esc(r.description)+'</p><dl><dt>汇报</dt><dd>'+esc(member(m,r.parent)?.name||'用户')+'</dd>'+
-      '<dt>模型</dt><dd>'+esc(r.effective?.models?.map(x=>x.name).join('、')||'未绑定模型')+'</dd>'+
+      (preference?'':'<dt>模型</dt><dd>'+esc(r.effective?.models?.map(x=>x.name).join('、')||'未绑定模型')+'</dd>')+
       '<dt>工作端</dt><dd>'+esc(r.effective?.nodes?.map(x=>x.name).join('、')||(m.sample?'独立样例':'尚未分配'))+'</dd></dl>'+
+      (preference?'<h3>本项目的模型与强度</h3>'+preference:'')+
       (m.sample?'':act('team','角色与工具','agent','',idAttr(r.id))+(window.Crew&&m.scope?window.Crew.controls(m,r.id):''))+
       StudioUI.history(m,r.id)+
       act('talk','发起私聊','chat','ag-primary',idAttr(r.id))+'<h3>关联任务</h3>'+

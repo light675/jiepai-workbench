@@ -13,6 +13,7 @@ const Intake=require('./intake.cjs');
 const Work=require('./direct-work.cjs');
 const Feedback=require('./crew-feedback.cjs');
 const Watch=require('./crew-watch.cjs');
+const Effort=require('./crew-effort.cjs');
 const {safeText}=require('./workbox.cjs');
 const terminal=new Set(['failed','interrupted','stopped','done']);
 const chooseScope=fields=>Object.fromEntries(names.map(k=>[k,fields[k]]));
@@ -136,7 +137,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       const p=projectFor(key);
       ensure(p.owner===actor.owner&&p.source===actor.source&&p.identity===stable(scope));
       if(mode(key)==='stopped')return {id,seq,scheduled:0,notice:'项目已终止。请先恢复，再下达新指令。'};
-      const checks=readiness(req,key);
+      const checks=readiness(req,key).readiness;
       const candidates=targets.filter(member=>team.enabled&&allowed(req,key,member)&&
         (checks[member]?.ready||['PAUSED','OFFLINE'].includes(checks[member]?.code)));
       const blocked=targets.filter(id=>!candidates.includes(id));
@@ -181,12 +182,21 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     const direct=db.prepare("SELECT substr(id,10,36) job FROM crew_receipts WHERE scope=? AND id GLOB 'work/job/*'").all(key);
     const stamps=new Set(direct.map(x=>x.job));
     for(const job of jobs)if(stamps.has(job.id))job.direct=true;
-    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs,readiness:readiness(req,key),work:Work.view(req,key),...Intake.snapshot(store,key)};
+    Effort.history(db,key,jobs);
+    return {mode:mode(key),members,directive:p?.directive||'discuss',jobs,...readiness(req,key),work:Work.view(req,key),...Intake.snapshot(store,key)};
   }
   function route(req,part){
     req={...req,local:req.local||local};
     owner(req.actor);const {key}=project(req);
     if(req.method==='GET'&&part==='/crew')return list(key,req);
+    if(req.method==='POST'&&part==='/crew/effort'){
+      object(req.body,[...names,'member','model','channel','value','expected']);
+      write(()=>{
+        Effort.change(req,key,gt());
+        touch(key,req.body.member,'effort');
+      });
+      return list(key,req);
+    }
     if(req.method==='POST'&&store.version>=12&&part==='/crew/work'){
       if(req.body.enabled)ensure(!flags.simulate&&(!!peer||flags.real),'当前工作区未启用真实执行。');
       return Work.change(req,key).then(()=>list(key,req));
@@ -524,7 +534,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
     let result;
     if(peer){
       const r=Peer.remoteChoice(req,key,lead,team);
-      result=await peer.run(r,randomUUID(),input,signal);
+      result=await peer.run(Effort.bind(r,Effort.snapshot(db,key,lead,null,r)),randomUUID(),input,signal);
       valid();
       const current=Peer.remoteChoice(req,key,lead,team);
       ensure(current.s===r.s&&current.model===r.model&&r.packet.adapter===current.packet.adapter&&r.packet.policy===current.packet.policy);
@@ -532,13 +542,14 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       const auth=await team.chatAuth(req,key,lead);
       valid();
       ensure(auth.textOnly&&auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth));
-      const deadline=Math.min(now()+auth.resource.timeoutSec*1000,auth.cfg.expiresAt);
-      result=await Peer.freeAttempt({resource:auth.resource,signal,deadline,current:()=>{valid();return team.recheckChat(req,key,auth);}},async()=>{
+      const {resource}=Effort.snapshot(db,key,lead,auth);
+      const deadline=Math.min(now()+resource.timeoutSec*1000,auth.cfg.expiresAt);
+      result=await Peer.freeAttempt({resource,signal,deadline,current:()=>{valid();return team.recheckChat(req,key,auth);}},async()=>{
         valid();
         ensure(auth.cfg.expiresAt>now()&&team.recheckChat(req,key,auth));
         const dir=fs.mkdtempSync(path.join(store.folder,'crew-'));
         try{
-          return await local.driver.start({resource:auth.resource,version:auth.check,dir,input,signal,
+          return await local.driver.start({resource,version:auth.check,dir,input,signal,
             timeoutMs:Math.max(1,deadline-now()),emit:()=>{},onPid:()=>{}}).done;
         }finally{
           try{if(!fs.lstatSync(dir).isSymbolicLink())fs.rmSync(dir,{recursive:true,force:true,maxRetries:2});}catch{}
@@ -546,7 +557,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
       });
       valid();
       ensure(team.recheckChat(req,key,auth));
-      if(!result.error)require('./role-models.cjs').confirm({...auth.resource,roleSelected:true},result.observedModel);
+      if(!result.error)require('./role-models.cjs').confirm({...resource,roleSelected:true},result.observedModel);
     }
     if(result.error)throw Object.assign(Error(),{waiting:result.error==='BUSY'});
     safeText(JSON.stringify(result.output));
@@ -583,8 +594,12 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         ensure(remote?!!workspace.work:!workspace.work,'当前角色与工程不在同一工作端。');
       }
       check(j,h);
-      write(()=>db.prepare('UPDATE crew_jobs SET model=?,node=? WHERE id=?')
-        .run(remote?.model||auth.resource.model,remote?.node.id||auth.node.id,j.id));
+      const effort=Effort.snapshot(db,key,j.member,auth,remote);
+      write(()=>{
+        db.prepare('UPDATE crew_jobs SET model=?,node=? WHERE id=?').run(effort.model,remote?.node.id||auth.node.id,j.id);
+        Effort.record(db,key,j.id,effort);
+        touch(key,j.id,'running');
+      });
       const sources=[],candidate=workspace?null:Checks.version(store,panel(),j,member.kind);
       const canTest=()=>member.kind==='tester'&&member.grants.includes('test')&&permits(j,'test')&&['step','continuous'].includes(j.directive);
       if(candidate&&canTest()){
@@ -634,10 +649,11 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         if(remote){
           // Each user-requested resume is a new packet. The logical job keeps its
           // own id so the worker can reject replays without rejecting a resume.
-          const call=peer.run(again||correction?Peer.remoteChoice(req,key,j.member,team):remote,randomUUID(),input,signal,{onText,...work?{work:work.work,onActivity}:{}});
+          const choice=again||correction?Peer.remoteChoice(req,key,j.member,team):remote;
+          const call=peer.run(Effort.bind(choice,effort),randomUUID(),input,signal,{onText,...work?{work:work.work,onActivity}:{}});
           h.sent=true;result=await call;
         }else{
-          const resource=work&&!auth.resource.roleSelected?{...auth.resource,fixedRoleSelected:true}:auth.resource;
+          const resource=work&&!effort.resource.roleSelected?{...effort.resource,fixedRoleSelected:true}:effort.resource;
           const deadline=work?auth.cfg.expiresAt:Math.min(now()+resource.timeoutSec*1000,auth.cfg.expiresAt);
           result=await Peer.freeAttempt({resource,workDir:work?.dir,deadline,signal,current:()=>{check(j,h);return true;},
             reconnect:()=>progress(j,h,'网络连接不稳定，正在重连原模型。')},async()=>{
@@ -666,7 +682,7 @@ function create({store,local,calls,flags,stream,globalTeam,studio,search=Brain.r
         }
         check(j,h);
         h.phase='核对角色输出';
-        if(auth)require('./role-models.cjs').confirm({...auth.resource,roleSelected:true},result.observedModel);
+        if(auth)require('./role-models.cjs').confirm({...effort.resource,roleSelected:true},result.observedModel);
         ensure(result.output&&typeof result.output.summary==='string','上游模型缺少会话摘要。');
         safeText(JSON.stringify(result.output));
         return result.output;

@@ -28,6 +28,20 @@
 .ag-app .studio-control .ag-danger:disabled{color:var(--muted)}
 .ag-compose label[hidden]{display:none}
 .ag-compose .ag-line>div{margin-left:auto}
+.crew-effort{display:flex;align-items:center;gap:4px 9px;flex:1 1 255px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.crew-effort [data-effort-model]{min-width:65px;max-width:100%;overflow-wrap:anywhere;color:var(--text);font-weight:500}
+.crew-effort label{display:inline-flex;align-items:center;gap:4px;color:var(--muted)}
+.crew-effort select{width:auto;max-width:100%;font:inherit;cursor:pointer;min-height:29px;padding:3px 6px;background:var(--side);color:var(--text);border:1px solid var(--rule)}
+.crew-effort select:not(:disabled):hover{border-color:var(--accent);color:var(--accent)}
+.crew-effort select:disabled{cursor:default;color:var(--muted)}
+.crew-effort select[data-ag-change=effort-member]{max-width:min(134px,100%)}
+.crew-effort [data-effort-status]{display:block;color:var(--accent);line-height:1.5}
+.crew-effort [data-effort-status]:empty{display:none}
+.crew-effort [data-effort-status][data-error=true]{color:var(--rose)}
+.ag-details .crew-effort{flex:none;gap:6px}
+.ag-details .crew-effort [data-effort-model],.ag-details .crew-effort small{flex:1 1 100%}
+.ag-details .crew-effort [data-effort-status][data-error=false]{color:var(--muted)}
+.crew-job [data-effort-record],.studio-event [data-effort-record]{overflow-wrap:anywhere}
 .ag-compose .studio-tools{flex-wrap:wrap;gap:6px}
 .studio-tools .studio-mode{margin-left:auto;color:var(--accent)}
 .studio-tools .crew-work{margin-left:auto;display:flex;align-items:center;gap:9px;color:var(--muted)}

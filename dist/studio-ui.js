@@ -74,12 +74,29 @@ const StudioUI=(()=>{
       '<strong>'+esc(person.name)+'</strong><small>'+esc(role(person))+'</small>'+
       (live||tone==='error'?'<span class="studio-dot" data-tone="'+tone+'" aria-label="'+esc(label)+'"></span>':'')+'</button>';
   }
+  function effortLabel(value,defaultLevel){
+    const names={minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'超高',ultra:'极高',max:'最高',persistent:'持续',none:'无',off:'关闭',auto:'自动',adaptive:'自适应'};
+    const name=id=>Object.hasOwn(names,id)?names[id]:id;
+    return value==='default'?'跟随模型'+(defaultLevel&&defaultLevel!=='default'?'（'+name(defaultLevel)+'）':''):name(value);
+  }
+  // Job rows are immutable snapshots. A current preference cannot describe
+  // an older invocation, even if both happen to share the same model name.
+  function recorded(j){
+    const model=typeof j?.model==='string'&&j.model;
+    const level=typeof j?.effort==='string'&&j.effort;
+    if(j?.source==='task'&&!model&&!level)return '';
+    return (model||'模型未记录')+' · '+(level?'推理 '+effortLabel(level,j.defaultLevel):'强度未记录');
+  }
+  function modelRecord(j){
+    const text=recorded(j);
+    return text?' · <span data-effort-record>'+esc(text)+'</span>':'';
+  }
   function where(p,j){
     const f=p.effective;
     const model=f?.models?.find(x=>x.status==='configured')||f?.models?.[0];
     const node=f?.nodes?.find(x=>x.id===model?.node);
     const nodeName=f?.nodes?.find(x=>x.id===j?.node)?.name||j?.node||node?.name||'';
-    const modelName=j?.model||model?.name||'';
+    const modelName=j?.source==='crew'?recorded(j):j?.model||model?.name||'';
     return [nodeName,modelName].filter(x=>typeof x==='string'&&x.length).join(' · ');
   }
   function summary(m,j){
@@ -101,7 +118,7 @@ const StudioUI=(()=>{
       const status=(historical(j)?'历史 · ':'')+label;
       const canOpenTask=j.taskId&&m.tasks.has(j.taskId);
       const action=canOpenTask?'task':j.channel?'talk':'';
-      const body='<small>'+esc([at,member?'':name,status].filter(Boolean).join(' · '))+'</small><span>'+esc(text)+'</span>';
+      const body='<small>'+esc([at,member?'':name,status].filter(Boolean).join(' · '))+modelRecord(j)+'</small><span>'+esc(text)+'</span>';
       return action?'<button type="button" class="studio-event" data-ag="'+action+'" '+attr(canOpenTask?j.taskId:j.channel)+'>'+body+'</button>':
         '<div class="studio-event">'+body+'</div>';
     }).join('');
@@ -220,5 +237,5 @@ const StudioUI=(()=>{
     for(const card of tree.querySelectorAll('[data-member]'))observer.observe(card);
     draw(tree);
   }
-  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor});
+  return Object.freeze({team,compact,controls,role,monitor,mount,unmount,formatRow,historical,history,review,labelFor,effortLabel,modelRecord});
 })();

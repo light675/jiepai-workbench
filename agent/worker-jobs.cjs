@@ -138,16 +138,22 @@ function createWorker({cfg,keys,tools,check=()=>true,terminalDriver=null}){
   function message(msg){
     if(crew.message(msg))return true;
     if(msg.type==='probe-adapter'){
-      object(msg,['type','session','epoch','id','adapter','policy','detail']);
+      object(msg,['type','session','epoch','id','adapter','policy','detail','reasoning']);
       const source=client,ref={id:uuid(msg.id),adapter:W.identifier(msg.adapter)};
       const cap=tools.capabilities(),adapter=cap.adapters.find(a=>a.id===msg.adapter&&a.quota);
       ensure(msg.detail===undefined||(msg.detail===true&&require('./role-models.cjs').dynamic(adapter)));
+      ensure(msg.reasoning===undefined||msg.reasoning===true);
       const reply=(result,warning)=>{
         if(ending||source!==client)return;
         const ok=['connected','tested'].includes(result?.status);
         if(msg.detail){
           if(ok)ref.catalogDigest=W.catalogDigest(result);
           if(warning)ref.catalogWarning=warning;
+        }
+        if(ok&&msg.reasoning){
+          const entries=require('./reasoning.cjs').verified(tools.reasoning?.(msg.adapter),result.catalog||[result.model],result.type);
+          if(Buffer.byteLength(JSON.stringify(entries))<=1024*1024)ref.reasoning=entries;
+          ref.reasoningDigest=W.catalogDigest(result);
         }
         client.pulse();client.send('adapter-result',{...ref,ok});
       };

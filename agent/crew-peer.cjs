@@ -73,7 +73,11 @@ async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onT
   const tool=tools.find(x=>x.id===packet.adapter);
   const check=details.get(packet.adapter);
   ensure(tool&&check);
-  const selected=boundSelection(packet,tool,check);
+  let selected=boundSelection(packet,tool,check);
+  if(packet.effort!==undefined){
+    const effort=require('./reasoning.cjs').validate(selected,packet.effort,check);
+    selected={...selected,effort};
+  }
   // Resolve after any cold probe and immediately before spawning. The temporary
   // credentials/config directory is never the project and is the only cleanup target.
   const workDir=packet.work===undefined?undefined:workDirectory(packet.work);
@@ -114,7 +118,8 @@ function worker({cfg,tools,can,meters,busy,connection}){
       object(m,wire);running.get(id)?.abort();return true;
     }
     const reply=out=>{if(peer&&peer===connection())peer.send('crew-result',{id,...out});};
-    object(m,[...wire,'policy','input','model','terms','cents','adapter','expires','stream','work','watch']);
+    object(m,[...wire,'policy','input','model','terms','cents','adapter','expires','stream','work','watch','effort']);
+    if(m.effort!==undefined&&(typeof m.effort!=='string'||!/^[a-z0-9_-]{1,32}$/.test(m.effort))){reply({error:'EFFORT'});return true;}
     if(m.stream!==undefined)ensure(typeof m.stream==='string'&&/^[a-f0-9]{64}$/.test(m.stream));
     if(m.watch!==undefined)ensure(m.work&&typeof m.watch==='string'&&/^[a-f0-9]{64}$/.test(m.watch));
     const now=Date.now();
@@ -257,7 +262,7 @@ function remoteChoice(req,key,memberId,gt){
   }else ensure(adapter.model===model.name,'工作端的固定模型已改变。');
   const expires=Math.min(s.info.expires,Date.now()+adapter.timeout*1000);
   ensure(expires>Date.now(),'工作端许可已过期。');
-  return {s,scope:key,node,model:selected.model,team,member,packet:{policy:s.info.policy,adapter:adapter.id,model:selected.model,
+  return {s,scope:key,node,model:selected.model,channel:adapter.type,source:pick.source,team,member,packet:{policy:s.info.policy,adapter:adapter.id,model:selected.model,
     terms:selected.terms,cents:selected.cents??null,expires}};
 }
 function hub(network){
@@ -307,6 +312,7 @@ function hub(network){
     network.assertCurrent(s);
     // Never downgrade a real engineering call into a text reply. Old workers can
     // still receive discussion calls without any new fields on their wire.
+    if(packet.effort!==undefined&&!s.crewEffort)return Promise.resolve({error:'EFFORT'});
     if(Object.hasOwn(packet,'work')||Object.hasOwn(packet,'watch'))return Promise.resolve({error:'WORKSPACE'});
     if(work!==undefined){
       try{

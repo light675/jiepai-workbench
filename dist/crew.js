@@ -58,7 +58,7 @@ window.Crew=(()=>{
     let view=slots.get(m);
     if(!view||view.scope!==scope){
       if(view)views.delete(view.id);
-      view={id:++last,m,scope,pending:new Set(),generation:0};
+      view={id:++last,m,scope,pending:new Set(),generation:0,effortMembers:new Map()};
       slots.set(m,view);views.set(view.id,view);
       if(views.size>5)views.delete(views.keys().next().value);
     }
@@ -71,6 +71,88 @@ window.Crew=(()=>{
   async function pull(m,draw){
     const apply=receiver(m,draw);
     apply(await AgentClient.request('/crew?'+identity(m)));
+  }
+  function targets(m,profile){
+    if(profile)return {person:profile};
+    const direct=m.roster.find(r=>r.id===m.channel);
+    if(direct)return {person:direct};
+    const room=AgentDiscussion.audience(m,m.channel);
+    const people=m.roster.filter(r=>room.includes(r.id));
+    const choices=people.filter(r=>m.crew?.efforts?.[r.id]?.model);
+    const members=choices.length?choices:people;
+    const selected=slots.get(m)?.effortMembers.get(m.channel);
+    const mentions=m.linked?.[m.channel]?.mentions||[];
+    const person=members.find(r=>r.id===selected)||members.find(r=>mentions.includes(r.id))||
+      members.find(r=>r.id===m.lead)||members[0];
+    return {person,members};
+  }
+  const effortOption=(id,text,selected)=>'<option value="'+esc(id)+'"'+(selected===id?' selected':'')+'>'+esc(text)+'</option>';
+  function effort(m,profile){
+    if(m.sample||!m.scope||m.health?.capabilities?.simulate)return '';
+    const v=slots.get(m),{person,members}=targets(m,profile);
+    if(!person)return '';
+    const id=person.id,config=m.crew?.efforts?.[id],value=config?.value||'default';
+    const levels=Array.isArray(config?.levels)?config.levels:[];
+    const available=config?.available&&config?.model&&config?.channel&&(levels.length||value!=='default');
+    const obsolete=value!=='default'&&!levels.includes(value);
+    const model=config?.model||person.effective?.models?.find(x=>x.status==='configured')?.name||'';
+    const displayed=config?.effectiveModel||model;
+    const readonly=!v||m.loadingTeam||m.expired||m.issue||m.fromHosting||v.savingEffort;
+    const notice=v?.effortNotice;
+    const hint=config?.hint||(!model?'请先为成员配置模型':obsolete?'当前档位已失效，请重新选择':available?'仅对本项目的后续调用生效':'当前模型使用默认强度');
+    const status=notice?.member===id&&notice.model===model?notice:null;
+    const title=person.name+' · '+hint;
+    const values=['default',...new Set([...(available?levels:[]),value].filter(x=>x&&x!=='default'))];
+    return '<span class="crew-effort" data-crew-effort="'+(profile?'profile':'chat')+'" data-member="'+esc(id)+
+      '" data-view="'+(v?.id||'')+'" data-model="'+esc(model)+'" data-channel="'+esc(config?.channel||'')+
+      '" data-expected="'+esc(value)+'" aria-busy="'+!!v?.savingEffort+'">'+
+      (members?'<select data-ag-change="effort-member" aria-label="选择要调整推理强度的成员" title="仅切换设置对象，不会点名或发消息"'+
+        (readonly?' disabled':'')+'>'+members.map(p=>effortOption(p.id,p.name+' · '+StudioUI.role(p),id)).join('')+'</select>':'')+
+      '<span data-effort-model title="'+esc(displayed||hint)+'">'+esc(displayed||(m.loadingTeam?'正在读取模型…':'未配置模型'))+'</span>'+
+      '<label>推理<select data-ag-change="effort" aria-label="'+esc(person.name)+'的推理强度" title="'+esc(title)+'"'+
+        (readonly||!available?' disabled':'')+'>'+values.map(x=>effortOption(x,StudioUI.effortLabel(x,config?.defaultLevel),value)).join('')+'</select></label>'+
+      '<small data-effort-status role="status" aria-live="polite" data-error="'+!!status?.error+'">'+
+      esc(status?.text||(profile||obsolete?hint:!available&&config?.hint||''))+'</small></span>';
+  }
+  function changeEffort(m,target,perform,draw){
+    const root=target.closest('[data-crew-effort]'),v=slots.get(m);
+    if(!v||!root||v.id!==Number(root.dataset.view)||v.scope!==identity(m)||m.sample||m.expired||m.fromHosting)return;
+    const profile=root.dataset.crewEffort==='profile'?m.roster.find(r=>r.id===m.member):null;
+    const {person,members}=targets(m,profile);
+    const {member,model,channel,expected}=root.dataset,value=target.value;
+    const reset=()=>{target.value=target.dataset.agChange==='effort-member'?member:expected;draw();};
+    if(!person||person.id!==member||v.savingEffort||m.busy||m.issue||m.loadingTeam)return reset();
+    if(target.dataset.agChange==='effort-member'){
+      if(!members?.some(r=>r.id===value))return reset();
+      v.effortMembers.set(m.channel,value);
+      return draw();
+    }
+    const cfg=m.crew?.efforts?.[member];
+    if(!cfg?.available||!model||!channel||model!==cfg.model||channel!==cfg.channel||cfg.value!==expected||
+       value!=='default'&&(!Array.isArray(cfg.levels)||!cfg.levels.includes(value)))return reset();
+    if(value===expected)return;
+    return perform(async()=>{
+      const valid=()=>!m.expired&&slots.get(m)===v&&identity(m)===v.scope;
+      ++v.generation;
+      v.savingEffort=true;
+      v.effortNotice={member,model,text:'保存中…'};
+      draw();
+      try{
+        const next=await AgentClient.request('/crew/effort',{...m.scope,member,model,channel,value,expected});
+        if(!valid())return;
+        const saved=next?.efforts?.[member];
+        if(!saved||saved.model!==model||saved.channel!==channel||saved.value!==value)
+          throw Error('成员设置已变化，请刷新后核对。');
+        update(m,next);
+        const success=v.effortNotice={member,model,text:'已保存 · 下次调用生效'};
+        setTimeout(()=>{if(valid()&&v.effortNotice===success){v.effortNotice=null;v.draw();}},3000);
+      }catch(e){
+        if(valid())v.effortNotice={member,model,error:true,text:e.message||'未确认保存结果，请刷新后核对。'};
+      }finally{
+        ++v.generation;
+        v.savingEffort=false;
+      }
+    });
   }
   function warning(m){
     if(m.sample||m.loadingTeam||!m.scope||!m.crew)return '';
@@ -113,8 +195,8 @@ window.Crew=(()=>{
         const reason=j.reason&&j.reason!==label?' · '+j.reason:'';
         const past=StudioUI.historical(j);
         const caution=!past&&j.direct&&['failed','interrupted'].includes(j.state)?' · 未自动重试，请先核对工程改动。':'';
-        return '<div class="crew-job" data-job-state="'+esc(past?'history':j.state)+'"><span>'+esc(name+' · '+label+
-          (j.model?' · '+j.model:'')+reason+caution)+'</span>'+
+        return '<div class="crew-job" data-job-state="'+esc(past?'history':j.state)+'"><span>'+esc(name+' · '+label)+
+          StudioUI.modelRecord(j)+esc(reason+caution)+'</span>'+
           (j.state==='running'?'<p data-crew-preview="'+esc(j.id)+'"></p>':'')+'</div>';
       }).join('');
     };
@@ -309,5 +391,6 @@ window.Crew=(()=>{
       if(v.scope===identity(m)&&b.isConnected)v.draw();
     }
   });
-  return {send,pull,receiver,controls,workButton,workMessage,openWork,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
+  return {send,pull,receiver,effort,changeEffort,savingEffort:m=>!!slots.get(m)?.savingEffort,
+    controls,workButton,workMessage,openWork,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
 })();

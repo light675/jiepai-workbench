@@ -180,7 +180,9 @@ const AgentSpace=(()=>{
     m.previousHTML=html;
     const oldFocus=box.contains(document.activeElement)?document.activeElement:null;
     const selection=oldFocus?.matches('textarea')?[oldFocus.selectionStart,oldFocus.selectionEnd,oldFocus.selectionDirection]:null;
-    const selector=oldFocus?.matches('textarea')?(oldFocus.name?'textarea[name="'+CSS.escape(oldFocus.name)+'"]':'[data-ag-note]'):
+    const effort=oldFocus?.matches('select[data-ag-change]')&&oldFocus.closest('[data-crew-effort]');
+    const selector=effort?'[data-crew-effort="'+CSS.escape(effort.dataset.crewEffort)+'"] [data-ag-change="'+CSS.escape(oldFocus.dataset.agChange)+'"]':
+      oldFocus?.matches('textarea')?(oldFocus.name?'textarea[name="'+CSS.escape(oldFocus.name)+'"]':'[data-ag-note]'):
       oldFocus?.dataset.ag?'[data-ag="'+CSS.escape(oldFocus.dataset.ag)+'"]'+(oldFocus.dataset.id?'[data-id="'+CSS.escape(oldFocus.dataset.id)+'"]':''):'';
     const positions=new Map([...box.querySelectorAll('.ag-scroll')].map(n=>[n.className,[n.scrollLeft,n.scrollTop]]));
     const log=box.querySelector('.ag-log');
@@ -772,13 +774,24 @@ const AgentSpace=(()=>{
     if(!m||!e.target.closest('#ag-root'))return;
     if(e.target.matches('#ag-compose [name=text]')){
       m.drafts[m.channel]=e.target.value;
-      e.target.form.querySelector('[type=submit]').disabled=!e.target.value.trim();
+      e.target.form.querySelector('[type=submit]').disabled=!e.target.value.trim()||!!window.Crew?.savingEffort?.(m);
     }else if(e.target.matches('[data-ag-note]') && m.detail)m.notes[m.detail.id]=e.target.value;
     else return;
     remember(m);
   });
   document.addEventListener('change',e=>{
     const m=current;if(!m)return;
+    if(e.target.matches('select[data-ag-change="effort"],select[data-ag-change="effort-member"]')&&e.target.closest('#ag-root')){
+      if(pendingSync||m.expired||view!=='agent')return paint(m,true);
+      const root=e.target.closest('[data-crew-effort]');
+      const restore=root&&document.activeElement===e.target;
+      return window.Crew?.changeEffort(m,e.target,async work=>{
+        await perform(m,work);
+        if(restore&&current===m&&view==='agent'&&document.activeElement===document.body)
+          document.querySelector('#ag-root [data-crew-effort="'+CSS.escape(root.dataset.crewEffort)+'"][data-member="'+
+            CSS.escape(root.dataset.member)+'"] [data-ag-change="effort"]')?.focus({preventScroll:true});
+      },()=>paint(m));
+    }
     if(e.target.dataset.agChange==='phase'){
       m.phase=e.target.value;paint(m);
     }
@@ -802,7 +815,7 @@ const AgentSpace=(()=>{
       if(current.forcePanel)handle(current,'hide-detail');
       else if(window.innerWidth<1060 && current.people){handle(current,'members');document.querySelector('.ag-chat [data-ag=members]')?.focus();}
     }
-    if(e.key==='Enter' && (e.ctrlKey||e.metaKey) && e.target.closest('#ag-compose')){
+    if(e.key==='Enter' && (e.ctrlKey||e.metaKey) && e.target.closest('#ag-compose')&&!e.target.closest('[data-crew-effort]')){
       e.preventDefault();e.target.form.requestSubmit();
     }
   });

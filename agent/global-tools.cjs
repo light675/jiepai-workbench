@@ -68,7 +68,8 @@ function enrich(row,check){
   if(!catalog.length)throw Object.assign(Error(),{reason:'NO_MODEL',catalogWarning:check.catalogWarning});
   const version=String(check.version||'').slice(0,48);
   noCredentials([catalog,version]);
-  return {...confirmed(row),catalog,version,at:Date.now(),reason:warning(check.catalogWarning)};
+  const reasoning=require('./reasoning.cjs').verified(check.reasoning,catalog,row.channel);
+  return {...confirmed(row),catalog,version,reasoning,at:Date.now(),reason:warning(check.catalogWarning)};
 }
 function tools(req){
   const {store,actor,local}=req,result=[];

@@ -241,6 +241,7 @@ function createNetwork(store,settings){
           // Optional protocol extension, only used after device authentication.
           s.crewStream=req.headers['x-jiepai-crew-stream']==='1';
           s.crewWork=req.headers['x-jiepai-crew-work']==='1';
+          s.crewEffort=req.headers['x-jiepai-crew-effort']==='1';
           s.crewWatch=s.crewWork&&req.headers['x-jiepai-crew-watch']==='1';
           s.catalogResult=req.headers['x-jiepai-catalog-result']==='1';
           send(s,'connected',{id:s.id,revision:s.revision,interval:3500,lifetime});return;

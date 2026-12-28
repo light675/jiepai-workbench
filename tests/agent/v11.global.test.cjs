@@ -8,6 +8,52 @@ const Roles=require('../../agent/role-models.cjs'),{isolated}=require('../../qa/
 const Tools=require('../../agent/global-tools.cjs');
 const config=({roles,teams,chat,defaultTeam})=>({roles,teams,chat,defaultTeam});
 const roles=['director','architect','engineer','tester','auditor','secretary','researcher'];
+test('项目内推理档位 · 只补齐已确认目录、跨项目隔离、并发保存、恢复默认及失效档位',async t=>{
+  const f=isolated(t);
+  let levels=[];
+  const driver={...f.driver,probe:async(...args)=>({...await f.driver.probe(...args),
+    reasoning:{'codex-test':{levels,defaultLevel:'low'},'missing':{levels:['high']}}})};
+  const {call}=await service(t,{env:{...f.env,JIEPAI_SIMULATE:'0'},driver});
+  const first=await call('/global-team'),tool=first.scans.find(x=>x.channel==='codex').id;
+  const data=await call('/global-team/scan',{expectedRevision:0,confirmed:true,selected:[tool]});
+  data.chat=true;
+  for(const role of data.roles.slice(0,2))role.models=[{tool,name:'codex-test'}];
+  const saved=await call('/global-team',{config:config(data),expectedRevision:1});
+  const a=scope(),b=scope(),list=s=>call('/crew?'+new URLSearchParams(s));
+  const apply=(s,expectedTeam=0,expectedRevision=2)=>call('/global-team/apply',{...s,team:saved.defaultTeam,expectedTeam,expectedRevision});
+  const [one,two]=await Promise.all([apply(a),apply(b)]);
+  const member=one.members.find(m=>m.kind==='director').id,other=two.members.find(m=>m.kind==='director').id;
+  assert.equal((await list(a)).efforts[member].available,false);
+  const scan=expectedRevision=>call('/global-team/scan',{expectedRevision,levelsOnly:true,confirmed:true,selected:[tool]});
+  levels=['low','high','shell'];
+  const refreshed=await scan(2);
+  assert.deepEqual(config(refreshed),config(saved));
+  assert.deepEqual(refreshed.scans.map(s=>s.catalog),saved.scans.map(s=>s.catalog));
+  assert.deepEqual((await list(a)).efforts[member].levels,['low','high']);
+  const edit=(expected,value,status=200,patch={})=>call('/crew/effort',
+    {...a,member,model:'codex-test',channel:'codex',expected,value,...patch},status);
+  await edit('default','shell',400);
+  await edit('default','high',409,{model:'other'});
+  await edit('default','high',409,{channel:'agy'});
+  await edit('default','high',400,{member:other});
+  const active=await edit('default','high');
+  assert.equal(active.efforts[member].value,'high');
+  assert.equal(active.efforts[one.members.find(m=>m.kind==='architect').id].value,'default');
+  assert.equal((await list(b)).efforts[other].value,'default');
+  await edit('default','low',409);
+  await apply(a,1,3);
+  assert.equal((await list(a)).efforts[member].value,'high');
+  levels=[];
+  await scan(3);
+  const stale=(await list(a)).efforts[member];
+  assert.equal((await list(a)).readiness[member].code,'EFFORT');
+  assert.deepEqual(stale.levels,[]);assert.equal(stale.available,true);
+  assert.match(stale.hint,/原档位/);
+  const cleared=await edit('high','default');
+  assert.equal(cleared.efforts[member].available,false);
+  assert.equal(cleared.jobs.length,0);
+  assert.equal(f.calls.includes('exec'),false);
+});
 test('V11 全局角色 · 工作区设置和目录独立于项目与执行授权，支持无项目 HTTP 入口',async t=>{
   const f=isolated(t),{call}=await service(t,{env:f.env,driver:f.driver});
   const a=await call('/global-team'),b=await call('/global-team/list');

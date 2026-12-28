@@ -401,7 +401,23 @@ async function route(req,path){
   const data=library(req);
   sameRevision(data,body.expectedRevision);
   if(path==='/global-team/scan'){
-    object(body,['expectedRevision','selected','confirmed','includeUpstream']);ensure(body.confirmed===true,'请先确认允许读取的 CLI 模型目录。');
+    object(body,['expectedRevision','selected','confirmed','includeUpstream','levelsOnly']);ensure(body.confirmed===true,'请先确认允许读取的 CLI 模型目录。');
+    // Upgrade an existing installation without replacing a single assignment,
+    // model ID, permission or scan timestamp. Failed probes keep prior metadata.
+    if(body.levelsOnly!==undefined){
+      ensure(body.levelsOnly===true&&Array.isArray(body.selected)&&body.selected.every(id=>data.scans.some(s=>s.id===id)));
+      const refreshed=await Tools.scan(req,data,body.selected);
+      let changed=false;
+      for(const old of data.scans){
+        const fresh=refreshed.find(s=>s.id===old.id&&s.at&&s.channel===old.channel);
+        if(!fresh||!fresh.reasoning)continue;
+        const clean=require('./reasoning.cjs').verified(fresh.reasoning,old.catalog,old.channel);
+        if(!old.reasoning||stable(clean)!==stable(old.reasoning)){old.reasoning=clean;changed=true;}
+      }
+      ensure(Buffer.byteLength(JSON.stringify(data.scans))<=4*1024*1024,'目录超过全局容量。');
+      if(changed)save(req,data);
+      return present(req);
+    }
     const rows=await Tools.scan(req,data,body.selected,body.includeUpstream);
     const next={...data,scans:rows};
     // Only explicitly deselecting a tool removes its assignments. An incomplete

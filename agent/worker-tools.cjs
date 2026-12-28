@@ -196,6 +196,7 @@ function authorized(cfg){
       Math.min(timeout,expires-Date.now()),options);
   }
   const catalogWarning=id=>W.catalogWarning(details.get(id)?.catalogWarning);
-  return {capabilities,probe,validate,execute,rules,chat,catalogWarning};
+  const reasoning=id=>details.get(id)?.reasoning;
+  return {capabilities,probe,validate,execute,rules,chat,catalogWarning,reasoning};
 }
 module.exports={authorized,limits,resources};

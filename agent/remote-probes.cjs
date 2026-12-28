@@ -64,11 +64,16 @@ function create(store,network){
     }finally{if(s.probe?.id===id)close(s);}
   }
   function message(s,m){
-    object(m,['type','session','epoch','id','adapter','ok','catalogWarning','catalogDigest']);
+    object(m,['type','session','epoch','id','adapter','ok','catalogWarning','catalogDigest','reasoning','reasoningDigest']);
     const p=s.probe;
     if(!p||p.id!==m.id)return;
     ensure(p.source.adapter===m.adapter&&typeof m.ok==='boolean');
     const adapter=s.info.adapters.find(a=>a.id===m.adapter);
+    if(p.levels&&m.ok){
+      if(!adapter||m.reasoningDigest!==W.catalogDigest(adapter))return p.resolve(false);
+      p.reasoningDigest=m.reasoningDigest;
+      p.reasoning=require('./reasoning.cjs').verified(m.reasoning,adapter.catalog||[adapter.model],adapter.type);
+    }else ensure(m.reasoning===undefined&&m.reasoningDigest===undefined);
     if(p.detail){
       ensure(m.catalogWarning===W.catalogWarning(m.catalogWarning)&&(m.ok||m.catalogDigest===undefined));
       p.catalogWarning=m.catalogWarning;
@@ -105,17 +110,18 @@ function create(store,network){
     // Opt in only with a compatible peer. Old workers, subscription tools and
     // ordinary project probes keep their original frame shape.
     const detail=s.catalogResult&&require('./role-models.cjs').dynamic(a);
-    const pending=s.probe={id,source,detail,resolve:slot.resolve,timer:setTimeout(()=>close(s),62000).unref()};
+    const levels=s.crewEffort===true;
+    const pending=s.probe={id,source,detail,levels,resolve:slot.resolve,timer:setTimeout(()=>close(s),62000).unref()};
     try{
-      ensure(network.send(s,'probe-adapter',{id,adapter,policy:source.policy,...(detail?{detail:true}:{})}));
+      ensure(network.send(s,'probe-adapter',{id,adapter,policy:source.policy,...(detail?{detail:true}:{}),...(levels?{reasoning:true}:{})}));
       const ok=await slot.promise;
       const warning=pending.catalogWarning?{catalogWarning:pending.catalogWarning}:undefined;
       const current=s.info.adapters.find(x=>x.id===adapter);
       if(!db.isOpen||!ok||clients.get(s.id)!==s||s.info.policy!==source.policy||s.info.expires<=Date.now()||
-         !current||detail&&W.catalogDigest(current)!==pending.catalogDigest)
+         !current||detail&&W.catalogDigest(current)!==pending.catalogDigest||levels&&W.catalogDigest(current)!==pending.reasoningDigest)
         reject(409,'PROBE_FAILED','工作端未返回有效目录。',warning);
       network.assertCurrent(s);
-      return {...current,...warning};
+      return {...current,...warning,...(levels?{reasoning:pending.reasoning}:{})};
     }finally{if(s.probe?.id===id)close(s);}
   }
   return {probe,results,message,close,catalog};
