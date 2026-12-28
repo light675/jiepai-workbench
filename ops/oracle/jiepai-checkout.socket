@@ -1,0 +1,10 @@
+[Unit]
+Description=Jiepai public checkout IPC
+[Socket]
+ListenStream=/run/jiepai-checkout.sock
+SocketUser=jiepai-hub
+SocketMode=0600
+Accept=no
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

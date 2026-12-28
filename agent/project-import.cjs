@@ -3,7 +3,7 @@
 // The source path never leaves this service. No workspace permissions are granted to a model.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const net=require('node:net');
-const {execFile}=require('node:child_process'),{randomUUID}=require('node:crypto');
+const child=require('node:child_process'),{randomUUID}=require('node:crypto');
 const {owner,project}=require('./actors.cjs'),{names}=require('./records.cjs');
 const {reject,ensure,object,string,uuid,noCredentials,integer}=require('./contracts.cts');
 const {folder,inside,safeText}=require('./workbox.cjs');
@@ -26,7 +26,7 @@ function roots(){
     .map(i=>({name:i.name,dir:path.join(base,i.name)}));
 }
 function exec(file,args,options){
-  return new Promise((resolve,reject)=>execFile(file,args,{windowsHide:true,shell:false,encoding:'utf8',maxBuffer:32768,...options},
+  return new Promise((resolve,reject)=>child.execFile(file,args,{windowsHide:true,shell:false,encoding:'utf8',maxBuffer:32768,...options},
     (err,out)=>err?reject(err):resolve(out.trim())));
 }
 async function pick(){
@@ -50,30 +50,43 @@ function github(value){
   ensure(repo&&!repo.endsWith('.')&&!/\.git$/i.test(repo),'仓库名称无效。');noCredentials(value);
   return 'https://github.com/'+m[1]+'/'+repo+'.git';
 }
-async function clone(url,read){
+async function clone(url,read,{publicArea}={}){
   url=github(url);
   const win=process.platform==='win32',program=win?'git.exe':'/usr/bin/git';
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(PATH|SystemRoot|windir|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMPDIR|TMP|https?_proxy|no_proxy)$/i.test(k)));
   const nil=win?'NUL':'/dev/null';
   Object.assign(env,{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:nil,GIT_TERMINAL_PROMPT:'0',
     GIT_ALLOW_PROTOCOL:'https',GIT_LFS_SKIP_SMUDGE:'1',GCM_INTERACTIVE:'Never',GIT_OPTIONAL_LOCKS:'0'});
-  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'jiepai-intake-'));
+  // Writable copies are staged on the destination filesystem. A public fetch
+  // never inherits the user's credential helpers, home directory or netrc.
+  const parent=publicArea===undefined?path.resolve(os.tmpdir()):folder(publicArea);
+  const tmp=fs.mkdtempSync(path.join(parent,'jiepai-intake-'));
+  if(publicArea!==undefined){
+    for(const key of Object.keys(env)){
+      if(/^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA)$/i.test(key)||/^https?_proxy$/i.test(key)&&env[key].includes('@'))delete env[key];
+    }
+    Object.assign(env,{HOME:tmp,USERPROFILE:tmp,GIT_NO_REPLACE_OBJECTS:'1'});
+  }
   const dest=path.join(tmp,'checkout'),empty=path.join(tmp,'disabled');
   fs.mkdirSync(empty,{mode:0o700});
   try{
     const settings=['-c','credential.helper=','-c','http.followRedirects=false','-c','core.hooksPath='+empty,
       '-c','core.symlinks=false','-c','core.protectNTFS=true','-c','protocol.file.allow=never'];
     const gh=win&&path.join(process.env.ProgramFiles||'C:\\Program Files','GitHub CLI','gh.exe');
-    if(gh&&fs.existsSync(gh)&&!fs.lstatSync(gh).isSymbolicLink()){
+    if(publicArea===undefined&&gh&&fs.existsSync(gh)&&!fs.lstatSync(gh).isSymbolicLink()){
       settings.push('-c','credential.https://github.com.helper=!"'+gh.replaceAll('\\','/')+'" auth git-credential');
     }
     try{
       await exec(program,[...settings,'clone','--quiet','--no-recurse-submodules','--no-tags','--single-branch','--depth=64',
         '--template='+empty,'--',url,dest],{env,cwd:tmp,timeout:90000});
     }catch{reject(409,'GIT_FETCH','无法读取 GitHub 仓库。请检查当前工作端的 Git、网络和访问权限，或选择已克隆的工程目录。');}
+    if(publicArea!==undefined){
+      const head=await exec(program,[...settings,'rev-parse','--verify','HEAD^{commit}'],{env,cwd:dest,timeout:10000});
+      return await read(dest,path.basename(url,'.git'),head);
+    }
     return await read(dest,path.basename(url,'.git'));
   }finally{
-    if(path.dirname(tmp)===path.resolve(os.tmpdir())&&/^jiepai-intake-[a-zA-Z0-9]{6}$/.test(path.basename(tmp))&&!fs.lstatSync(tmp).isSymbolicLink())
+    if(path.dirname(tmp)===parent&&/^jiepai-intake-[a-zA-Z0-9]{6}$/.test(path.basename(tmp))&&!fs.lstatSync(tmp).isSymbolicLink())
       await fs.promises.rm(tmp,{force:true,recursive:true,maxRetries:5,retryDelay:150});
   }
 }
@@ -290,6 +303,7 @@ function create({allowed=roots,picker=pick,checkout=clone,reader=require('./impo
       object(f,[...names,'ticket']);
       if(row&&row.ticket===f.ticket)return exposed(row);
       if(row)reject(409,'IMPORT_EXISTS','项目已有工程来源，请刷新当前来源。');
+      ensure(!db.prepare("SELECT 1 FROM crew_receipts WHERE scope=? AND id GLOB 'work/grant/*'").get(key),'请先撤销原工程授权再更改来源。');
       const {loc,report}=lookup('ticket',f.ticket);
       if(loc.kind!=='github')directory(req,loc,allowed);
       store.write(()=>db.prepare('INSERT INTO project_imports(scope,kind,locator,report,ticket,revision,updated) VALUES(?,?,?,?,?,1,?)')
@@ -311,7 +325,7 @@ function create({allowed=roots,picker=pick,checkout=clone,reader=require('./impo
     reject(404,'IMPORT_ROUTE','没有此工程操作。');
   };
 }
-module.exports={create,route:create(),github,fetchRow,clone,servePublic,publicCheckout};
+module.exports={create,route:create(),github,fetchRow,clone,receive,servePublic,publicCheckout,directory,roots,label};
 if(require.main===module&&process.platform==='linux'&&process.argv[2]==='--public-github'){
   servePublic(new net.Socket({fd:0,readable:true,writable:true,allowHalfOpen:true}));
 }

@@ -1,10 +1,18 @@
-# 节拍 11.4 · 甲骨文主工作端
+# 节拍 11.5 · 甲骨文主工作端
 
-11.4 服务器包仅提供数据、实时流和执行服务。请先准备配套的 11.4 桌面端。升级已有主控时同步更新管理脚本 client.cjs，并在 jiepai-hub 的 systemd 服务设置 `Environment=JIEPAI_HUB_API_ONLY=1`，保留原有数据目录、证书和设备授权。重载服务配置后再启动。请勿用浏览器访问根路径验收，根路径返回 426。使用配套桌面端登录，核对工作区、项目和实时连接。服务器包的 dist 仅含三个业务数据校验模块，不含网页、样式或界面代码。
+11.5 服务器包仅提供数据、实时流和执行服务。请先准备配套的 11.5 桌面端。升级已有主控时同步更新管理脚本 client.cjs，并在 jiepai-hub 的 systemd 服务设置 `Environment=JIEPAI_HUB_API_ONLY=1`，保留原有数据目录、证书和设备授权。重载服务配置后再启动。请勿用浏览器访问根路径验收，根路径返回 426。使用配套桌面端登录，核对工作区、项目和实时连接。服务器包的 dist 仅含三个业务数据校验模块，不含网页、样式或界面代码。
+
+### 开工后的工程访问
+
+1. 主控、两个工作端和桌面端一起升级。确认已无活动任务并备份原配置。保留原工作端账号、设备身份和数据目录。安装 Git、bubblewrap、Python 3 和 libacl，核验非特权用户命名空间可用。Codex 使用完整同版安装包，包含同目录的 codex-code-mode-host 与 codex-exec-server。服务账号应只能执行和读取这些程序。
+2. 以管理员身份在校验过的服务端发布包内运行 `bash enable-work.sh /opt/jiepai/v10`，末项为实际引擎目录，也支持 /opt/jiepai/release-版本-提交号。脚本配置共享工作目录、受限公开仓库签出服务、工作端能力和主控套接字。主控依然无需公网访问。签出服务只接受经过校验的公开 GitHub 地址与预览提交。服务器未安装可选角色工作端时会跳过它。
+3. 已有目录须逐项核对。主控保留只读挂载 /run/jiepai-projects/名称，在需要访问该工程的工作端 systemd 服务中另加 `BindPaths=/实际目录:/run/jiepai-work/名称`。只挂载授权工程，禁止挂载整个主目录。系统权限仍然生效，工作端必须能写入目标文件。未挂载、目录身份不一致或目录不可写时拒绝运行。
+4. 重载 systemd 并重启空闲的服务。检查两个工作端在线，在桌面总设计师聊天区点击「开始执行」，核对工程与模型。仅在本人信任的工程中启用。运行时工作端再次核对目录身份，用 bubblewrap 独立挂载当前工程、临时目录、运行库及当前工具所需的身份文件。网络仍用于访问模型，不能保证不可信代码的安全。
+5. 新工程和 GitHub 持久副本保存在 /var/lib/jiepai-work/jiepai-managed/ 下。不同项目分目录保存。后续开工沿用现有副本，不重置、不自动拉取或推送。请独立备份工程，恢复项目数据库后重新确认授权。要停用时先等任务结束，撤销项目授权，移除本版本新增的 80-direct-work.conf 和可选挂载、停用 jiepai-checkout.socket 及服务，再重载并重启工作端和主控。保留工程数据。
 
 ### 单独接入 Codex 和 agy
 
-可选的 `role-profile.cjs` 和 `jiepai-role-cli.service.in` 为已有的两个订阅账号提供纯文本角色对话。主工作端仍独立运行 OpenCode。确认扫描时读取模型目录，工作端重启保留已选模型，空闲心跳不运行 CLI。上游只给出最终事件时一次显示全文。角色工作端不授予项目文件或终端权限。
+可选的 `role-profile.cjs` 和 `jiepai-role-cli.service.in` 为已有的两个订阅账号提供角色对话和获授权的工程执行。主工作端仍独立运行 OpenCode。确认扫描时读取模型目录，工作端重启保留已选模型，空闲心跳不运行 CLI。上游只给出最终事件时一次显示全文。默认只讨论。工程执行须另行按下述步骤配置。
 
 1. 核实原生可执行文件的来源与版本，将已核对的两个程序以只读可执行方式分别安装为 `/opt/jiepai/bin/codex` 和 `/opt/jiepai/bin/agy`。使用专用的私有设备目录 `/var/lib/jiepai-role-cli/device`（目录 0700，文件 0600）。按常规工作端流程初始化、配对并停止配对进程。保留该目录中的 node.json、设备身份和信任文件。
 2. 用该账号运行 `/opt/jiepai/bin/node /opt/jiepai/ops/role-profile.cjs`，检查输出为两个工具、零个工程根。核对后将同目录的 proposed.json 设为 active.json。工具指纹和设备许可按现有 30 天流程管理。到期前重新核对、生成、切换许可并刷新目录，必要时重新应用团队。
@@ -54,12 +62,12 @@ sudo systemctl restart jiepai-hub.service
 
 本节只适用于**新装**。已有服务请跳至日常核对。目标环境是 Ubuntu 22.04 ARM64、systemd、OpenSSH、OpenSSL、Python 3、curl、tar、xz、sha256sum 和具有非交互 sudo 权限的独立部署账户。使用既有的、已核对主机指纹的 SSH 连接。主控仅监听服务器 `127.0.0.1:17646`。不要为应用开放公网入站端口。
 
-1. 从 [11.4 发行页](https://github.com/light675/jiepai-workbench/releases/tag/desktop-v11.4.1) 下载 `Jiepai-Server-11.4.1-Ubuntu-arm64.tar.gz` 和桌面包。核对发布页 SHA-256 后再解压。源码仓库可先在干净副本执行 `npm ci --ignore-scripts`，然后 `node qa/oracle/pack-server.cjs <新目录的绝对路径>` 生成同结构的服务包。
+1. 从 [11.5 发行页](https://github.com/light675/jiepai-workbench/releases/tag/desktop-v11.5.0) 下载 `Jiepai-Server-11.5.0-Ubuntu-arm64.tar.gz` 和桌面包。核对发布页 SHA-256 后再解压。源码仓库可先在干净副本执行 `npm ci --ignore-scripts`，然后 `node qa/oracle/pack-server.cjs <新目录的绝对路径>` 生成同结构的服务包。
 2. 在服务器的私有新目录解压服务包，进入内层目录。从 [Node.js 官方 v24.24.0 目录](https://nodejs.org/dist/v24.24.0/) 另取 `node-v24.24.0-linux-arm64.tar.xz` 放到这一层。脚本会再次核对内置摘要，安装私有运行时，保留系统 Node。
 
 ```bash
 umask 077
-cd Jiepai-Server-11.4.1-Ubuntu-arm64
+cd Jiepai-Server-11.5.0-Ubuntu-arm64
 chmod 700 .
 sha256sum --quiet -c SHA256SUMS
 bash setup.sh
@@ -74,7 +82,7 @@ bash setup.sh
 
 1. 在「团队与资源」确认服务器工作端与 OpenCode CLI，获取工作端的模型目录。为角色选择模型，再将团队应用到项目。服务器只使用服务账号获准的提供方，不会同步个人电脑的登录状态。
 2. 已有项目及服务器分别管理工作区、账号和对话授权。查看目录不会调用模型。开启角色对话前请确认服务商的费用和输入范围。
-3. 服务器使用专用服务账号。可选的工作端私有 JSON 路径由操作员放在资源 `profileFile`，或通过服务环境变量 `JIEPAI_OPENCODE_PROFILE` 指定。文件和父目录仅限账号本人读取，Linux 权限分别为 600 和 700。凭据请直接在工作端管理，不放在项目、聊天或 Git。Windows 本机可使用[独立项目配置](https://github.com/light675/jiepai-workbench/blob/desktop-v11.4.1/ops/local/README.md)，也可用 `--execution` 指定旧许可。使用 `channel: "opencode"`、`model: "@role"`、`terms: "role"`、空 endpoint，并保留原有文件和读写范围。旧版固定许可继续使用原模型。升级工作端时须重新核对工具授权。
+3. 服务器使用专用服务账号。可选的工作端私有 JSON 路径由操作员放在资源 `profileFile`，或通过服务环境变量 `JIEPAI_OPENCODE_PROFILE` 指定。文件和父目录仅限账号本人读取，Linux 权限分别为 600 和 700。凭据请直接在工作端管理，不放在项目、聊天或 Git。Windows 本机可使用[独立项目配置](https://github.com/light675/jiepai-workbench/blob/desktop-v11.5.0/ops/local/README.md)，也可用 `--execution` 指定旧许可。使用 `channel: "opencode"`、`model: "@role"`、`terms: "role"`、空 endpoint，并保留原有文件和读写范围。旧版固定许可继续使用原模型。升级工作端时须重新核对工具授权。
 4. 专用账号支持 `providers` 下以供应商 ID 为键的 `env` 对象，例如 deepseek 对应 DEEPSEEK_API_KEY。可为兼容接口指定 endpoint、models 数组和可选 key。另可指定仅限节拍服务账户的 `loginData` 绝对目录，末级须为 `jiepai-opencode`，用该专用 XDG_DATA_HOME 完成 CLI 登录。此选项会在专用目录保留 CLI 运行数据。未配置时仅使用临时隔离目录。以下是无凭据的回环示例，需要将模型名替换为已安装的实际名称。
 
 ```json
@@ -89,7 +97,7 @@ bash setup.sh
 
 已部署主控的所有者可用 PowerShell 7.2 以上进行一次性配置。日常启动不需要命令行。客户端使用 Windows OpenSSH 客户端、.NET Framework 4.8 和 WebView2。SSH 别名必须是已核对主机指纹、允许本机端口转发的独立配置，勿附加其他转发。配置程序通过该账户读取服务端所有者凭据，仅供主控所有者本人使用。没有服务器管理权时请使用独立的本机工作区。
 
-在 Windows 上解压同一服务包，进入包含 `Initialize-Desktop.ps1` 的目录。示例中的 `$App` 指向已核验的 11.4 桌面版目录，`$Ssh` 是自己的受信任主机别名。`$ProfileDir` 要求是本机磁盘上的新私有目录。先正常关闭正在使用同一连接的节拍窗口。
+在 Windows 上解压同一服务包，进入包含 `Initialize-Desktop.ps1` 的目录。示例中的 `$App` 指向已核验的 11.5 桌面版目录，`$Ssh` 是自己的受信任主机别名。`$ProfileDir` 要求是本机磁盘上的新私有目录。先正常关闭正在使用同一连接的节拍窗口。
 
 ```powershell
 $App = 'E:\Apps\Jiepai'

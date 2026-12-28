@@ -54,7 +54,7 @@ function setup(t,handler,extras={}){
     }
     assert.fail('队列未收敛。');
   };
-  return {req,settings,list,member,send,drain,pump,store,db,history,ids,body,key,project,dir,start};
+  return {req,local,settings,list,member,send,drain,pump,store,db,history,ids,body,key,project,dir,start};
 }
 test('角色流式帧只发给同一会话中有权限的工作区主人',async t=>{
   const {once}=require('node:events'),WS=require('ws');
@@ -290,6 +290,74 @@ test('只讨论不派工，群聊需点名，相同消息不重复调用，撤�
   settings.auth=false;
   assert.equal(send('开始执行').scheduled,0);
   assert.equal(history.length,2);
+});
+function workControl(c){
+  const root=tmp();
+  c.local.policy={inventory:()=>({spaces:true,root})};
+  return {root,set:(enabled,challenge=c.list().work.challenge)=>c.store.crew.route(
+    {...c.req,body:{...c.body,enabled,confirmed:true,challenge}},'/crew/work')};
+}
+test('工程授权与开工分离，私聊讨论不执行，派工、汇总继承同一目录，撤销使旧请求失效',async t=>{
+  const runs=[];
+  const c=setup(t,(p,n,o)=>{
+    runs.push({role:p.role,dir:o.workDir,text:o.input});
+    if(p.mode==='step'&&n===2)return {summary:'安排实现',actions:[{type:'task',title:'实现加法',to:[c.ids.engineer],text:'修改缺陷并测试'}]};
+    return {summary:'处理完毕'};
+  });
+  const {set,root}=workControl(c);
+  t.after(()=>clean(root));
+  const before=c.list().work;
+  assert.equal(before.available,true);
+  const auth=await set(true);
+  assert.ok(auth.work.enabled);
+  assert.equal(auth.jobs.length,0);
+  assert.throws(()=>c.send('开始执行',{workChallenge:before.challenge}));
+  c.send('可以解释一下吗？');
+  await c.drain();
+  assert.equal(runs[0].dir,undefined);
+  assert.match(runs[0].text,/禁调用系统命令/);
+  c.send('开始执行',{workChallenge:auth.work.challenge});
+  await assert.rejects(set(false));
+  const jobs=await c.drain();
+  assert.ok(jobs.every(j=>j.state==='done'),JSON.stringify(jobs));
+  assert.deepEqual(runs.slice(1).map(r=>r.role),['director','engineer','director']);
+  assert.equal(jobs.filter(j=>j.direct).length,3);
+  for(const r of runs.slice(1)){
+    assert.equal(r.dir,runs[1].dir);
+    assert.equal(require('node:path').dirname(r.dir),root);
+    assert.match(r.text,/本次工程执行已授权/);
+    assert.doesNotMatch(r.text,/禁调用系统命令/);
+  }
+  const f=require('node:path').join(runs[1].dir,'keep.txt');
+  fs.writeFileSync(f,'kept');
+  await set(false);
+  assert.throws(()=>c.send('开始执行',{workChallenge:auth.work.challenge}));
+  await set(true);
+  assert.equal(fs.readFileSync(f,'utf8'),'kept');
+  assert.throws(()=>c.send('开始执行',{workChallenge:auth.work.challenge}));
+});
+test('接续本机工程使用原目录并在排队后拒绝被替换的目录',async t=>{
+  const runs=[];
+  const c=setup(t,(p,n,o)=>{runs.push(o.workDir);return {summary:'收到'};});
+  const {set,root}=workControl(c),path=require('node:path');
+  t.after(()=>clean(root));
+  const dir=path.join(root,'linked');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir,'main.js'),'console.log(42)');
+  const api=require('../../agent/project-import.cjs').create({picker:async()=>dir});
+  const {ticket}=await api({...c.req,body:{kind:'local',gitOnly:false}},'/project-import/preview');
+  await api({...c.req,body:{...c.body,ticket}},'/project-import/bind');
+  const auth=await set(true);
+  c.send('开始执行',{workChallenge:auth.work.challenge});
+  await c.drain();
+  assert.deepEqual(runs,[dir]);
+  c.send('开始执行',{workChallenge:auth.work.challenge});
+  fs.renameSync(dir,dir+'-backup');fs.mkdirSync(dir);
+  assert.equal(c.list().work.enabled,false);
+  assert.ok((await c.drain()).some(j=>j.state==='failed'));
+  assert.equal(runs.length,1);
+  await set(false);
+  assert.equal(c.list().work.granted,false);
 });
 test('授权开工后总设计师拆出真实任务，成员在私聊提交源码并由秘书写入普通项目',async t=>{
   const c=setup(t,({role},n)=>{

@@ -5,15 +5,17 @@ const {launch,alive}=require('./managed-process.cjs');
 const {executable}=require('./permit.cjs');
 const Roles=require('./role-models.cjs');
 const Agy=require('./agy.cjs');
-const {safeText}=require('./workbox.cjs');
+const {safeText,folder,inside}=require('./workbox.cjs');
 const {hash}=require('./database.cjs');
 const {stable}=require('../dist/project-access.js');
 const info={
-  agy:{name:'Antigravity CLI · agy',modes:['read'],session:'新建只读对话，由 Antigravity 管理历史',network:'已登录的 Antigravity 账号',pause:false,cancel:true,stream:'JSONL 事件'},
-  codex:{name:'Codex CLI',modes:['read','patch'],session:'只读临时会话，需另授权才可由节拍修改副本',network:'已授权 ChatGPT 登录',pause:false,cancel:true,stream:'JSONL 事件'},
-  opencode:{name:'OpenCode CLI',modes:['read','patch'],session:'独立归档会话，新开运行',network:'角色选择的 OpenCode 模型，按账号授权和预算运行',pause:false,cancel:true,stream:'JSONL 事件'}
+  agy:{name:'Antigravity CLI · agy',modes:['read'],session:'讨论时只读，开工后可在授权工程内执行。会话历史由 Antigravity 管理',network:'已登录的 Antigravity 账号',pause:false,cancel:true,stream:'JSONL 事件'},
+  codex:{name:'Codex CLI',modes:['read','patch'],session:'临时会话。讨论时只读，开工后可在授权工程内执行',network:'已授权 ChatGPT 登录',pause:false,cancel:true,stream:'JSONL 事件'},
+  opencode:{name:'OpenCode CLI',modes:['read','patch'],session:'独立归档会话。讨论时只读，开工后可在授权工程内执行',network:'角色选择的 OpenCode 模型，按账号授权运行',pause:false,cancel:true,stream:'JSONL 事件'}
 };
 const messages={
+  WORKSPACE:'无法进入授权的工程目录。请核对工作端挂载、读写权限和项目授权。',
+  SANDBOX:'工作端无法启动工程沙箱。请核对系统沙箱、命名空间和文件权限。',
   NO_CLI:'未找到获准的 CLI，请检查节点安装。',SPAWN:'执行端无法启动该程序。',PIPE:'无法传递输入。',
   OUTPUT_LIMIT:'输出超过安全上限，已停止。',TIMEOUT:'超过本次运行时限。',CANCELLED:'已确认进程退出，任务取消。',
   PROFILE:'请核对工作端 OpenCode 专用账号配置与文件权限。',LOGIN:'未登录或当前登录失效。请在节点使用 CLI 完成登录。',NO_MODEL:'所选模型不可用，请核对节点模型清单。',
@@ -24,13 +26,23 @@ const messages={
 };
 function failure(code){return Object.assign(Error(messages[code]||messages.EXIT),{reason:code});}
 function classify(text){
+  if(/(?:bwrap|bubblewrap|create (?:a )?user namespace|sandbox (?:initialization|setup|creation)|windows sandbox|failed to (?:initialize|create|start) (?:the )?sandbox).{0,130}(?:not permitted|denied|not found|failed|error|not supported)|(?:could not|cannot|failed to|unable to) (?:create|start|initialize|launch) (?:a |the )?(?:sandbox|user namespace)/i.test(text))return 'SANDBOX';
   if(/quota|rate.limit|too many requests|usage limit|insufficient.credit|429\b|额度不足/i.test(text))return 'QUOTA';
   if(/unauthorized|not logged|login required|invalid.{0,10}(api.?key|token)|401\b|authentication required|expired token/i.test(text))return 'LOGIN';
   if(/model.{0,50}(not found|not installed|not available|unavailable|not supported|unknown|does not exist)|unknown model|provider.{0,20}not found/i.test(text))return 'NO_MODEL';
   if(/econnrefused|connect.{0,15}failed|error sending request|network error|could not connect|connection refused/i.test(text))return 'OFFLINE';
   return 'EXIT';
 }
-function minimal(resource,privateDir,meta={}){
+// These are CLI permission rules, not a substitute for an OS sandbox.
+function projectPermissions(){
+  const rule=(action,effect,resource='*')=>({action,resource,effect});
+  return [rule('*','deny'),
+    ...['read','list','glob','grep','edit','write','apply_patch','bash','shell'].map(action=>rule(action,'allow')),
+    ...['external_directory','opencode_worktree_*','worktree*','browser','skill','mcp*'].map(action=>rule(action,'deny')),
+    ...['*.env','*.env.*','*.pem','*.key','*/.git/*','*/.ssh/*','*/.opencode/*'].flatMap(pattern=>
+      ['read','edit','write'].map(action=>rule(action,'deny',pattern)))];
+}
+function minimal(resource,privateDir,meta={},direct=false){
   const keep=/^(PATH|systemroot|windir|pathext|comspec|programfiles|programfiles\(x86\)|allusersprofile|programdata|processor_architecture|systemdrive|lang|LC_ALL|https?_proxy|no_proxy)$/i;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
   env.NO_COLOR='1';
@@ -49,7 +61,7 @@ function minimal(resource,privateDir,meta={}){
     env.OPENCODE_DISABLE_AUTOUPDATE='true';
     env.OPENCODE_DISABLE_PROJECT_CONFIG='true';
     env.OPENCODE_DISABLE_CLAUDE_CODE='1';
-    const config={permissions:[{action:'*',resource:'*',effect:'deny'}]};
+    const config={permissions:direct?projectPermissions():[{action:'*',resource:'*',effect:'deny'}]};
     if(resource.terms==='local'&&!resource.roleSelected){
       // The local Ollama provider needs no remote model catalogue. This is not a system firewall.
       for(const key of Object.keys(env))if(/^(?:https?|no)_proxy$/i.test(key))delete env[key];
@@ -58,17 +70,24 @@ function minimal(resource,privateDir,meta={}){
       config.providers={ollama:{settings:{baseURL:resource.endpoint}}};
     }
     const file=path.join(privateDir,'opencode.json');
-    fs.writeFileSync(file,JSON.stringify(config),{mode:0o600,flag:'wx'});
     env.OPENCODE_CONFIG=file;
     if(Roles.dynamic(resource)||resource.roleSelected)meta.profile=require('./opencode-profile.cjs').apply(resource,env,config,meta);
+    // A project command inherits the process environment. Avoid exporting
+    // inline provider settings through OPENCODE_CONFIG_CONTENT.
+    const contents=direct&&env.OPENCODE_CONFIG_CONTENT||JSON.stringify(config);
+    fs.writeFileSync(file,contents,{mode:0o600,flag:'wx'});
+    if(direct)delete env.OPENCODE_CONFIG_CONTENT;
   }
   return env;
 }
-const codexOptions=['exec','--ignore-user-config','--ignore-rules','--sandbox','read-only','--ephemeral','--skip-git-repo-check',
+const codexOptions=direct=>['exec','--ignore-user-config','--ignore-rules','--sandbox',direct?'workspace-write':'read-only','--ephemeral','--skip-git-repo-check',
+  // No interactive approval transport exists inside a role process. Keep the
+  // workspace sandbox and refuse any request that would need elevation.
+  ...(direct?['-c','approval_policy=never',...(process.platform==='win32'?['-c','windows.sandbox=unelevated']:[])]:[]),
   '--web-search','disabled','--no-read-memories','--no-subagents','--reasoning-summary','none','--json','--color','never',
-  ...['shell_tool','shell_snapshot','apps','plugins','hooks','memories','multi_agent','multi_agent_v2'].flatMap(k=>['--disable',k])];
-const argsFor=x=>x.channel==='agy'?Agy.argsFor(x.model):x.channel==='codex'?[...codexOptions,'--model',x.model,'-']:
-  ['run','--standalone','--archived','--format','json','--model',x.model,'--title','Jiepai isolated task'];
+  ...['shell_tool','shell_snapshot','apps','plugins','hooks','memories','multi_agent','multi_agent_v2'].flatMap(k=>[k==='shell_tool'&&direct?'--enable':'--disable',k])];
+const argsFor=(x,direct=false)=>x.channel==='agy'?Agy.argsFor(x.model,direct):x.channel==='codex'?[...codexOptions(direct),'--model',x.model,'-']:
+  ['run','--standalone','--archived','--format','json','--model',x.model,'--title',direct?'Jiepai project task':'Jiepai isolated task'];
 function prompt(input,snapshot,write){
   const rule=write.length?
     'Prepare an exact source patch. edits must contain one or more replacements. before must quote a unique exact nonempty substring from the original file. after must be the corrected replacement. Only change these names: '+JSON.stringify(write):
@@ -129,9 +148,9 @@ function preview(onText){
     try{Promise.resolve(onText(text)).catch(()=>{});}catch{}
   };
 }
-function observer(channel,emit,expectedModel,onText){
+function observer(channel,emit,expectedModel,onText,direct=false){
   const publish=preview(onText);
-  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse,classify,failure,publish});
+  if(channel==='agy')return Agy.observer({emit,expectedModel,metrics,parse,classify,failure,publish,direct});
   let status='',end=false,stats=null,error='',observedModel=null,sessionRef=null,doneText='',count=0;
   let lastPartID='',lastPartText='';
   function event(name,note){if(count++<140)emit({name,note});}
@@ -143,18 +162,28 @@ function observer(channel,emit,expectedModel,onText){
     const kind=e.type,part=e.part||e.item||{};
     const id=e.sessionID||e.thread_id||part.sessionID;
     if(id&&typeof id==='string')sessionRef=hash(id);
+    // Never treat a tool result (including its nested model ID, raw command
+    // or output) as provider metadata, assistant text or proof of success.
+    if(/tool|command_execution|file_change|web_search|mcp_call|collab_tool|dynamic_tool/.test(kind+' '+(part.type||''))){
+      const native=channel==='codex'?['item.started','item.updated','item.completed'].includes(kind)&&
+        (['command_execution','file_change'].includes(part.type)||part.type==='tool_call'&&
+          ['exec','exec_command','write_stdin','shell','shell_command','apply_patch','update_plan'].includes(part.tool||part.name)):
+        kind==='tool_use'&&part.type==='tool'&&['read','list','glob','grep','edit','write','apply_patch','bash','shell'].includes(part.tool);
+      if(!direct||!status||end||!native){error='INVALID_OUTPUT';throw failure(error);}
+      doneText='';lastPartID='';lastPartText='';
+      event('tool','正在使用工程工具');
+      return;
+    }
     const model=e.modelID||e.model?.id||part.modelID||e.model;
     if(typeof model==='string'&&/^[\p{L}\p{N}_./:+#@~ -]{1,512}$/u.test(model)){
+      if(direct&&expectedModel&&!matchesModel(model)){error='MODEL_MISMATCH';return;}
       try{observedModel=safeText(model);}catch{error='INVALID_OUTPUT';}
     }
     if(kind==='error'||kind==='turn.failed'){
       error=classify(JSON.stringify(e).slice(0,4000));return;
     }
-    if(/tool|command_execution|file_change|web_search|mcp_call|collab_tool|dynamic_tool/.test(kind+' '+(part.type||''))){
-      error='INVALID_OUTPUT';throw failure(error);
-    }
     if(kind==='thread.started'||kind==='turn.started'||kind==='step_start'){
-      event('start',kind==='thread.started'?'已建立只读会话':'模型开始处理');status='running';
+      event('start',kind==='thread.started'?(direct?'已进入授权工程目录':'已建立只读会话'):'模型开始处理');status='running';
     }
     if(error)return;
     const canPublish=status&&!end&&(!observedModel||!expectedModel||matchesModel(observedModel));
@@ -180,6 +209,10 @@ function observer(channel,emit,expectedModel,onText){
       event('response','已收到回答片段，共 '+Buffer.byteLength(doneText)+' 字节');
     }
     if(channel==='codex'&&kind==='turn.completed'||channel==='opencode'&&kind==='step_finish'){
+      if(channel==='opencode'&&direct&&['tool-calls','tool_calls'].includes(part.reason)){
+        doneText='';lastPartID='';lastPartText='';
+        return;
+      }
       if(channel==='opencode'&&part.reason&&part.reason!=='stop')error=part.reason==='length'?'OUTPUT_LIMIT':'INVALID_OUTPUT';
       // Older Codex releases omit phase. Only the last completed agent message
       // is authoritative at turn end; preceding messages may be commentary.
@@ -229,8 +262,8 @@ async function installed(resource,signal){
 }
 function cli({fixture=null}={}){
   const fake=!!fixture;
-  function spec(resource,dir){
-    const meta={},env=minimal(resource,dir,meta),exe=fake?process.execPath:program(resource);
+  function spec(resource,dir,direct=false){
+    const meta={},env=minimal(resource,dir,meta,direct),exe=fake?process.execPath:program(resource);
     const freeOnly=env.JIEPAI_FREE_CATALOG==='1';
     delete env.JIEPAI_FREE_CATALOG;
     return {env,exe,cwd:dir,profile:meta.profile,freeOnly,source:meta.source};
@@ -284,10 +317,24 @@ function cli({fixture=null}={}){
     }
     const st=fs.statSync(x.exe);
     return {version,install:hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])),auth:agy?'Antigravity':codex?'ChatGPT':resource.terms==='local'?'本机服务':catalog?'OpenCode · 按角色选择':'免费资源',
-      ...(catalog?{catalog}:{}),...(catalog&&x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&!x.freeOnly&&x.env.OPENCODE_CONFIG_CONTENT?{localOnly:true}:{}),
+      ...(catalog?{catalog}:{fixedModel:resource.model}),...(catalog&&x.env.OPENCODE_DISABLE_MODELS_FETCH==='1'&&!x.freeOnly&&x.env.OPENCODE_CONFIG_CONTENT?{localOnly:true}:{}),
       ...catalogWarning?{catalogWarning}:{},verified:false,fixture:fake};
   }
-  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText}){
+  function start({resource,version,dir,signal,input,onPid,emit,timeoutMs,onText,workDir}){
+    const direct=workDir!==undefined;
+    if(direct){
+      try{
+        workDir=folder(workDir);
+        const scratch=folder(dir);
+        ensure(!inside(workDir,scratch)&&!inside(scratch,workDir));
+        fs.accessSync(workDir,fs.constants.R_OK|fs.constants.W_OK);
+      }catch{throw failure('WORKSPACE');}
+      if(!['codex','opencode','agy'].includes(resource.channel))throw failure('TERMS');
+      if(!resource.roleSelected){
+        if(resource.fixedRoleSelected!==true)throw failure('TERMS');
+        if(!version.fixedModel||version.fixedModel!==resource.model)throw failure('NO_MODEL');
+      }
+    }
     const agy=resource.channel==='agy';
     if(agy){
       if(resource.mode!=='read'||resource.terms!=='subscription'||resource.endpoint||!resource.roleSelected)throw failure('TERMS');
@@ -295,11 +342,13 @@ function cli({fixture=null}={}){
     }else if(Roles.dynamic(resource)||Roles.codexRole(resource)||resource.roleSelected&&
        (resource.channel==='codex'?(!Roles.codexId(resource.model)||!version.catalog?.includes(resource.model)):
         !Roles.listed(version.catalog,Roles.identifier(resource.model))))throw failure('NO_MODEL');
-    const x=spec(resource,dir);
+    const x=spec(resource,dir,direct);
     const st=fs.statSync(x.exe);
     if(version.install!==hash(stable([x.exe,st.size,st.mtimeMs,st.ino,...x.profile?[x.profile]:[]])))throw failure('CHANGE');
-    const reader=observer(resource.channel,emit,resource.model,onText);
-    const handle=launch({...x,args:mapped(resource,argsFor(resource)),stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,onLine:reader.observe});
+    const reader=observer(resource.channel,emit,resource.model,onText,direct);
+    const proc={exe:x.exe,args:mapped(resource,argsFor(resource,direct)),cwd:direct?workDir:dir,env:x.env};
+    const options=direct&&!fake?require('./direct-sandbox.cjs').wrap({...proc,dir}):proc;
+    const handle=launch({...options,stdin:agy?Agy.stdin(input):input+'\n',signal,onPid,timeoutMs,onLine:reader.observe});
     return {cancel:handle.cancel,pid:handle.pid,done:handle.done.then(reader.result).then(exit=>{
       if(!exit.error&&resource.roleSelected){
         try{Roles.confirm(resource,exit.observedModel);}catch(e){return {...exit,error:e.reason};}

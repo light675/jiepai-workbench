@@ -151,12 +151,16 @@ const AgentViews=(()=>{
     const t=m.tasks.get(m.selected),lead=m.channel===m.lead;
     const topic=m.topics.find(x=>x.id===m.channel);
     const archived=!!topic?.archived;
-    const hint=lead?'先讨论方案。可用「开始执行」「自动下一阶段」或「请审查」开头。':
+    const work=window.Crew?.workButton?.(m);
+    const hint=work?'和总设计师讨论方案，或询问执行进度…':lead?'先讨论方案。可用「开始执行」「自动下一阶段」或「请审查」开头。':
       r?'给 '+r.name+' 发消息…':'输入消息，用「点名」选择需要回复的成员。';
     const status=({discuss:'讨论方案',step:'按阶段执行',continuous:'自动下一阶段',review:'等待审查'})[m.crew?.directive];
     const live=window.Crew&&m.scope&&!m.issue&&!m.health?.capabilities?.simulate;
     const note=m.sample?'仅在样例中记录。':!m.scope?'保存项目后可开始对话。':m.issue?'连接中断，草稿保留在当前窗口。':
-      !live?'消息只记入会话。':!r?'仅点名的成员会被邀请回复。':lead?'讨论方案时不会自动开工。':'按角色已选模型和授权回复。';
+      !live?'消息只记入会话。':!r?'仅点名的成员会被邀请回复。':work?
+        (m.crew.work.enabled?'普通消息只讨论。发出开工指令后，角色可读写工程并运行命令。':
+          m.crew.work.granted?'工程授权已失效，点「开始执行」核对并撤销旧授权。':'普通讨论和分析只读。点「开始执行」授权团队读写工程和运行命令。'):
+        lead?'讨论方案时不会自动开工。':'按角色已选模型和授权回复。';
     return '<div class="ag-chat"><header class="ag-line ag-subhead"><div>'+mini('members','切换会话','menu')+
       '<strong title="'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'">'+esc(r?.name||AgentDiscussion.label(m,m.channel))+'</strong>'+
       '<span class="ag-muted">'+esc(r?StudioUI.role(r):AgentDiscussion.audience(m,m.channel).length+' 位成员')+'</span>'+
@@ -169,7 +173,7 @@ const AgentViews=(()=>{
       (archived?'<div class="studio-archived">已归档，仅供查看。'+act('coop','管理群聊','sliders','ag-quiet',idAttr('topics'))+'</div>':
       '<form class="ag-compose" id="ag-compose"><div class="studio-tools">'+AgentDiscussion.extras(m)+
       (r&&!m.sample&&window.Crew&&m.scope?window.Crew.controls(m,r.id):'')+
-      (status&&lead?'<small class="studio-mode">'+esc(status)+'</small>':'')+'</div>'+
+      (work||(status&&lead?'<small class="studio-mode">'+esc(status)+'</small>':''))+'</div>'+
       '<textarea name="text" maxlength="4000" aria-label="消息内容" rows="2" '+(m.loadingTeam?'disabled placeholder="正在读取团队…"':'placeholder="'+esc(hint)+'"')+'>'+esc(draft)+'</textarea>'+
       '<div class="ag-line"><label '+(lead?'hidden':'')+'><input name="impact" type="checkbox" '+(m.impact&&!lead?'checked':'')+'> 抄送总设计师</label>'+
         '<div>'+(!m.sample && t && t.status==='todo' && !isLive(m.latest.get(t.id))?act('preview','委派预览','agent','ag-quiet',idAttr(t.id)):'')+

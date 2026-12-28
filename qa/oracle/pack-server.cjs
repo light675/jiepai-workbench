@@ -8,13 +8,14 @@ const run=(file,args,cwd=root)=>execFileSync(file,args,{cwd,windowsHide:true,enc
 const wrappers=['bootstrap.sh','setup.sh','client.cjs','contract.cjs','enroll.cjs','worker-profile.cjs','jiepai-hub.service',
   'jiepai-worker.service','jiepai-intake.socket','jiepai-intake@.service','install-relay.sh','jiepai-relay.socket','jiepai-relay@.service','sshd-test.conf',
   'Initialize-Desktop.ps1','Trust-TestRelay.ps1','Pair-Desktop.ps1','pair.cjs','tunnel.cjs',
-  'role-profile.cjs','jiepai-role-cli.service.in','jiepai-opencode.socket','jiepai-opencode@.service','50-opencode.conf','README.md'];
+  'role-profile.cjs','jiepai-role-cli.service.in','jiepai-opencode.socket','jiepai-opencode@.service','50-opencode.conf',
+  'enable-work.sh','jiepai-checkout.socket','jiepai-checkout.service','README.md'];
 function build(out,snapshot){
   assert.ok(path.isAbsolute(out)&&!fs.existsSync(out)&&!path.resolve(out).toLowerCase().startsWith(root.toLowerCase()+path.sep));
   const commit=run('git',['rev-parse','HEAD']);
   assert.match(commit,/^[a-f0-9]{40}$/);
   if(!snapshot)assert.equal(run('git',['status','--porcelain','--untracked-files=all']),'');
-  const name='Jiepai-Server-11.4.1-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
+  const name='Jiepai-Server-11.5.0-Ubuntu-arm64',dst=path.join(out,name),core=path.join(out,'core');
   fs.mkdirSync(out,{mode:0o700});fs.mkdirSync(dst,{mode:0o700});fs.mkdirSync(core,{mode:0o700});
   // These three shared modules validate server data. No WebView assets or terminal client.
   const shared=['dist/data.js','dist/project-access.js','dist/agent-roster.js'];

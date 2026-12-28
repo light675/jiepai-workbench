@@ -7,11 +7,16 @@ const {noCredentials}=require('./contracts.cts');
 const {hash}=require('./database.cjs');
 const {stripVTControlCharacters}=require('node:util');
 const features=['--model','--input-format','--output-format','--settings','--no-server','--disable-slash-commands','--sandbox','stream-json'];
-const settings=JSON.stringify({
-  agentMode:'',toolPermission:'strict',allowNonWorkspaceAccess:false,useG1Credits:false,
-  permissions:{allow:[],ask:[],deny:['command(*)','unsandboxed(*)','read_file(*)','write_file(*)','read_url(*)','execute_url(*)','mcp(*)']}
-});
-function argsFor(model){
+function argsFor(model,direct=false){
+  // The sandbox already mounts the current project. A wildcard read/write
+  // allow rule would also expose unrelated directories on the host.
+  const settings=JSON.stringify({
+    agentMode:direct?'accept-edits':'',toolPermission:direct?'proceed-in-sandbox':'strict',
+    allowNonWorkspaceAccess:false,useG1Credits:false,enableTerminalSandbox:true,
+    permissions:{allow:[],ask:[],deny:[
+      ...(direct?[]:['read_file(*)','write_file(*)','command(*)']),
+      'unsandboxed(*)','read_url(*)','execute_url(*)','mcp(*)']}
+  });
   return ['--no-server','--disable-slash-commands','--sandbox','--model',model,
     '--input-format','stream-json','--output-format','stream-json','--settings',settings];
 }
@@ -40,7 +45,7 @@ function models(stdout){
   }
   return [...names];
 }
-function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=>{}}){
+function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=>{},direct=false}){
   let session,observedModel=null,stats=null,output,reason='',progress=false,answer='',stepIndex;
   function stop(code='INVALID_OUTPUT'){
     reason=code;
@@ -53,18 +58,27 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
     if(!e||typeof e!=='object'||output)stop();
     if(e.event==='init'){
       if(session||typeof e.conversation_id!=='string'||!e.conversation_id||e.conversation_id.length>256||
-          e.init?.permission_mode!=='strict')stop();
+          e.init?.permission_mode!==(direct?'proceed-in-sandbox':'strict'))stop();
       if(!Roles.agyId(e.init.model)||expectedModel&&expectedModel!==e.init.model)stop('MODEL_MISMATCH');
       session=e.conversation_id;observedModel=e.init.model;
-      emit({name:'start',note:'Antigravity 已建立只读会话'});
+      emit({name:'start',note:direct?'Antigravity 已进入授权工程目录':'Antigravity 已建立只读会话'});
       return;
     }
     if(e.event==='error')stop(classify(line.slice(0,4000)));
+    if(direct&&e.event==='result'&&e.result?.status==='ERROR'&&!session)
+      stop(loginRequired(line)?'LOGIN':classify(line.slice(0,4000)));
     if(!session)stop();
     if(e.event==='step_update'){
       const step=e.step_update;
-      if(step?.conversation_id!==session||step.tool_name||step.tool_info||step.subagent_info||
-          !['user_input','agent_response','checkpoint'].includes(step.step_type))stop();
+      if(step?.conversation_id!==session||step.subagent_info||typeof step.step_type!=='string')stop();
+      if(step.tool_name||step.tool_info||!['user_input','agent_response','checkpoint'].includes(step.step_type)){
+        const tool=[step.step_type,step.tool_name,step.tool_info?.name].join(' ');
+        if(!direct||/unsandboxed|subagent|mcp|browser|_url/i.test(tool))stop();
+        // Tool updates may contain source, command output or model-looking JSON.
+        // The terminal response is the only authoritative result.
+        if(step.state!=='ACTIVE')emit({name:'tool',note:'正在使用工程工具'});
+        return;
+      }
       if(step.step_type==='agent_response'){
         if(!progress){
           progress=true;
@@ -84,7 +98,8 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
     if(e.event!=='result'||result?.conversation_id!==session)stop();
     if(result.status!=='SUCCESS')stop(classify(line.slice(0,4000)));
     if(result.model!==undefined&&result.model!==observedModel)stop('MODEL_MISMATCH');
-    if(typeof result.response!=='string'||(result.num_turns!==undefined&&result.num_turns!==1))stop();
+    if(typeof result.response!=='string'||(result.num_turns!==undefined&&
+        !(direct?Number.isSafeInteger(result.num_turns)&&result.num_turns>0:result.num_turns===1)))stop();
     try{output=parse(result.response);}catch(err){stop(err.reason);}
     publish(result.response); // Canonical response, including short replies without deltas.
     const u=result.usage;
@@ -94,8 +109,10 @@ function observer({emit,parse,metrics,failure,classify,expectedModel,publish=()=
   function result(exit){
     const receipt={code:exit.code,signal:exit.signal,stats,observedModel,sessionRef:session?hash(session):null};
     // The managed process labels an early stop requested by onLine as INVALID_OUTPUT.
+    const diagnosis=direct&&!output&&(!exit.stopReason||exit.stopReason==='INVALID_OUTPUT')&&
+      (loginRequired(exit.stderr||'')?'LOGIN':classify(exit.stderr||'')==='SANDBOX'?'SANDBOX':'');
     const error=!exit.confirmed?'UNCONFIRMED':
-      (exit.stopReason==='INVALID_OUTPUT'&&reason)||exit.stopReason||exit.error||reason||
+      diagnosis||(exit.stopReason==='INVALID_OUTPUT'&&reason)||exit.stopReason||exit.error||reason||
       (!output&&loginRequired(exit.stderr||'')?'LOGIN':exit.code!==0?classify(exit.stderr):!output?'INVALID_OUTPUT':'');
     return error?{...receipt,error}:{...receipt,output};
   }

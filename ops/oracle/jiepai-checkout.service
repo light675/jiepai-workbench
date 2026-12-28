@@ -1,0 +1,26 @@
+[Unit]
+Description=Jiepai public checkout
+Requires=jiepai-checkout.socket
+After=network.target
+[Service]
+DynamicUser=yes
+SupplementaryGroups=jiepai-work
+WorkingDirectory=/opt/jiepai/v10
+ExecStart=/opt/jiepai/bin/node agent/direct-checkout.cjs --serve
+Environment=PATH=/opt/jiepai/bin:/usr/bin:/bin LANG=C.UTF-8
+UMask=0007
+BindPaths=/var/lib/jiepai-work/jiepai-managed:/run/jiepai-work/jiepai-managed
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+MemoryMax=768M
+TasksMax=64
+LimitCORE=0

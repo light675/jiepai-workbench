@@ -593,10 +593,18 @@ const AgentSpace=(()=>{
       });
     };
   }
+  function openWork(m,fromDraft=false){
+    const valid=()=>current===m&&view==='agent'&&!pendingSync&&!m.expired&&!dialog.open&&state.selected===m.project.id;
+    if(!valid())throw Error('当前项目正在变化，请刷新后重新核对工程授权。');
+    return window.Crew?.openWork(m,valid,fn=>perform(m,fn),fromDraft);
+  }
   async function send(m,form) {
     const channel=m.channel,text=form.elements.text.value.trim();
     if(!text)return;
+    const work=window.Crew?.workMessage?.(m,text);
+    if(work&&!work.enabled)return openWork(m,true);
     const payload={id:crypto.randomUUID(),channel,text,impact:form.elements.impact.checked,taskId:m.selected||''};
+    if(work)payload.workChallenge=work.challenge;
     if(m.sample){m.localMessages.push({...payload,at:Date.now()});}
     else {
       const target=await flow.ensure(m.project.id);
@@ -609,6 +617,7 @@ const AgentSpace=(()=>{
   function handle(m,action,id){
     m.notice='';
     switch(action){
+      case 'start-work':return openWork(m);
       case 'dismiss':return paint(m);
       case 'back':return back();
       case 'theme':return actions.appearance();
@@ -781,7 +790,7 @@ const AgentSpace=(()=>{
     perform(m,()=>send(m,e.target));
   });
   document.addEventListener('keydown',e=>{
-    if(!current || e.defaultPrevented || e.isComposing || dialog.open || document.getElementById('section-help').open)return;
+    if(!current || e.defaultPrevented || e.isComposing || dialog.open || document.querySelector('.crew-work-dialog[open]') || document.getElementById('section-help').open)return;
     const peer=e.target.closest('.ag-peers [data-ag="talk"]');
     if(peer&&['ArrowUp','ArrowDown','Home','End'].includes(e.key)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
       const items=[...peer.closest('.ag-peers').querySelectorAll('[data-ag="talk"]')];

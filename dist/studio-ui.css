@@ -30,6 +30,22 @@
 .ag-compose .ag-line>div{margin-left:auto}
 .ag-compose .studio-tools{flex-wrap:wrap;gap:6px}
 .studio-tools .studio-mode{margin-left:auto;color:var(--accent)}
+.studio-tools .crew-work{margin-left:auto;display:flex;align-items:center;gap:9px;color:var(--muted)}
+.ag-compose .crew-work .ag-btn{min-height:30px;padding:4px 12px;background:var(--tint);color:var(--accent);border:1px solid currentColor;font-size:13px;font-weight:600}
+dialog.crew-work-dialog{width:min(484px,94vw);max-height:88vh;overflow:auto;padding:22px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;line-height:1.6;font-size:14px;overflow-wrap:anywhere}
+.crew-work-dialog h2{margin:0 0 14px;font-size:19px}
+.crew-work-dialog p,.crew-work-dialog small{display:block;margin:10px 0;color:var(--muted)}
+.crew-work-dialog p:empty{display:none}
+.crew-work-dialog [role=alert],.crew-work-dialog [role=status]{color:var(--rose)}
+.crew-work-dialog .crew-work-target,.crew-work-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.crew-work-dialog .crew-work-target{background:var(--side);padding:10px 12px;border-radius:8px;font-weight:600}
+.crew-work-dialog [data-revoke]{font-size:13px;padding:4px 10px;min-height:30px}
+.crew-work-dialog fieldset{padding:0;border:0;margin:14px 0}
+.crew-work-dialog legend,.crew-work-dialog>label{font-weight:600;padding:0}
+.crew-work-dialog fieldset label{display:flex;gap:8px;align-items:center;padding:5px 0;cursor:pointer}
+.crew-work-dialog input[type=radio]{accent-color:var(--accent-solid);width:16px;height:16px;margin:0}
+.crew-work-dialog textarea{width:100%;margin-top:6px;font:inherit;font-weight:400;resize:vertical}
+.crew-work-dialog footer{justify-content:flex-end;margin-top:18px}
 .ag-compose .studio-tools [data-intake]{font-size:13px;min-height:29px;padding:4px 10px;color:var(--accent)}
 dialog.intake-dialog{width:min(520px,94vw);max-height:88vh;padding:22px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px}
 .intake-dialog h2{font-size:19px;margin:0}

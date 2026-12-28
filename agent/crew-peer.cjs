@@ -1,7 +1,8 @@
 'use strict';
 
-// Text-only role calls on an already paired, authenticated worker. The packet cannot
-// select an executable, working directory, provider URL, profile file or shell.
+// Role calls on a paired, authenticated worker. Execution additionally requires
+// explicit worker opt-in and an approved project reference, never a raw path,
+// executable, provider URL, profile file or command supplied by the hub.
 const fs=require('node:fs'),path=require('node:path');
 const {ensure,reject,string,object,uuid,integer}=require('./contracts.cts');
 const {hash}=require('./database.cjs');
@@ -13,6 +14,16 @@ const CLI=require('./cli.cjs');
 const cleanCode=reason=>Object.hasOwn(CLI.messages,reason)?reason:'EXIT';
 const status=msg=>Object.assign(Error(msg),{expose:true,code:'DEVICE_WAIT',waiting:true});
 const wire=['type','session','epoch','id'];
+const workTime=600000;
+const enabled=()=>process.env.JIEPAI_CREW_WORK==='1';
+function workDirectory(work){
+  try{
+    ensure(enabled());
+    const cwd=require('./direct-work.cjs').resolveWorker(work);
+    ensure(typeof cwd==='string'&&path.isAbsolute(cwd));
+    return cwd;
+  }catch{throw Object.assign(Error('工程目录不可用。'),{reason:'WORKSPACE'});}
+}
 function boundSelection(m,tool,check){
   const r=tool.resource;
   ensure(['codex','opencode','agy'].includes(tool.type)&&r.channel===tool.type&&check?.version);
@@ -34,12 +45,20 @@ async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onT
   const tool=tools.find(x=>x.id===packet.adapter);
   const check=details.get(packet.adapter);
   ensure(tool&&check);
-  const resource=boundSelection(packet,tool,check);
+  const selected=boundSelection(packet,tool,check);
+  // Resolve after any cold probe and immediately before spawning. The temporary
+  // credentials/config directory is never the project and is the only cleanup target.
+  const workDir=packet.work===undefined?undefined:workDirectory(packet.work);
+  // A legacy fixed adapter has no role catalog. Preserve its original provider
+  // profile and require the driver to verify the exact model probed on this host.
+  const resource=workDir&&!selected.roleSelected?{...selected,fixedRoleSelected:true}:selected;
   const dir=fs.mkdtempSync(path.join(state,'dialog-'));
   try{
-    const result=await driver.start({resource,version:check,signal,dir,onPid:()=>{},input:packet.input,emit:()=>{},onText,
-      timeoutMs:Math.min(timeoutMs,tool.timeout*1000)}).done;
-    if(result.error)return {error:cleanCode(result.error)};
+    signal.throwIfAborted();
+    const result=await driver.start({resource,version:check,signal,dir,...(workDir?{workDir}:{}),
+      onPid:()=>{},input:packet.input,emit:()=>{},onText,
+      timeoutMs:Math.min(timeoutMs,Math.max(tool.timeout*1000,workDir?workTime:0))}).done;
+    if(result.error)return {error:workDir&&result.error==='BUSY'?'UNCONFIRMED':cleanCode(result.error)};
     Roles.confirm({...resource,roleSelected:true},result.observedModel);
     const payload=JSON.stringify(result.output);
     ensure(Buffer.byteLength(payload)<=98304);
@@ -50,7 +69,7 @@ async function runText({tools,details,state,driver},packet,signal,timeoutMs,{onT
   }
 }
 function worker({cfg,tools,can,meters,busy,connection}){
-  const running=new Map(),seen=new Map();
+  const running=new Map(),seen=new Map(),directories=new Set();
   function cancel(){
     for(const job of running.values())job.abort();
   }
@@ -61,7 +80,7 @@ function worker({cfg,tools,can,meters,busy,connection}){
       object(m,wire);running.get(id)?.abort();return true;
     }
     const reply=out=>{if(peer&&peer===connection())peer.send('crew-result',{id,...out});};
-    object(m,[...wire,'policy','input','model','terms','cents','adapter','expires','stream']);
+    object(m,[...wire,'policy','input','model','terms','cents','adapter','expires','stream','work']);
     if(m.stream!==undefined)ensure(typeof m.stream==='string'&&/^[a-f0-9]{64}$/.test(m.stream));
     const now=Date.now();
     for(const [token,expires] of seen)if(expires<=now)seen.delete(token);
@@ -69,7 +88,16 @@ function worker({cfg,tools,can,meters,busy,connection}){
     if(!can()||seen.has(id)||m.expires<=now||m.expires>cfg.expires||m.expires>now+3601000){
       reply({error:'TERMS'});return true;
     }
-    if(running.size+busy()>=cfg.parallel){reply({error:'BUSY'});return true;}
+    if(m.work!==undefined){
+      try{
+        ensure(enabled());
+        require('./direct-work.cjs').validateWork(m.work);
+      }catch{reply({error:'WORKSPACE'});return true;}
+    }
+    // A duplicate directory import may have a different project scope. Lock
+    // the filesystem identity through cancellation and child process exit.
+    const directory=m.work?.identity;
+    if(running.size+busy()>=cfg.parallel||directories.has(directory)){reply({error:'BUSY'});return true;}
     try{
       const info=tools.capabilities(),a=info.adapters.find(x=>x.id===m.adapter);
       ensure(typeof tools.chat==='function'&&a?.quota&&['connected','tested','configured','unavailable'].includes(a.status)&&m.policy===info.policy);
@@ -82,6 +110,7 @@ function worker({cfg,tools,can,meters,busy,connection}){
     const controller=new AbortController();
     const expires=m.expires-now;
     seen.set(id,m.expires);running.set(id,controller);
+    if(directory)directories.add(directory);
     const timer=setTimeout(()=>controller.abort(),expires).unref();
     const current=()=>!!peer&&peer===connection()&&running.get(id)===controller&&can()&&
       !controller.signal.aborted&&Date.now()<m.expires;
@@ -106,10 +135,16 @@ function worker({cfg,tools,can,meters,busy,connection}){
     Promise.resolve().then(()=>tools.chat(m,controller.signal,expires,{onText,current,onProbe})).then(
       result=>{
         if(!result.error&&waiting)flush();
+        // Only a refusal before launch can be retried as BUSY. Once admitted,
+        // the CLI might already have modified the user's project.
+        if(directory&&result.error==='BUSY'){reply({error:'UNCONFIRMED'});return;}
         reply(result.error==='UNCONFIRMED'?result:controller.signal.aborted?{error:'CANCELLED'}:result);
       },
       e=>reply({error:controller.signal.aborted?'CANCELLED':cleanCode(e.reason||e.code)}))
-      .catch(()=>{}).finally(()=>{clearTimeout(flushTimer);clearTimeout(timer);running.delete(id);});
+      .catch(()=>{}).finally(()=>{
+        clearTimeout(flushTimer);clearTimeout(timer);running.delete(id);
+        if(directory)directories.delete(directory);
+      });
     return true;
   }
   return {message,cancel,count:()=>running.size};
@@ -184,9 +219,23 @@ function hub(network){
     }
     return true;
   }
-  function run({s,packet,scope},id,input,signal,{onText}={}){
+  function run({s,packet,scope},id,input,signal,{onText,work}={}){
     if(signal.aborted)return Promise.resolve({error:'CANCELLED'});
     network.assertCurrent(s);
+    // Never downgrade a real engineering call into a text reply. Old workers can
+    // still receive discussion calls without any new fields on their wire.
+    if(Object.hasOwn(packet,'work'))return Promise.resolve({error:'WORKSPACE'});
+    if(work!==undefined){
+      try{
+        // The grant binds the project to an import-specific workspace scope,
+        // which differs from the chat scope used for stream correlation.
+        ensure(s.crewWork===true&&typeof scope==='string'&&/^[a-f0-9]{64}$/.test(scope));
+        require('./direct-work.cjs').validateWork(work);
+        const now=Date.now();
+        ensure(packet.expires>now&&s.info.expires>now);
+        packet={...packet,work,expires:Math.min(s.info.expires,Math.max(packet.expires,now+workTime))};
+      }catch{return Promise.resolve({error:'WORKSPACE'});}
+    }
     const slots=[...pending.values()].filter(x=>x.s===s).length+s.metrics.running.length;
     if(slots>=s.info.parallel)throw status('工作端仍在忙，等待空闲。');
     ensure(!pending.has(id));

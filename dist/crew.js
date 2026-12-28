@@ -25,6 +25,7 @@ window.Crew=(()=>{
       if(sameRun(last,job)&&last.preview?.length>(job.preview||'').length)job.preview=last.preview;
     }
     m.crew=crew;
+    slots.get(m)?.refreshWork?.();
     sync(m);
   }
   // Packets contain the cumulative text, never a delta or a final reply.
@@ -104,21 +105,148 @@ window.Crew=(()=>{
       const receipt=notices.get(message.id);
       const note=receipt?'<small class="crew-receipt" data-queued="'+receipt.queued+'">'+esc(receipt.note)+'</small>':'';
       return note+(jobs.get(message.id)||[]).map(j=>{
-        const label={queued:'排队中',waiting:'等待工作端',running:'回复中',stopping:'停止中',paused:'已暂停',
+        const label=(j.direct&&({running:'CLI 执行中',failed:'执行失败',interrupted:'执行中断',done:'本轮结束'})[j.state])||
+          {queued:'排队中',waiting:'等待工作端',running:'回复中',stopping:'停止中',paused:'已暂停',
           stopped:'已停止',failed:'回复失败',interrupted:'回复中断',done:'已回复'}[j.state]||'状态未知';
         const name=m.roster.find(x=>x.id===j.member)?.name||'已归档成员';
         const reason=j.reason&&j.reason!==label?' · '+j.reason:'';
+        const caution=j.direct&&['failed','interrupted'].includes(j.state)?' · 未自动重试，请先核对工程改动。':'';
         return '<div class="crew-job" data-job-state="'+esc(j.state)+'"><span>'+esc(name+' · '+label+
-          (j.model?' · '+j.model:'')+reason)+'</span>'+
+          (j.model?' · '+j.model:'')+reason+caution)+'</span>'+
           (j.state==='running'?'<p data-crew-preview="'+esc(j.id)+'"></p>':'')+'</div>';
       }).join('');
     };
+  }
+  const activeJob=j=>['queued','waiting','running','paused','stopping'].includes(j.state);
+  // Only intercept explicit user shortcuts in the director chat. The service
+  // still parses the original text and checks the grant independently.
+  function workMessage(m,text){
+    const work=m.crew?.work;
+    if(!work||m.sample||!m.scope||m.channel!==m.lead||m.health?.capabilities?.simulate)return;
+    const first=text.trim().replace(/^@[^\s，,：:]+[\s，,：:]+/u,'')
+      .replace(/^(?:请|麻烦你|现在|可以了?|同意|确认|按方案|按计划|我们|就这样|好的?|OK|那就|总设计师|[，,。\s])+/iu,'')
+      .split(/[，。!！,\n：:]/,1)[0].trim();
+    if(/^(?:修改执行|动手吧|(?:直接|立即)?(?:开始执行|开始实施|开始开发|开始工作|继续执行|开工|开始)(?:吧|了)?|(?:开始执行(?:并|后)?)?(?:自动(?:进入|推进到|进行|开始|继续)?下(?:一|个|一个)?阶段|自动推进(?:后续|所有|全部|各个)?阶段|连续执行|自动执行全部阶段|自动继续)(?:吧|即可|执行)?)$/u.test(first))return work;
+  }
+  function workButton(m){
+    const c=m.crew,w=c?.work;
+    if(!w||m.sample||!m.scope||m.channel!==m.lead||m.health?.capabilities?.simulate)return '';
+    const jobs=c.jobs.filter(j=>j.direct&&activeJob(j));
+    const state=['running','stopping','waiting','queued','paused'].find(s=>jobs.some(j=>j.state===s));
+    const label={running:'CLI 执行中',stopping:'停止中',waiting:'等待工作端',queued:'开工排队中',paused:'已暂停'}[state]||
+      (w.enabled?'工程已授权':w.granted?'授权已失效':w.available?'未授权写入':'工程不可用');
+    return '<span class="crew-work"><small>'+label+'</small><button type="button" class="ag-btn" data-ag="start-work" aria-haspopup="dialog"'+
+      (m.loadingTeam||m.issue?' disabled':'')+'>'+(state?'工程授权':'开始执行')+'</button></span>';
+  }
+  function openWork(m,valid,perform,fromDraft=false){
+    const v=slots.get(m),lead=m.lead,team=m.teamRevision,task=m.tasks.get(m.selected);
+    let w=m.crew?.work,pending=false;
+    if(!v||!w||!workButton(m)||!valid()||document.querySelector('.crew-work-dialog'))return;
+    const el=document.createElement('dialog');
+    el.className='crew-work-dialog';el.setAttribute('aria-labelledby','crew-work-title');
+    const find=s=>el.querySelector(s);
+    const current=()=>valid()&&slots.get(m)===v&&identity(m)===v.scope&&m.channel===lead&&m.lead===lead&&m.teamRevision===team;
+    const stale=()=>!current()||!m.crew?.work||w.challenge!==m.crew.work.challenge||w.enabled!==m.crew.work.enabled||w.granted!==m.crew.work.granted;
+    function reason(action){
+      if(stale())return '项目、工程授权或团队已变化，请关闭后重新打开。';
+      const c=m.crew;
+      if(m.issue)return '连接已中断，请先重新连接。';
+      if(c.intake?.busy||v.pending.has('intake'))return '请等工程分析结束后再操作。';
+      if(c.jobs.some(activeJob))return '团队有未结束的工作，请等它完成或先终止，再开工或更改授权。';
+      if(action==='revoke')return '';
+      if(!c.work.available||!c.work.challenge)return c.work.reason||'工程暂不可用，请检查工程目录和工作端。';
+      if(action!=='launch')return '';
+      if(c.mode!=='open')return '请先恢复项目。';
+      if(m.retry[lead])return '上一条消息尚无回执，请先核对会话。';
+      const r=c.readiness?.[lead];
+      if(r?.ready===false)return r.message||'总设计师暂不可用，请检查团队与资源。';
+      if(task&&(m.tasks.get(task.id)?.title!==task.title||m.selected!==task.id))return '引用的任务已变化，请关闭后重新打开。';
+      return '';
+    }
+    function refresh(){
+      const blocked=reason(w.enabled?'launch':'enable');
+      find('[data-block]').textContent=blocked;
+      find('[data-accept]').disabled=pending||!!blocked;
+      if(find('[data-revoke]'))find('[data-revoke]').disabled=pending||!!reason('revoke');
+      find('[data-close]').disabled=pending;
+    }
+    function render(){
+      const host=AgentClient.hub?'服务器':'本机';
+      const kind={local:'本机工程',server:'服务器工程',new:host+'工作区',github:host+' GitHub 工程'}[w.kind]||'项目工程';
+      const detail=w.kind==='github'?'使用当前工作区中的独立副本。首次授权会克隆公开仓库，不会自动推送。':
+        w.kind==='new'?'首次授权会在当前工作区创建空工程。':'开工后可直接修改此目录中的文件。';
+      el.innerHTML='<h2 id="crew-work-title">'+(w.enabled?'开始执行':'授权工程访问')+'</h2>'+
+        '<div class="crew-work-target"><div>'+kind+' · '+esc(w.name||m.project.name)+'</div>'+
+          (w.enabled||w.granted?'<button type="button" class="button" data-revoke>撤销授权</button>':'')+'</div>'+
+        (w.enabled?'<p>总设计师收到指令后，团队可使用各自的 CLI 读写工程、执行命令和运行测试。普通讨论和分析仍为只读。</p>'+
+          '<fieldset><legend>执行范围</legend><label><input type="radio" name="range" value="step" checked> 当前阶段</label>'+
+          '<label><input type="radio" name="range" value="continuous"> 连续执行，自动进入下一阶段</label></fieldset>'+
+          (task?'<p>引用任务 · '+esc(task.title)+'</p>':'')+
+          '<label>本次目标（可选）<textarea rows="2" maxlength="3000" placeholder="默认按已确认的方案执行"></textarea></label>'+
+          '<small>这条指令单独发送，聊天草稿和附件会保留。</small>':
+          '<p>'+detail+'各角色将使用配置的 CLI 读写工程、执行命令和运行测试。命令可能以工作端账号权限执行，请只授权可信工程。</p>'+
+          '<p>授权仅对本项目生效，工作结束后可撤销。普通讨论和分析仍为只读。</p>'+
+          (fromDraft?'<p><strong>指令尚未发送。</strong>授权后请回到输入框核对原文，再点「发送」。</p>':'<p>授权后还需发送开工指令。</p>'))+
+        '<p role="status" data-block></p><p role="alert"></p><footer><button type="button" class="button" data-close>关闭</button>'+
+        '<button type="button" class="button primary" data-accept>'+(w.enabled?'发送开工指令':'授权读写和执行命令')+'</button></footer>';
+      find('[data-close]').onclick=()=>el.close();
+      find('[data-accept]').onclick=()=>submit(w.enabled?'launch':'enable');
+      if(find('[data-revoke]'))find('[data-revoke]').onclick=()=>submit('revoke');
+      refresh();
+    }
+    function submit(action){
+      const launch=action==='launch',enable=action==='enable';
+      if(pending||m.busy||reason(action)){refresh();return;}
+      perform(async()=>{
+        pending=true;++v.generation;refresh();
+        const status=find('[role=alert]');
+        status.textContent=launch?'正在发送开工指令…':enable?'正在准备工程，请稍候…':'正在撤销授权…';
+        try{
+          if(!launch){
+            const crew=await AgentClient.request('/crew/work',{...m.scope,enabled:enable,confirmed:true,challenge:w.challenge},
+              {signal:AbortSignal.timeout(140000)});
+            if(!current()){el.close();return;}
+            update(m,crew);w=crew.work;
+            render();
+            m.notice=!w.enabled?'已撤销工程授权。':fromDraft?'已授权，尚未开工。请核对输入框中的原文，再点「发送」。':'工程已授权，尚未开工。';
+            if(!enable||fromDraft)el.close();
+            else find('input:checked')?.focus();
+            return;
+          }
+          // Never consume or turn an unsent chat draft into an execution command.
+          const continuous=find('input:checked').value==='continuous';
+          const text=(continuous?'自动下一阶段，':'开始执行，')+(find('textarea').value.trim()||
+            (continuous?'按确认的方案连续执行各阶段。':'按确认的方案实施当前阶段。'));
+          const body={channel:lead,text,impact:false,taskId:task?.id||'',workChallenge:w.challenge};
+          const key=JSON.stringify(body);
+          if(m.workRetry?.key!==key)m.workRetry={key,id:crypto.randomUUID()};
+          const result=await send(m,{...body,id:m.workRetry.id});
+          delete m.workRetry;
+          if(current()){
+            m.toBottom=true;
+            m.notice=result.notice||(result.duplicate?'已收到这条开工指令，请核对运行记录。':
+              result.scheduled>0?'开工指令已排队，可在「团队运行图」查看。':'指令已记录，未派工。请检查团队与资源。');
+          }
+          el.close();
+        }catch(error){
+          status.textContent=error.message+(launch&&!error.status?' 尚未收到回执，请先核对会话和工程改动。':'');
+        }
+        finally{++v.generation;pending=false;if(el.open)refresh();}
+      });
+    }
+    render();document.body.appendChild(el);v.refreshWork=refresh;
+    el.addEventListener('cancel',e=>{if(pending)e.preventDefault();});
+    el.addEventListener('close',()=>{
+      delete v.refreshWork;el.remove();
+      if(fromDraft&&current())document.querySelector('#ag-compose textarea')?.focus({preventScroll:true});
+    },{once:true});
+    el.showModal();
   }
   function controls(m,member){
     const v=slots.get(m),c=m.crew;
     if(!v||!c||v.scope!==identity(m))return '';
     const mode=c.members[member]||'open';
-    const live=c.jobs.some(j=>j.member===member&&['queued','waiting','running','paused','stopping'].includes(j.state));
+    const live=c.jobs.some(j=>j.member===member&&activeJob(j));
     const src=member===m.lead&&c.intake;
     const opener=src?'<button type="button" class="ag-btn ag-quiet" data-intake="'+v.id+'" '+
       (src.busy||v.pending.has('intake')?'disabled':'')+'>'+(src.busy?'正在分析工程':'分析工程')+'</button>':'';
@@ -178,5 +306,5 @@ window.Crew=(()=>{
       if(v.scope===identity(m)&&b.isConnected)v.draw();
     }
   });
-  return {send,pull,receiver,controls,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
+  return {send,pull,receiver,controls,workButton,workMessage,openWork,warning,progress,preview,sync,viewId:m=>slots.get(m)?.id||''};
 })();

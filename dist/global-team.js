@@ -250,7 +250,7 @@ window.GlobalTeam=(()=>{
             '<div class="gt-ops">'+btn('less','−',r.kind,'',r.kind==='director'||!n)+'<b>'+n+'</b>'+btn('more','＋',r.kind,'',single&&n||t.roles.length===48)+'</div></div>';
         }).join('')+
         (lib.project?'<div class="gt-sub"><b>当前项目</b><p>'+esc(lib.project.name||'尚未应用团队')+'。应用后按角色更新模型与成员，保留相同成员的历史记录。</p>'+
-          (ws?'<details><summary>项目工作目录 · '+(ws.authorized?'已启用':'未启用')+'</summary><p>'+esc(ws.location)+'<br>允许本项目在工作端许可范围内读取文件并执行任务。仅聊天时可保持关闭。</p>'+
+          (ws?'<details><summary>项目工作目录 · '+(ws.authorized?'已启用':'未启用')+'</summary><p>'+esc(ws.location)+'<br>仅用于独立委派的任务。要让团队直接读写工程和运行测试，请在总设计师会话中点「开始执行」授权。</p>'+
             btn('workspace',ws.authorized?'撤销目录访问':'启用项目目录','','',!ws.authorized&&!ws.challenge)+'</details>':'')+'</div>':'')+
         '</section></div>';
     }
